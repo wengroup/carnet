@@ -33,13 +33,14 @@ def test_Backbone(batched_config_info):
         edge_vector, edge_idx, atom_type, num_atoms, return_all=False, scalar_only=False
     )
 
-    # Check the total shape
+    # Check the total shape; Nd=1 for mode="none"
     out = out[0]
-    assert out.shape == (total_num_atoms, F, (3 ** (max_out_L + 1) - 1) // 2)
+    assert out.shape == (total_num_atoms, 1, F, (3 ** (max_out_L + 1) - 1) // 2)
 
-    # Check each l is a natural tensor
+    # Check each l is a natural tensor (select sector 0)
+    out_s0 = out[:, 0, :, :]  # (total_num_atoms, F, T)
     for l3 in range(max_out_L + 1):
-        sliced = out[..., (3**l3 - 1) // 2 : (3 ** (l3 + 1) - 1) // 2]
+        sliced = out_s0[..., (3**l3 - 1) // 2 : (3 ** (l3 + 1) - 1) // 2]
 
         # change the shape to (num_atoms, F, 3, 3, ...)
         sliced = sliced.reshape(total_num_atoms, F, *(3,) * l3)
@@ -52,7 +53,7 @@ def test_Backbone(batched_config_info):
         edge_vector, edge_idx, atom_type, num_atoms, return_all=False, scalar_only=True
     )
     out = out[0]
-    assert out.shape == (total_num_atoms, F, 1)
+    assert out.shape == (total_num_atoms, 1, F, 1)
 
     #
     out = module(
@@ -60,7 +61,7 @@ def test_Backbone(batched_config_info):
     )
     assert len(out) == num_layers
     out = out[0]
-    assert out.shape == (total_num_atoms, F, (3 ** (max_out_L + 1) - 1) // 2)
+    assert out.shape == (total_num_atoms, 1, F, (3 ** (max_out_L + 1) - 1) // 2)
 
     #
     out = module(
@@ -68,4 +69,4 @@ def test_Backbone(batched_config_info):
     )
     assert len(out) == num_layers
     out = out[0]
-    assert out.shape == (total_num_atoms, F, 1)
+    assert out.shape == (total_num_atoms, 1, F, 1)

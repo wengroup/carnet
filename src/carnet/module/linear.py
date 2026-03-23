@@ -219,22 +219,25 @@ class LinearMap2(nn.Module):
     def forward(self, input: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
-            input: shape (N, F, t), where F is the in_features.
+            input: shape (N, Nd, F, t), where Nd is the discrete-symmetry channel dim,
+                and F is the in_features.
             atom_type: shape (N,)
 
         Returns:
-            shape (N, F', t), where F' is the out_features.
+            shape (N, Nd, F', t), where F' is the out_features.
         """
         # self.weight: (num_atom_types, out_features, in_features)
         # W: (N, out_features, in_features)
         W = self.weight[atom_type]
 
-        # out = torch.einsum("Noi,Nit->Not", W, input)  # (N, out_features, t)
-        out = torch.bmm(W, input)  # (N, out_features, t)
+        # (N, 1, out, in) @ (N, Nd, in, t) -> (N, Nd, out, t)
+        out = W[:, None] @ input
 
         if self.bias is not None:
             b = self.bias[atom_type]  # (N, out_features)
-            out += b.unsqueeze(-1)
+            out = (
+                out + b[:, None, :, None]
+            )  # (N, 1, out, 1) broadcasts over (N, Nd, out, t)
 
         return out
 
@@ -287,19 +290,25 @@ class LinearMap3(nn.Module):
     def forward(self, input: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
-            input: shape (N, F, t), where F is the in_features.
+            input: shape (N, Nd, F, t), where Nd is the discrete-symmetry channel dim,
+                and F is the in_features.
             atom_type: shape (N,)
 
         Returns:
-            shape (N, F', t), where F' is the out_features.
+            shape (N, Nd, F', t), where F' is the out_features.
         """
-        out = torch.matmul(self.weight_feats, input)  # (N, out_features, t)
+        # (out, in) @ (N, Nd, in, t) -> (N, Nd, out, t)  — matmul broadcasts over leading dims
+        out = torch.matmul(self.weight_feats, input)
         w_species = self.weight_species[atom_type]  # (N,)
-        out = out * w_species.view(-1, 1, 1)
+        out = (
+            out * w_species[:, None, None, None]
+        )  # (N, 1, 1, 1) broadcasts over (N, Nd, out, t)
 
         if self.bias is not None:
             b = self.bias[atom_type]  # (N, out_features)
-            out += b.unsqueeze(-1)
+            out = (
+                out + b[:, None, :, None]
+            )  # (N, 1, out, 1) broadcasts over (N, Nd, out, t)
 
         return out
 

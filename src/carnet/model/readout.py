@@ -114,7 +114,10 @@ class StructureScalar(nn.Module):
 
         v_atom = 0
         for i, fn in enumerate(self.out_layers):
-            v_atom += fn(atom_feats[i].squeeze(-1)).view(-1)  # shape (n_atoms,)
+            # Select sector 0 (even / time-even) from the Nd axis, then squeeze the
+            # scalar T dim. atom_feats[i]: (Na, Nd, F, 1) → af: (Na, F)
+            af = atom_feats[i][:, 0, :, :]   # (Na, F, 1)
+            v_atom += fn(af.squeeze(-1)).view(-1)  # shape (n_atoms,)
 
         # Shift and scale the output at the atomic level
         if self.atomic_scale is not None:
@@ -274,9 +277,9 @@ class AtomicTensor(nn.Module):
         """
         assert len(atom_feats) == self.num_atom_feats, "Incorrect number of atom feats."
 
-        # Avoid modifying the input list, since it can be used in other places like in
-        # multitask learning.
-        new_atom_feats = atom_feats.copy()
+        # Select sector 0 (even / time-even) from the Nd axis.
+        # atom_feats[i]: (Na, Nd, F, T) → (Na, F, T)
+        new_atom_feats = [x[:, 0, :, :] for x in atom_feats]
 
         # Apply layer norm to the last layer's atomic feats
         if self.layer_norm is not None:

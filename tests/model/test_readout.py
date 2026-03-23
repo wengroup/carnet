@@ -20,10 +20,11 @@ def test_StructureScalar(batched_config_info):
 
     F = 5
     T = 1
+    Nd = 1  # discrete-symmetry channel (1 for mode="none")
     num_layers = 2
 
-    # create some dummy data
-    atom_feats = torch.ones(total_num_atoms, F, T)
+    # create some dummy data with Nd axis
+    atom_feats = torch.ones(total_num_atoms, Nd, F, T)
     atom_feats = [atom_feats] * num_layers
 
     module = StructureScalar(
@@ -51,10 +52,11 @@ def test_AtomicTensor(batched_config_info):
 
     F = 5
     T = (3 ** (2 + 1) - 1) // 2
+    Nd = 1  # discrete-symmetry channel (1 for mode="none")
     num_layers = 2
 
-    # create some dummy data
-    atom_feats = torch.ones(total_num_atoms, F, T)
+    # create some dummy data with Nd axis
+    atom_feats = torch.ones(total_num_atoms, Nd, F, T)
     atom_feats = [atom_feats] * num_layers
 
     output_signature = {0: 2, 2: 4}
@@ -85,10 +87,11 @@ def test_StructureTensor(batched_config_info):
 
     F = 5
     T = (3 ** (2 + 1) - 1) // 2
+    Nd = 1  # discrete-symmetry channel (1 for mode="none")
     num_layers = 2
 
-    # create some dummy data
-    atom_feats = torch.ones(total_num_atoms, F, T)
+    # create some dummy data with Nd axis
+    atom_feats = torch.ones(total_num_atoms, Nd, F, T)
     atom_feats = [atom_feats] * num_layers
 
     output_signature = {0: 2, 2: 4}

@@ -34,12 +34,13 @@ def test_AtomicMoment(config_info):
     )
     out = am(edge_vector, edge_idx, atom_type, x, radial_basis=radial_basis)
 
-    # Check the total shape
-    assert out.shape == (num_atoms, F, (3 ** (L3 + 1) - 1) // 2)
+    # Check the total shape; Nd=1 for mode="none"
+    assert out.shape == (num_atoms, 1, F, (3 ** (L3 + 1) - 1) // 2)
 
-    # Check each l is a natural tensor
+    # Check each l is a natural tensor (select sector 0)
+    out_s0 = out[:, 0, :, :]  # (num_atoms, F, T)
     for l3 in range(L3 + 1):
-        sliced = out[..., (3**l3 - 1) // 2 : (3 ** (l3 + 1) - 1) // 2]
+        sliced = out_s0[..., (3**l3 - 1) // 2 : (3 ** (l3 + 1) - 1) // 2]
 
         # change the shape to (num_atoms, F, 3, 3, ...)
         sliced = sliced.reshape(num_atoms, F, *(3,) * l3)

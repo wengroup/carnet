@@ -102,14 +102,15 @@ class AtomicMoment(nn.Module):
                 Shape (2, n_edges). The first row is the center atom indices, and the
                 second row is the neighbor atom indices.
             atom_type: Atom types. Shape (Na,), where Na is the number of atoms.
-            atom_feats: shape (Na, F, T1), where Na is the number of atoms, F is the
-                number of features, and T1 = (3**(L1+1)-1)//2 is the tensor dim.
+            atom_feats: shape (Na, Nd, F, T1), where Na is the number of atoms, Nd is
+                the discrete-symmetry channel dim (1 for mode="none"), F is the number
+                of features, and T1 = (3**(L1+1)-1)//2 is the tensor dim.
             radial_basis: Precomputed shared radial basis. Shape (n_edges, radial_output_dim).
             polyadics: Optional precomputed polyadics of unit vectors.
                 Shape (n_edges, T2). If None, they are computed in this module.
 
         Returns:
-            Updated atom feats. Shape (Na, F, T3), where T3 is the number tensor
+            Updated atom feats. Shape (Na, Nd, F, T3), where T3 is the number of tensor
             components determined by L3.
         """
         assert (
@@ -132,14 +133,26 @@ class AtomicMoment(nn.Module):
         # Reshape to (n_edges, n_paths, F) to match TensorProduct interface.
         R_all = R_all.view(-1, len(self.all_paths), self.F)
 
-        # Tensor product of the features of center atoms and neighbor atoms
-        # atom_feats[j_idx]: (n_edges, F, T1)
+        # Tensor product of the features of center atoms and neighbor atoms.
+        # atom_feats[j_idx]: (n_edges, Nd, F, T1)  — Nd is discrete-symmetry channel
         # polyadics: (n_edges, T2)
         # R_all: (n_edges, n_paths, F)
-        # product: (n_edges, F, T3)
-        product = self.tp(atom_feats[j_idx], polyadics, R_all)
+        # product: (n_edges, Nd, F, T3)
+        #
+        # The TensorProduct einsum is not yet Nd-aware for the atomic-moment path
+        # (radial weights have no Nd dim). For Nd=1 (mode="none") squeeze/unsqueeze
+        # trivially removes and restores the dummy axis. Phase 2 will replace this with
+        # a proper Nd-aware einsum for sector combination.
+        x = atom_feats[j_idx]  # (n_edges, Nd, F, T1)
+        Nd = x.shape[-3]
+        assert Nd == 1, (
+            "Nd > 1 is not yet implemented in AtomicMoment. "
+            "Use discrete_sym_mode='none' for now."
+        )
+        product = self.tp(x.squeeze(-3), polyadics, R_all)  # (n_edges, F, T3)
+        product = product.unsqueeze(-3)  # (n_edges, 1, F, T3)
 
-        # aggregate atoms j (src) to atom i (dst); (n_atoms, F, T3)
+        # aggregate atoms j (src) to atom i (dst); (n_atoms, Nd, F, T3)
         M = (
             scatter(product, i_idx, reduce="sum", dim=0, dim_size=atom_feats.shape[0])
             * self.inv_sqrt_num_average_neigh
