@@ -166,16 +166,20 @@ class TensorProduct(nn.Module):
         Args:
             x: Feature tensor of maximum rank L1. Shape (..., F, T1),
                 where T1 = \sum_{l1} 3**l1.
-            y: Feature tensor of maximum rank L2. Shape (..., F, T2), or Shape(..., T2),
-                where T2 = \sum_{l2} 3**l2. The shape depends on `for_atomic_moment`.
+            y: Feature tensor of maximum rank L2.
+                If `for_atomic_moment=False`: shape (..., F, T2).
+                If `for_atomic_moment=True`: shape (..., T2) — polyadics shared across
+                all Nd discrete-symmetry sectors.
             R: additional parameters to be multiplied with the tensor product. If None,
                 the tensor product is evaluated without additional parameters.
                 If Tensor, it has shape (..., P, F) where P is the total number of paths.
                 The shape of R should be (..., F) for each path.
 
         Returns:
-            z: Output feature tensor, whose ranks are determined the input L3. Shape
-                (..., F, T3), where T3 = \sum_{l3} 3**l3.
+            z: Output feature tensor, whose ranks are determined the input L3.
+                If `for_atomic_moment=False`: shape (..., F, T3).
+                If `for_atomic_moment=True`: shape (..., Nd, F, T3), where Nd is the
+                discrete-symmetry channel of x.
         """
         if self.for_atomic_moment:
             assert R is not None, "Weights are needed for atomic moment, but R is None"
@@ -196,11 +200,11 @@ class TensorProduct(nn.Module):
 
                 # H_combined_l3: (Np, 3^l3, T1, T2)
                 # W_l3: (..., Np, F)
-                # x: (..., F, T1)
+                # x: (..., Nd, F, T1)
                 # y: (..., T2)
-                # Result z_l3: (..., F, 3^l3)
+                # Result z_l3: (..., Nd, F, 3^l3)
                 z_l3 = torch.einsum(
-                    "pabc, ...pF, ...Fb, ...c -> ...Fa", H_combined_l3, W_l3, x, y
+                    "pabc, ...pF, ...dFb, ...c -> ...dFa", H_combined_l3, W_l3, x, y
                 )
             else:
                 # Standard tensor product

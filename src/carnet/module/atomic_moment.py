@@ -138,19 +138,7 @@ class AtomicMoment(nn.Module):
         # polyadics: (n_edges, T2)
         # R_all: (n_edges, n_paths, F)
         # product: (n_edges, Nd, F, T3)
-        #
-        # The TensorProduct einsum is not yet Nd-aware for the atomic-moment path
-        # (radial weights have no Nd dim). For Nd=1 (mode="none") squeeze/unsqueeze
-        # trivially removes and restores the dummy axis. Phase 2 will replace this with
-        # a proper Nd-aware einsum for sector combination.
-        x = atom_feats[j_idx]  # (n_edges, Nd, F, T1)
-        Nd = x.shape[-3]
-        assert Nd == 1, (
-            "Nd > 1 is not yet implemented in AtomicMoment. "
-            "Use discrete_sym_mode='none' for now."
-        )
-        product = self.tp(x.squeeze(-3), polyadics, R_all)  # (n_edges, F, T3)
-        product = product.unsqueeze(-3)  # (n_edges, 1, F, T3)
+        product = self.tp(atom_feats[j_idx], polyadics, R_all)
 
         # aggregate atoms j (src) to atom i (dst); (n_atoms, Nd, F, T3)
         M = (
