@@ -45,6 +45,10 @@ class LinearCombination(nn.Module):
 
         return torch.einsum("pf,...pft->...ft", self.weight, input)
 
+    def get_weights(self) -> Tensor:
+        """Return the combination weights of shape (in_features, const_features)."""
+        return self.weight
+
     def __repr__(self):
         return f"LinearCombination(in_features={self.in_features}, const_features={self.const_features})"
 
@@ -96,6 +100,25 @@ class SlicedLinearCombination(nn.Module):
         # (t, p, f) * (..., p, f, t) -> (..., f, t)
         # We use einsum to handle the shared t dimension correctly
         return torch.einsum("tpf, ...pft -> ...ft", W_full, input)
+
+    def get_in_feature_weights(self, i: int) -> Tensor:
+        """
+        Return the combination weights for a single in_features index, expanded
+        over the full t dimension.
+
+        This is useful when the linear combination is applied incrementally (one
+        in_features index at a time) rather than all at once via forward().
+
+        Args:
+            i: 0-based index into the in_features dimension.
+
+        Returns:
+            Weights of shape (const_features, t).
+        """
+        # weight: (num_slices, in_features, const_features)
+        # weight_map: (t,) — maps each t position to its slice index
+        w = self.weight[self.weight_map, i, :]  # (t, const_features)
+        return w.t()  # (const_features, t)
 
     def __repr__(self):
         return (

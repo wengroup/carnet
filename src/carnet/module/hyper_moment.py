@@ -136,7 +136,7 @@ class HyperMoment(nn.Module):
         # up a lot of memory when max_degree is large.
 
         # Degree d=1 contribution
-        H_final = self._get_degree_weights(1) * x[..., : self.size]
+        H_final = self.linear_degree.get_in_feature_weights(0) * x[..., : self.size]
 
         H_tmp = x
         for d in range(2, self.max_degree + 1):
@@ -144,25 +144,9 @@ class HyperMoment(nn.Module):
             current_H = H_tmp[..., : self.size]
 
             # Weights for degree d: (F, T')
-            w_d = self._get_degree_weights(d)
+            w_d = self.linear_degree.get_in_feature_weights(d - 1)
 
             # (F, T') * (..., F, T') -> (..., F, T')
             H_final += w_d * current_H
 
         return H_final
-
-    def _get_degree_weights(self, d: int) -> Tensor:
-        """
-        Extract weights for a specific correlation degree d.
-
-        Args:
-            d: Correlation degree (1-based index).
-
-        Returns:
-            Weights of shape (F, T').
-        """
-        # linear_degree.weight is (num_slices, max_degree, F)
-        # weight_map maps T' components to slice indices
-        # Result w is (T', F), transposed to (F, T')
-        w = self.linear_degree.weight[self.linear_degree.weight_map, d - 1, :]
-        return w.t()

@@ -196,7 +196,7 @@ class TensorProduct(nn.Module):
 
                 # Combine path weights in R and linear combination weights in kernel
                 if kernel is not None:
-                    W_l3 = W_l3 * kernel.weight
+                    W_l3 = W_l3 * kernel.get_weights()
 
                 # H_combined_l3: (Np, 3^l3, T1, T2)
                 # W_l3: (..., Np, F)
@@ -219,7 +219,7 @@ class TensorProduct(nn.Module):
                     z_l3 = torch.einsum(
                         "pabc, pF, ...Fb, ...Fc -> ...Fa",
                         H_combined_l3,
-                        kernel.weight,
+                        kernel.get_weights(),
                         x,
                         y,
                     )
