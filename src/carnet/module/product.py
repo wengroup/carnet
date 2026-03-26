@@ -177,11 +177,11 @@ class TensorProduct(_TensorProductBase):
         """
         z = []
         for idx, l3 in enumerate(self.L3):
-            H = self.H_combined[idx]    # (Np, 3^l3, T1, T2)
+            H = self.H_combined[idx]  # (Np, 3^l3, T1, T2)
 
             if self.Nz == 1:
-                x0 = x[..., 0, :, :]   # (..., F, T1)
-                y0 = y[..., 0, :, :]   # (..., F, T2)
+                x0 = x[..., 0, :, :]  # (..., F, T1)
+                y0 = y[..., 0, :, :]  # (..., F, T2)
                 kernel = self.kernels[idx]
                 if kernel is not None:
                     W = kernel.get_weights()  # (Np, F)
@@ -193,14 +193,21 @@ class TensorProduct(_TensorProductBase):
             else:
                 # Nz == 2: W_ef[e,f,p,F] stored as (4*Np,F), zero-copy view to (2,2,Np,F).
                 Np = H.shape[0]
-                W_ef = self.kernels[idx].get_weights().view(2, 2, Np, -1)  # (2, 2, Np, F)
+                W_ef = (
+                    self.kernels[idx].get_weights().view(2, 2, Np, -1)
+                )  # (2, 2, Np, F)
                 z_ef = torch.einsum(
                     "pabc, efpF, ...eFb, ...fFc -> ...efFa", H, W_ef, x, y
                 )  # (..., 2, 2, F, 3^l3)
-                z.append(torch.stack([
-                    z_ef[..., 0, 0, :, :] + z_ef[..., 1, 1, :, :],  # d=0: ee+oo
-                    z_ef[..., 0, 1, :, :] + z_ef[..., 1, 0, :, :],  # d=1: eo+oe
-                ], dim=-3))  # (..., 2, F, 3^l3)
+                z.append(
+                    torch.stack(
+                        [
+                            z_ef[..., 0, 0, :, :] + z_ef[..., 1, 1, :, :],  # d=0: ee+oo
+                            z_ef[..., 0, 1, :, :] + z_ef[..., 1, 0, :, :],  # d=1: eo+oe
+                        ],
+                        dim=-3,
+                    )
+                )  # (..., 2, F, 3^l3)
 
         return torch.cat(z, dim=-1)  # (..., Nz, F, T3)
 
@@ -251,15 +258,15 @@ class TensorProductWeighted1(_TensorProductBase):
         """
         z = []
         for idx, l3 in enumerate(self.L3):
-            H = self.H_combined[idx]                          # (Np, 3^l3, T1, T2)
-            W_l3 = R[..., self._l3_path_slices[idx], :]      # (..., Np, F)
+            H = self.H_combined[idx]  # (Np, 3^l3, T1, T2)
+            W_l3 = R[..., self._l3_path_slices[idx], :]  # (..., Np, F)
             kernel = self.kernels[idx]
             if kernel is not None:
                 W_l3 = W_l3 * kernel.get_weights()
-            y0 = y[..., 0, :]                                  # (..., T2)
-            z.append(torch.einsum(
-                "pabc, ...pF, ...eFb, ...c -> ...eFa", H, W_l3, x, y0
-            ))  # (..., Nz, F, 3^l3)
+            y0 = y[..., 0, :]  # (..., T2)
+            z.append(
+                torch.einsum("pabc, ...pF, ...eFb, ...c -> ...eFa", H, W_l3, x, y0)
+            )  # (..., Nz, F, 3^l3)
         return torch.cat(z, dim=-1)  # (..., Nz, F, T3)
 
 
@@ -312,17 +319,22 @@ class TensorProductWeighted2(_TensorProductBase):
         """
         z = []
         for idx, l3 in enumerate(self.L3):
-            H = self.H_combined[idx]                          # (Np, 3^l3, T1, T2)
+            H = self.H_combined[idx]  # (Np, 3^l3, T1, T2)
             Np = H.shape[0]
-            W_l3 = R[..., self._l3_path_slices[idx], :]      # (..., Np, F)
+            W_l3 = R[..., self._l3_path_slices[idx], :]  # (..., Np, F)
             W_ef_k = self.kernels[idx].get_weights().view(2, 2, Np, -1)  # (2, 2, Np, F)
             # Fuse radial and kernel weights for all (e, f) sector pairs.
             W_ef = W_l3.unsqueeze(-3).unsqueeze(-3) * W_ef_k  # (..., 2, 2, Np, F)
             z_ef = torch.einsum(
                 "pabc, ...efpF, ...eFb, ...fc -> ...efFa", H, W_ef, x, y
             )  # (..., 2, 2, F, 3^l3)
-            z.append(torch.stack([
-                z_ef[..., 0, 0, :, :] + z_ef[..., 1, 1, :, :],  # d=0: ee+oo
-                z_ef[..., 0, 1, :, :] + z_ef[..., 1, 0, :, :],  # d=1: eo+oe
-            ], dim=-3))  # (..., 2, F, 3^l3)
+            z.append(
+                torch.stack(
+                    [
+                        z_ef[..., 0, 0, :, :] + z_ef[..., 1, 1, :, :],  # d=0: ee+oo
+                        z_ef[..., 0, 1, :, :] + z_ef[..., 1, 0, :, :],  # d=1: eo+oe
+                    ],
+                    dim=-3,
+                )
+            )  # (..., 2, F, 3^l3)
         return torch.cat(z, dim=-1)

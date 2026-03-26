@@ -384,7 +384,6 @@ if __name__ == "__main__":
     model_class = InteratomicPotentialMagnetic
     config_file = Path(__file__).parent / "configs" / "config_ip_magnetic.yaml"
 
-
     config = get_args(config_file)
     pprint(config)
 

@@ -231,12 +231,23 @@ class InteratomicPotentialLitModule(LightningModule):
             e_pred, f_pred, s_pred, e_ref, f_ref, s_ref, num_atoms, mf_pred, mf_ref
         )
         metrics = self.compute_metrics(
-            e_pred, f_pred, s_pred, e_ref, f_ref, s_ref, num_atoms, "train",
-            mf_pred, mf_ref,
+            e_pred,
+            f_pred,
+            s_pred,
+            e_ref,
+            f_ref,
+            s_ref,
+            num_atoms,
+            "train",
+            mf_pred,
+            mf_ref,
         )
         self.log_dict(
             {**losses, **metrics},
-            on_step=False, on_epoch=True, prog_bar=True, batch_size=batch_size,
+            on_step=False,
+            on_epoch=True,
+            prog_bar=True,
+            batch_size=batch_size,
         )
 
         return losses["train/loss_total"]
@@ -272,12 +283,23 @@ class InteratomicPotentialLitModule(LightningModule):
                     s_ref = s_ref[has_stress]
 
             metrics = self.compute_metrics(
-                e_pred, f_pred, s_pred, e_ref, f_ref, s_ref, num_atoms, mode,
-                mf_pred, mf_ref,
+                e_pred,
+                f_pred,
+                s_pred,
+                e_ref,
+                f_ref,
+                s_ref,
+                num_atoms,
+                mode,
+                mf_pred,
+                mf_ref,
             )
             self.log_dict(
                 metrics,
-                on_step=False, on_epoch=True, prog_bar=True, batch_size=batch_size,
+                on_step=False,
+                on_epoch=True,
+                prog_bar=True,
+                batch_size=batch_size,
             )
 
             # use EMA model
@@ -290,19 +312,36 @@ class InteratomicPotentialLitModule(LightningModule):
                     s_pred_ema = s_pred_ema[has_stress]
 
             metrics_ema = self.compute_metrics(
-                e_pred_ema, f_pred_ema, s_pred_ema,
-                e_ref, f_ref, s_ref, num_atoms, mode + "_ema",
-                mf_pred_ema, mf_ref,
+                e_pred_ema,
+                f_pred_ema,
+                s_pred_ema,
+                e_ref,
+                f_ref,
+                s_ref,
+                num_atoms,
+                mode + "_ema",
+                mf_pred_ema,
+                mf_ref,
             )
             self.log_dict(
                 metrics_ema,
-                on_step=False, on_epoch=True, prog_bar=True, batch_size=batch_size,
+                on_step=False,
+                on_epoch=True,
+                prog_bar=True,
+                batch_size=batch_size,
             )
 
     def compute_loss(
         self,
-        e_pred, f_pred, s_pred, e_ref, f_ref, s_ref, num_atoms,
-        mf_pred=None, mf_ref=None,
+        e_pred,
+        f_pred,
+        s_pred,
+        e_ref,
+        f_ref,
+        s_ref,
+        num_atoms,
+        mf_pred=None,
+        mf_ref=None,
     ):
         """
         Energy:
@@ -411,8 +450,16 @@ class InteratomicPotentialLitModule(LightningModule):
 
     def compute_metrics(
         self,
-        e_pred, f_pred, s_pred, e_ref, f_ref, s_ref, num_atoms, mode: str,
-        mf_pred=None, mf_ref=None,
+        e_pred,
+        f_pred,
+        s_pred,
+        e_ref,
+        f_ref,
+        s_ref,
+        num_atoms,
+        mode: str,
+        mf_pred=None,
+        mf_ref=None,
     ):
         """
         Energy MAE:
@@ -426,9 +473,7 @@ class InteratomicPotentialLitModule(LightningModule):
             MAE = mean_k 1/(3N_k) sum_i |F_pred - F_ref|
         """
         if self.metrics_hparams["normalize"]:
-            self.energy_metric[f"metrics_{mode}"](
-                e_pred / num_atoms, e_ref / num_atoms
-            )
+            self.energy_metric[f"metrics_{mode}"](e_pred / num_atoms, e_ref / num_atoms)
         else:
             self.energy_metric[f"metrics_{mode}"](e_pred, e_ref)
 
@@ -492,5 +537,3 @@ class InteratomicPotentialLitModule(LightningModule):
                 "optimizer": optimizer,
                 "lr_scheduler": {"scheduler": scheduler, "monitor": monitor},
             }
-
-

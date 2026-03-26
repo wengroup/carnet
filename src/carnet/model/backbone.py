@@ -126,9 +126,14 @@ class Backbone(BackboneBase):
     ):
         Nz = 2 if z2_sym_mode == "parity" else 1
         super().__init__(
-            F=F, max_L=max_L, num_atom_types=num_atom_types, r_cut=r_cut,
-            num_layers=num_layers, max_out_L=max_out_L,
-            radial_basis_degree=radial_basis_degree, radial_basis_type=radial_basis_type,
+            F=F,
+            max_L=max_L,
+            num_atom_types=num_atom_types,
+            r_cut=r_cut,
+            num_layers=num_layers,
+            max_out_L=max_out_L,
+            radial_basis_degree=radial_basis_degree,
+            radial_basis_type=radial_basis_type,
         )
         self.z2_sym_mode = z2_sym_mode
 
@@ -142,20 +147,27 @@ class Backbone(BackboneBase):
             out_L = self.max_out_L if i == num_layers - 1 else max_L
             self.layers.append(
                 Layer(
-                    F=F, L1=L1, L2=max_L, L3=max_L,
+                    F=F,
+                    L1=L1,
+                    L2=max_L,
+                    L3=max_L,
                     num_atom_types=num_atom_types,
                     num_average_neigh=num_average_neigh,
                     radial_output_dim=self.radial_module.output_dim,
                     radial_mlp_hidden_layers=radial_mlp_hidden_layers,
-                    max_out_L=out_L, max_degree=max_degree,
-                    tp_path_mode=tp_path_mode, tp_path_polar_only=tp_path_polar_only,
-                    level=level, residual=residual,
+                    max_out_L=out_L,
+                    max_degree=max_degree,
+                    tp_path_mode=tp_path_mode,
+                    tp_path_polar_only=tp_path_polar_only,
+                    level=level,
+                    residual=residual,
                     use_linear_channel_input=use_linear_channel_input,
                     use_linear_channel_hyper=use_linear_channel_hyper,
                     use_linear_channel_residual=use_linear_channel_residual,
                     atomic_moment_weight_mode=atomic_moment_weight_mode,
                     residual_weight_mode=residual_weight_mode,
-                    layer_index=i, z2_sym_mode=z2_sym_mode,
+                    layer_index=i,
+                    z2_sym_mode=z2_sym_mode,
                 )
             )
 
@@ -192,15 +204,19 @@ class Backbone(BackboneBase):
 
         unit_vecs = nn.functional.normalize(edge_vector, p=2.0, dim=-1)
         polyadics = self.polyadics_module(unit_vecs)
-        radial_basis = self.radial_module(
-            torch.linalg.vector_norm(edge_vector, dim=-1)
-        )
+        radial_basis = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
 
         output = []
         for i, layer in enumerate(self.layers):
             atom_feats = layer(
-                edge_vector, edge_idx, atom_type, atom_feats, radial_basis, polyadics,
-                lammps_natoms=lammps_natoms, lammps_class=lammps_class,
+                edge_vector,
+                edge_idx,
+                atom_type,
+                atom_feats,
+                radial_basis,
+                polyadics,
+                lammps_natoms=lammps_natoms,
+                lammps_class=lammps_class,
                 first_layer=(i == 0),
             )
             if return_all or i == self.num_layers - 1:
@@ -254,9 +270,14 @@ class BackboneMagnetic(BackboneBase):
         residual: bool = True,
     ):
         super().__init__(
-            F=F, max_L=max_L, num_atom_types=num_atom_types, r_cut=r_cut,
-            num_layers=num_layers, max_out_L=max_out_L,
-            radial_basis_degree=radial_basis_degree, radial_basis_type=radial_basis_type,
+            F=F,
+            max_L=max_L,
+            num_atom_types=num_atom_types,
+            r_cut=r_cut,
+            num_layers=num_layers,
+            max_out_L=max_out_L,
+            radial_basis_degree=radial_basis_degree,
+            radial_basis_type=radial_basis_type,
         )
 
         # Position polyadics are time-even (no even/odd split needed for TR).
@@ -277,15 +298,21 @@ class BackboneMagnetic(BackboneBase):
             out_L = self.max_out_L if i == num_layers - 1 else max_L
             self.layers.append(
                 LayerMagnetic(
-                    F=F, L1=L1, L2=max_L, L3=max_L,
+                    F=F,
+                    L1=L1,
+                    L2=max_L,
+                    L3=max_L,
                     num_atom_types=num_atom_types,
                     num_average_neigh=num_average_neigh,
                     radial_output_dim=self.radial_module.output_dim,
                     magmon_radial_output_dim=self.magmon_radial_module.output_dim,
                     radial_mlp_hidden_layers=radial_mlp_hidden_layers,
-                    max_out_L=out_L, max_degree=max_degree,
-                    tp_path_mode=tp_path_mode, tp_path_polar_only=tp_path_polar_only,
-                    level=level, residual=residual,
+                    max_out_L=out_L,
+                    max_degree=max_degree,
+                    tp_path_mode=tp_path_mode,
+                    tp_path_polar_only=tp_path_polar_only,
+                    level=level,
+                    residual=residual,
                     use_linear_channel_input=use_linear_channel_input,
                     use_linear_channel_hyper=use_linear_channel_hyper,
                     use_linear_channel_residual=use_linear_channel_residual,
@@ -332,12 +359,10 @@ class BackboneMagnetic(BackboneBase):
         polyadics = self.polyadics_module(unit_vecs)
 
         # Shared position radial basis
-        radial_basis = self.radial_module(
-            torch.linalg.vector_norm(edge_vector, dim=-1)
-        )
+        radial_basis = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
 
         # smooth_normalize/smooth_norm avoid NaN in second-order autograd at magmon=0.
-        magmon_unit = smooth_normalize(magmon, dim=-1)   # (Na, 3)
+        magmon_unit = smooth_normalize(magmon, dim=-1)  # (Na, 3)
         magmon_poly = self.magmon_polyadics_module(magmon_unit)
 
         magmon_radial = self.magmon_radial_module(smooth_norm(magmon, dim=-1))  # (Na,)
@@ -345,10 +370,17 @@ class BackboneMagnetic(BackboneBase):
         output = []
         for i, layer in enumerate(self.layers):
             atom_feats = layer(
-                edge_vector, edge_idx, atom_type, atom_feats, radial_basis, polyadics,
-                lammps_natoms=lammps_natoms, lammps_class=lammps_class,
+                edge_vector,
+                edge_idx,
+                atom_type,
+                atom_feats,
+                radial_basis,
+                polyadics,
+                lammps_natoms=lammps_natoms,
+                lammps_class=lammps_class,
                 first_layer=(i == 0),
-                magmon_poly=magmon_poly, magmon_radial=magmon_radial,
+                magmon_poly=magmon_poly,
+                magmon_radial=magmon_radial,
             )
             if return_all or i == self.num_layers - 1:
                 output.append(self._select_output(atom_feats, scalar_only))

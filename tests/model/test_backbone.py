@@ -33,7 +33,12 @@ class TestBackbone:
         )
 
         out = module(
-            edge_vector, edge_idx, atom_type, num_atoms, return_all=False, scalar_only=False
+            edge_vector,
+            edge_idx,
+            atom_type,
+            num_atoms,
+            return_all=False,
+            scalar_only=False,
         )
 
         # Check the total shape; Nz=1 for mode="none"
@@ -48,19 +53,33 @@ class TestBackbone:
             # change the shape to (num_atoms, F, 3, 3, ...)
             sliced = sliced.reshape(total_num_atoms, F, *(3,) * l3)
 
-            assert is_symmetric(sliced, start_dim=2, atol=1e-6), f"l={l3} is not symmetric"
-            assert is_traceless(sliced, start_dim=2, atol=1e-5), f"l={l3} is not traceless"
+            assert is_symmetric(
+                sliced, start_dim=2, atol=1e-6
+            ), f"l={l3} is not symmetric"
+            assert is_traceless(
+                sliced, start_dim=2, atol=1e-5
+            ), f"l={l3} is not traceless"
 
         # Check other return modes
         out = module(
-            edge_vector, edge_idx, atom_type, num_atoms, return_all=False, scalar_only=True
+            edge_vector,
+            edge_idx,
+            atom_type,
+            num_atoms,
+            return_all=False,
+            scalar_only=True,
         )
         out = out[0]
         assert out.shape == (total_num_atoms, 1, F, 1)
 
         #
         out = module(
-            edge_vector, edge_idx, atom_type, num_atoms, return_all=True, scalar_only=False
+            edge_vector,
+            edge_idx,
+            atom_type,
+            num_atoms,
+            return_all=True,
+            scalar_only=False,
         )
         assert len(out) == num_layers
         out = out[0]
@@ -68,7 +87,12 @@ class TestBackbone:
 
         #
         out = module(
-            edge_vector, edge_idx, atom_type, num_atoms, return_all=True, scalar_only=True
+            edge_vector,
+            edge_idx,
+            atom_type,
+            num_atoms,
+            return_all=True,
+            scalar_only=True,
         )
         assert len(out) == num_layers
         out = out[0]
@@ -152,17 +176,19 @@ class TestBackbone:
         module.eval()
 
         with torch.no_grad():
-            out = module(edge_vector, edge_idx, atom_type, num_atoms)[0]      # (Na, 2, F, T)
+            out = module(edge_vector, edge_idx, atom_type, num_atoms)[
+                0
+            ]  # (Na, 2, F, T)
             out_inv = module(-edge_vector, edge_idx, atom_type, num_atoms)[0]
 
         # Even sector (sector 0) must be invariant under inversion.
-        assert torch.allclose(out[:, 0], out_inv[:, 0], atol=1e-5), (
-            "Even sector changed under spatial inversion"
-        )
+        assert torch.allclose(
+            out[:, 0], out_inv[:, 0], atol=1e-5
+        ), "Even sector changed under spatial inversion"
         # Odd sector (sector 1) must negate under inversion.
-        assert torch.allclose(out[:, 1], -out_inv[:, 1], atol=1e-5), (
-            "Odd sector did not negate under spatial inversion"
-        )
+        assert torch.allclose(
+            out[:, 1], -out_inv[:, 1], atol=1e-5
+        ), "Odd sector did not negate under spatial inversion"
 
 
 class TestBackboneMagnetic:
@@ -203,11 +229,15 @@ class TestBackboneMagnetic:
         assert out.shape == (total_num_atoms, 2, F, T_out)
 
         # scalar_only=True
-        out = module(edge_vector, edge_idx, atom_type, num_atoms, magmon, scalar_only=True)[0]
+        out = module(
+            edge_vector, edge_idx, atom_type, num_atoms, magmon, scalar_only=True
+        )[0]
         assert out.shape == (total_num_atoms, 2, F, 1)
 
         # return_all=True
-        out = module(edge_vector, edge_idx, atom_type, num_atoms, magmon, return_all=True)
+        out = module(
+            edge_vector, edge_idx, atom_type, num_atoms, magmon, return_all=True
+        )
         assert len(out) == num_layers
         assert out[0].shape == (total_num_atoms, 2, F, T_out)
 
@@ -248,7 +278,11 @@ class TestBackboneMagnetic:
 
         # Second-order: parameter gradients through the magmon graph
         mag_grad.sum().backward()
-        nan_params = [n for n, p in module.named_parameters() if p.grad is not None and p.grad.isnan().any()]
+        nan_params = [
+            n
+            for n, p in module.named_parameters()
+            if p.grad is not None and p.grad.isnan().any()
+        ]
         assert not nan_params, f"NaN in parameter gradients: {nan_params}"
 
     def test_time_reversal_equivariance(self, batched_config_info):
@@ -297,10 +331,10 @@ class TestBackboneMagnetic:
             out_tr = module(edge_vector, edge_idx, atom_type, num_atoms, -magmon)[0]
 
         # Time-even sector (sector 0) must be invariant under TR.
-        assert torch.allclose(out[:, 0], out_tr[:, 0], atol=1e-5), (
-            "Time-even sector changed under time reversal"
-        )
+        assert torch.allclose(
+            out[:, 0], out_tr[:, 0], atol=1e-5
+        ), "Time-even sector changed under time reversal"
         # Time-odd sector (sector 1) must negate under TR.
-        assert torch.allclose(out[:, 1], -out_tr[:, 1], atol=1e-5), (
-            "Time-odd sector did not negate under time reversal"
-        )
+        assert torch.allclose(
+            out[:, 1], -out_tr[:, 1], atol=1e-5
+        ), "Time-odd sector did not negate under time reversal"

@@ -104,13 +104,19 @@ class LayerBase(nn.Module):
 
         if atomic_moment_weight_mode == "full":
             self.linear_channel_atomic = SlicedLinearMap2(
-                F, F, [3**l for l in range(L3 + 1)],
-                num_atom_types=num_atom_types, bias=True,
+                F,
+                F,
+                [3**l for l in range(L3 + 1)],
+                num_atom_types=num_atom_types,
+                bias=True,
             )
         elif atomic_moment_weight_mode == "factorized":
             self.linear_channel_atomic = SlicedLinearMap3(
-                F, F, [3**l for l in range(L3 + 1)],
-                num_atom_types=num_atom_types, bias=True,
+                F,
+                F,
+                [3**l for l in range(L3 + 1)],
+                num_atom_types=num_atom_types,
+                bias=True,
             )
         elif atomic_moment_weight_mode == "independent":
             self.linear_channel_atomic = SlicedLinearMap(
@@ -146,13 +152,19 @@ class LayerBase(nn.Module):
             if use_linear_channel_residual:
                 if residual_weight_mode == "full":
                     self.linear_channel_residual = SlicedLinearMap2(
-                        F, F, [3**l for l in range(min_L + 1)],
-                        num_atom_types=num_atom_types, bias=True,
+                        F,
+                        F,
+                        [3**l for l in range(min_L + 1)],
+                        num_atom_types=num_atom_types,
+                        bias=True,
                     )
                 elif residual_weight_mode == "factorized":
                     self.linear_channel_residual = SlicedLinearMap3(
-                        F, F, [3**l for l in range(min_L + 1)],
-                        num_atom_types=num_atom_types, bias=True,
+                        F,
+                        F,
+                        [3**l for l in range(min_L + 1)],
+                        num_atom_types=num_atom_types,
+                        bias=True,
                     )
                 elif residual_weight_mode == "independent":
                     self.linear_channel_residual = SlicedLinearMap(
@@ -236,8 +248,14 @@ class LayerBase(nn.Module):
 
         # Dispatch to subclass-specific atomic-moment call; (Na, Nz, F, T3)
         am = self.get_atomic_moment(
-            edge_vector, edge_idx, atom_type, am, radial_basis, polyadics,
-            magmon_poly, magmon_radial,
+            edge_vector,
+            edge_idx,
+            atom_type,
+            am,
+            radial_basis,
+            polyadics,
+            magmon_poly,
+            magmon_radial,
         )
 
         # Truncate ghosts in LAMMPS mode
@@ -307,23 +325,34 @@ class Layer(LayerBase):
     ):
         Nz = 1 if z2_sym_mode == "none" else 2
         super().__init__(
-            F=F, L1=L1, L2=L2, L3=L3,
+            F=F,
+            L1=L1,
+            L2=L2,
+            L3=L3,
             num_atom_types=num_atom_types,
             num_average_neigh=num_average_neigh,
             radial_output_dim=radial_output_dim,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
-            max_out_L=max_out_L, max_degree=max_degree,
-            tp_path_mode=tp_path_mode, tp_path_polar_only=tp_path_polar_only, level=level,
+            max_out_L=max_out_L,
+            max_degree=max_degree,
+            tp_path_mode=tp_path_mode,
+            tp_path_polar_only=tp_path_polar_only,
+            level=level,
             use_linear_channel_input=use_linear_channel_input,
             use_linear_channel_hyper=use_linear_channel_hyper,
             use_linear_channel_residual=use_linear_channel_residual,
             atomic_moment_weight_mode=atomic_moment_weight_mode,
             residual_weight_mode=residual_weight_mode,
-            residual=residual, layer_index=layer_index, Nz=Nz,
+            residual=residual,
+            layer_index=layer_index,
+            Nz=Nz,
         )
         self.z2_sym_mode = z2_sym_mode
         self.atomic_moment = AtomicMoment(
-            F=self.F, L1=self.L1, L2=self.L2, L3=self.L3,
+            F=self.F,
+            L1=self.L1,
+            L2=self.L2,
+            L3=self.L3,
             num_atom_types=self.num_atom_types,
             num_average_neigh=self.num_average_neigh,
             radial_output_dim=self.radial_output_dim,
@@ -336,11 +365,22 @@ class Layer(LayerBase):
 
     def get_atomic_moment(
         self,
-        edge_vector, edge_idx, atom_type, atom_feats, radial_basis, polyadics,
-        magmon_poly, magmon_radial,   # magmon args unused in non-magnetic mode
+        edge_vector,
+        edge_idx,
+        atom_type,
+        atom_feats,
+        radial_basis,
+        polyadics,
+        magmon_poly,
+        magmon_radial,  # magmon args unused in non-magnetic mode
     ) -> Tensor:
         return self.atomic_moment(
-            edge_vector, edge_idx, atom_type, atom_feats, radial_basis, polyadics,
+            edge_vector,
+            edge_idx,
+            atom_type,
+            atom_feats,
+            radial_basis,
+            polyadics,
         )
 
 
@@ -387,23 +427,36 @@ class LayerMagnetic(LayerBase):
             For all other args, see :class:`LayerBase`.
         """
         super().__init__(
-            F=F, L1=L1, L2=L2, L3=L3,
+            F=F,
+            L1=L1,
+            L2=L2,
+            L3=L3,
             num_atom_types=num_atom_types,
             num_average_neigh=num_average_neigh,
             radial_output_dim=radial_output_dim,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
-            max_out_L=max_out_L, max_degree=max_degree,
-            tp_path_mode=tp_path_mode, tp_path_polar_only=tp_path_polar_only, level=level,
+            max_out_L=max_out_L,
+            max_degree=max_degree,
+            tp_path_mode=tp_path_mode,
+            tp_path_polar_only=tp_path_polar_only,
+            level=level,
             use_linear_channel_input=use_linear_channel_input,
             use_linear_channel_hyper=use_linear_channel_hyper,
             use_linear_channel_residual=use_linear_channel_residual,
             atomic_moment_weight_mode=atomic_moment_weight_mode,
             residual_weight_mode=residual_weight_mode,
-            residual=residual, layer_index=layer_index, Nz=2,
+            residual=residual,
+            layer_index=layer_index,
+            Nz=2,
         )
-        AMClass = AtomicMomentMagneticFirst if self.layer_index == 0 else AtomicMomentMagnetic
+        AMClass = (
+            AtomicMomentMagneticFirst if self.layer_index == 0 else AtomicMomentMagnetic
+        )
         self.atomic_moment = AMClass(
-            F=self.F, L1=self.L1, L2=self.L2, L3=self.L3,
+            F=self.F,
+            L1=self.L1,
+            L2=self.L2,
+            L3=self.L3,
             num_atom_types=self.num_atom_types,
             num_average_neigh=self.num_average_neigh,
             radial_output_dim=self.radial_output_dim,
@@ -416,10 +469,22 @@ class LayerMagnetic(LayerBase):
 
     def get_atomic_moment(
         self,
-        edge_vector, edge_idx, atom_type, atom_feats, radial_basis, polyadics,
-        magmon_poly, magmon_radial,
+        edge_vector,
+        edge_idx,
+        atom_type,
+        atom_feats,
+        radial_basis,
+        polyadics,
+        magmon_poly,
+        magmon_radial,
     ) -> Tensor:
         return self.atomic_moment(
-            edge_vector, edge_idx, atom_type, atom_feats, radial_basis, polyadics,
-            magmon_poly, magmon_radial,
+            edge_vector,
+            edge_idx,
+            atom_type,
+            atom_feats,
+            radial_basis,
+            polyadics,
+            magmon_poly,
+            magmon_radial,
         )

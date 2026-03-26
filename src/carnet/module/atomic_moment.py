@@ -70,7 +70,10 @@ class AtomicMoment(nn.Module):
         # both x and y have Nz=2 sectors).
         TPWeighted = TensorProductWeighted1 if Nz == 1 else TensorProductWeighted2
         self.tp = TPWeighted(
-            F, L1, L2, L3,
+            F,
+            L1,
+            L2,
+            L3,
             normalize="unity",
             path_mode=tp_path_mode,
             path_polar_only=tp_path_polar_only,
@@ -199,7 +202,9 @@ class AtomicMomentMagneticFirst(nn.Module):
         tp_path_polar_only: bool = False,
         level: int = None,
     ):
-        assert L1 == 0, f"AtomicMomentMagneticFirst is only for the first layer (L1=0), got L1={L1}"
+        assert (
+            L1 == 0
+        ), f"AtomicMomentMagneticFirst is only for the first layer (L1=0), got L1={L1}"
         super().__init__()
         self.F = F
         L_mag = L2
@@ -214,9 +219,14 @@ class AtomicMomentMagneticFirst(nn.Module):
 
         # tp_pos: scalar (L1=0, Nz=1) x time-even polyadics → (n_edges, 1, F, T_pos_out)
         self.tp_pos = TensorProductWeighted1(
-            F, 0, L2, L3,
-            normalize="unity", path_mode=tp_path_mode,
-            path_polar_only=tp_path_polar_only, level=level,
+            F,
+            0,
+            L2,
+            L3,
+            normalize="unity",
+            path_mode=tp_path_mode,
+            path_polar_only=tp_path_polar_only,
+            level=level,
         )
         self._n_paths_pos = sum(len(v) for v in self.tp_pos.paths.values())
         self.pos_radial_mlp = MLP(
@@ -229,7 +239,10 @@ class AtomicMomentMagneticFirst(nn.Module):
         # tp_mag_edge: applied per-edge after position product, before scatter.
         L_pos_out = max(self.tp_pos.L3) if self.tp_pos.L3 else 0
         self.tp_mag_edge = _TPMagmon(
-            F=F, L_in=L_pos_out, L_mag=L_mag, L_out=L3,
+            F=F,
+            L_in=L_pos_out,
+            L_mag=L_mag,
+            L_out=L3,
             radial_output_dim=magmon_radial_output_dim,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
             tp_path_mode=tp_path_mode,
@@ -239,7 +252,10 @@ class AtomicMomentMagneticFirst(nn.Module):
 
         # tp_mag_post: applied per-atom after scatter (always).
         self.tp_mag_post = _TPMagmon(
-            F=F, L_in=L3, L_mag=L_mag, L_out=L3,
+            F=F,
+            L_in=L3,
+            L_mag=L_mag,
+            L_out=L3,
             radial_output_dim=magmon_radial_output_dim,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
             tp_path_mode=tp_path_mode,
@@ -289,8 +305,10 @@ class AtomicMomentMagneticFirst(nn.Module):
 
         # Step 1: position product per-edge using only the time-even sector.
         # atom_feats has Nz=2 but tp_pos expects Nz=1; extract sector 0.
-        x_pos = atom_feats[:, 0:1, :, :]                              # (Na, 1, F, T1)
-        edge_feats = self.tp_pos(x_pos[j_idx], polyadics, R_pos)      # (n_edges, 1, F, T_pos_out)
+        x_pos = atom_feats[:, 0:1, :, :]  # (Na, 1, F, T1)
+        edge_feats = self.tp_pos(
+            x_pos[j_idx], polyadics, R_pos
+        )  # (n_edges, 1, F, T_pos_out)
 
         # Step 2: pad to Nz=2 (odd sector zeroed) and apply magmon product per-edge.
         edge_feats_2 = torch.cat([edge_feats, torch.zeros_like(edge_feats)], dim=-3)
@@ -302,7 +320,9 @@ class AtomicMomentMagneticFirst(nn.Module):
 
         # Step 3: scatter
         M = (
-            scatter(edge_feats_2, i_idx, reduce="sum", dim=0, dim_size=atom_feats.shape[0])
+            scatter(
+                edge_feats_2, i_idx, reduce="sum", dim=0, dim_size=atom_feats.shape[0]
+            )
             * self.inv_sqrt_num_average_neigh
         )
 
@@ -363,9 +383,14 @@ class AtomicMomentMagnetic(nn.Module):
         # tp_pos: after magmon_pre (rank L3, Nz=2) x time-even polyadics.
         # Position polyadics are time-even (Nz_y=1); Weighted1 handles any Nz of x.
         self.tp_pos = TensorProductWeighted1(
-            F, L3, L2, L3,
-            normalize="unity", path_mode=tp_path_mode,
-            path_polar_only=tp_path_polar_only, level=level,
+            F,
+            L3,
+            L2,
+            L3,
+            normalize="unity",
+            path_mode=tp_path_mode,
+            path_polar_only=tp_path_polar_only,
+            level=level,
         )
         self._n_paths_pos = sum(len(v) for v in self.tp_pos.paths.values())
         self.pos_radial_mlp = MLP(
@@ -377,7 +402,10 @@ class AtomicMomentMagnetic(nn.Module):
 
         # tp_mag_pre: applied per-atom before position product.
         self.tp_mag_pre = _TPMagmon(
-            F=F, L_in=L1, L_mag=L_mag, L_out=L3,
+            F=F,
+            L_in=L1,
+            L_mag=L_mag,
+            L_out=L3,
             radial_output_dim=magmon_radial_output_dim,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
             tp_path_mode=tp_path_mode,
@@ -387,7 +415,10 @@ class AtomicMomentMagnetic(nn.Module):
 
         # tp_mag_post: applied per-atom after scatter (always).
         self.tp_mag_post = _TPMagmon(
-            F=F, L_in=L3, L_mag=L_mag, L_out=L3,
+            F=F,
+            L_in=L3,
+            L_mag=L_mag,
+            L_out=L3,
             radial_output_dim=magmon_radial_output_dim,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
             tp_path_mode=tp_path_mode,
@@ -490,7 +521,10 @@ class _TPMagmon(nn.Module):
 
         # Magmon polyadics have Nz=2 (even/odd-split), same as x → Weighted2.
         self.tp = TensorProductWeighted2(
-            F, L_in, L_mag, L_out,
+            F,
+            L_in,
+            L_mag,
+            L_out,
             normalize="unity",
             path_mode=tp_path_mode,
             path_polar_only=tp_path_polar_only,

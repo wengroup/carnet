@@ -71,18 +71,27 @@ class InteratomicPotential(nn.Module):
         super().__init__()
 
         self.backbone = Backbone(
-            F=F, max_L=max_L, num_atom_types=num_atom_types, r_cut=r_cut,
-            num_layers=num_layers, num_average_neigh=num_average_neigh,
-            max_out_L=0, max_degree=max_degree,
-            radial_basis_degree=radial_basis_degree, radial_basis_type=radial_basis_type,
+            F=F,
+            max_L=max_L,
+            num_atom_types=num_atom_types,
+            r_cut=r_cut,
+            num_layers=num_layers,
+            num_average_neigh=num_average_neigh,
+            max_out_L=0,
+            max_degree=max_degree,
+            radial_basis_degree=radial_basis_degree,
+            radial_basis_type=radial_basis_type,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
-            tp_path_mode=tp_path_mode, tp_path_polar_only=tp_path_polar_only, level=level,
+            tp_path_mode=tp_path_mode,
+            tp_path_polar_only=tp_path_polar_only,
+            level=level,
             z2_sym_mode=z2_sym_mode,
             use_linear_channel_input=use_linear_channel_input,
             use_linear_channel_hyper=use_linear_channel_hyper,
             use_linear_channel_residual=use_linear_channel_residual,
             atomic_moment_weight_mode=atomic_moment_weight_mode,
-            residual_weight_mode=residual_weight_mode, residual=residual,
+            residual_weight_mode=residual_weight_mode,
+            residual=residual,
         )
 
         self.readout = StructureScalar(
@@ -129,9 +138,14 @@ class InteratomicPotential(nn.Module):
             e_atom: Atomic energy of each atom. Shape (n_atoms,).
         """
         all_scalar_feats = self.backbone(
-            edge_vector, edge_idx, atom_type, num_atoms,
-            return_all=True, scalar_only=True,
-            lammps_natoms=lammps_natoms, lammps_class=lammps_class,
+            edge_vector,
+            edge_idx,
+            atom_type,
+            num_atoms,
+            return_all=True,
+            scalar_only=True,
+            lammps_natoms=lammps_natoms,
+            lammps_class=lammps_class,
         )
 
         # Truncate to local atoms if in LAMMPS mode.
@@ -149,8 +163,13 @@ class InteratomicPotential(nn.Module):
 
         if self.zbl is not None:
             zbl_conf, zbl_atom = self.zbl.get_energy(
-                edge_vector, edge_idx, atomic_number_orig,
-                lammps_natoms, lammps_class, batch, num_atoms,
+                edge_vector,
+                edge_idx,
+                atomic_number_orig,
+                lammps_natoms,
+                lammps_class,
+                batch,
+                num_atoms,
             )
             energy = energy + zbl_conf
             e_atom = e_atom + zbl_atom
@@ -217,18 +236,28 @@ class InteratomicPotentialMagnetic(nn.Module):
         super().__init__()
 
         self.backbone = BackboneMagnetic(
-            F=F, max_L=max_L, num_atom_types=num_atom_types, r_cut=r_cut,
-            num_layers=num_layers, num_average_neigh=num_average_neigh,
-            m_cut=m_cut, max_out_L=0, max_degree=max_degree,
-            radial_basis_degree=radial_basis_degree, radial_basis_type=radial_basis_type,
+            F=F,
+            max_L=max_L,
+            num_atom_types=num_atom_types,
+            r_cut=r_cut,
+            num_layers=num_layers,
+            num_average_neigh=num_average_neigh,
+            m_cut=m_cut,
+            max_out_L=0,
+            max_degree=max_degree,
+            radial_basis_degree=radial_basis_degree,
+            radial_basis_type=radial_basis_type,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
             magmon_basis_degree=magmon_basis_degree,
-            tp_path_mode=tp_path_mode, tp_path_polar_only=tp_path_polar_only, level=level,
+            tp_path_mode=tp_path_mode,
+            tp_path_polar_only=tp_path_polar_only,
+            level=level,
             use_linear_channel_input=use_linear_channel_input,
             use_linear_channel_hyper=use_linear_channel_hyper,
             use_linear_channel_residual=use_linear_channel_residual,
             atomic_moment_weight_mode=atomic_moment_weight_mode,
-            residual_weight_mode=residual_weight_mode, residual=residual,
+            residual_weight_mode=residual_weight_mode,
+            residual=residual,
         )
 
         self.readout = StructureScalar(
@@ -274,9 +303,15 @@ class InteratomicPotentialMagnetic(nn.Module):
             e_atom: Atomic energy of each atom. Shape (n_atoms,).
         """
         all_scalar_feats = self.backbone(
-            edge_vector, edge_idx, atom_type, num_atoms, magmon,
-            return_all=True, scalar_only=True,
-            lammps_natoms=lammps_natoms, lammps_class=lammps_class,
+            edge_vector,
+            edge_idx,
+            atom_type,
+            num_atoms,
+            magmon,
+            return_all=True,
+            scalar_only=True,
+            lammps_natoms=lammps_natoms,
+            lammps_class=lammps_class,
         )
 
         # Truncate to local atoms if in LAMMPS mode.
@@ -294,8 +329,13 @@ class InteratomicPotentialMagnetic(nn.Module):
 
         if self.zbl is not None:
             zbl_conf, zbl_atom = self.zbl.get_energy(
-                edge_vector, edge_idx, atomic_number_orig,
-                lammps_natoms, lammps_class, batch, num_atoms,
+                edge_vector,
+                edge_idx,
+                atomic_number_orig,
+                lammps_natoms,
+                lammps_class,
+                batch,
+                num_atoms,
             )
             energy = energy + zbl_conf
             e_atom = e_atom + zbl_atom
@@ -303,8 +343,9 @@ class InteratomicPotentialMagnetic(nn.Module):
         return energy, e_atom
 
 
-def _lammps_postprocess(lammps_class, lammps_natoms, atom_type, num_atoms,
-                        atomic_number, batch):
+def _lammps_postprocess(
+    lammps_class, lammps_natoms, atom_type, num_atoms, atomic_number, batch
+):
     """Truncate tensors to local atoms when running under LAMMPS."""
     if lammps_class is not None:
         n_real = lammps_natoms[0]

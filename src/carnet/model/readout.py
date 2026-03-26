@@ -117,7 +117,7 @@ class StructureScalar(nn.Module):
         for i, fn in enumerate(self.out_layers):
             # Select sector 0 (even / time-even) from the Nz axis, then squeeze the
             # scalar T dim. atom_feats[i]: (Na, Nz, F, 1) → af: (Na, F)
-            af = atom_feats[i][:, 0, :, :]   # (Na, F, 1)
+            af = atom_feats[i][:, 0, :, :]  # (Na, F, 1)
             v_atom += fn(af.squeeze(-1)).view(-1)  # shape (n_atoms,)
 
         # Shift and scale the output at the atomic level

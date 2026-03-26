@@ -136,7 +136,7 @@ class ZBLEnergy(torch.nn.Module):
         zbl_atom = self(edge_vector, edge_idx, atomic_number)
         # Truncate ghosts in LAMMPS mode
         if lammps_class is not None:
-            zbl_atom = zbl_atom[:lammps_natoms[0]]
+            zbl_atom = zbl_atom[: lammps_natoms[0]]
         if batch is None:
             batch = torch.repeat_interleave(num_atoms)
         zbl_conf = scatter(

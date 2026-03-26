@@ -185,7 +185,7 @@ def create_feature_tensors(n_atoms: int, F: int, L: int, Nz: int = 1):
 
     """
     x = torch.cat([get_NT(l).view(-1) for l in range(L + 1)])
-    x = x.repeat(n_atoms, F, 1)   # (n_atoms, F, T)
+    x = x.repeat(n_atoms, F, 1)  # (n_atoms, F, T)
     x = x.unsqueeze(1).expand(n_atoms, Nz, F, -1).clone()  # (n_atoms, Nz, F, T)
 
     return x

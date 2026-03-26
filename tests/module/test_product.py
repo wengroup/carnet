@@ -11,7 +11,9 @@ from carnet.module.product2 import TensorProduct as TensorProduct2
 
 def _make_feature(NT0, NT1, NT2, NT3, B, F):
     """Return a (B, F, T) feature tensor built from natural tensors."""
-    return torch.cat([NT0.view(-1), NT1.view(-1), NT2.view(-1), NT3.view(-1)], dim=-1).repeat(B, F, 1)
+    return torch.cat(
+        [NT0.view(-1), NT1.view(-1), NT2.view(-1), NT3.view(-1)], dim=-1
+    ).repeat(B, F, 1)
 
 
 def test_TensorProduct(NT0, NT1, NT2, NT3):
@@ -21,8 +23,8 @@ def test_TensorProduct(NT0, NT1, NT2, NT3):
     base = torch.cat([NT0, NT1, NT2, NT3], dim=-1)
 
     # 1. Nz = 1: compare with reference implementations
-    x_old = base.repeat(B, F, 1)           # (B, F, T)
-    x = x_old.unsqueeze(-3)                # (B, 1, F, T)
+    x_old = base.repeat(B, F, 1)  # (B, F, T)
+    x = x_old.unsqueeze(-3)  # (B, 1, F, T)
 
     tp = TensorProduct(F, L, L, L, Nz=1)
     tp1 = TensorProduct1(F, L, L, L, for_atomic_moment=False)
@@ -44,9 +46,9 @@ def test_TensorProduct(NT0, NT1, NT2, NT3):
     # 2. Nz = 2: sector logic (d = e XOR f)
     tp_nd2 = TensorProduct(F, L, L, L, Nz=2)
     x_even = x
-    x_odd  = (x * 0.5)
+    x_odd = x * 0.5
     y_even = x
-    y_odd  = (x * 0.3)
+    y_odd = x * 0.3
 
     # --- Odd sector must be zero when x_odd=0 and y_odd=0 (0x0=0, 1x1=0) ---
     x_noodd = torch.cat([x_even, torch.zeros_like(x_odd)], dim=-3)
@@ -74,10 +76,10 @@ def test_TensorProductWeighted1(NT0, NT1, NT2, NT3):
     base = torch.cat([NT0, NT1, NT2, NT3], dim=-1)
 
     # 1. Nz = 1: compare with reference implementations
-    x_old = base.repeat(B, F, 1)           # (B, F, T)
-    x = x_old.unsqueeze(-3)                # (B, 1, F, T)
-    y_old = base.repeat(B, 1)              # (B, T)
-    y = y_old[:, None, :]                  # (B, 1, T)
+    x_old = base.repeat(B, F, 1)  # (B, F, T)
+    x = x_old.unsqueeze(-3)  # (B, 1, F, T)
+    y_old = base.repeat(B, 1)  # (B, T)
+    y = y_old[:, None, :]  # (B, 1, T)
 
     tp = TensorProductWeighted1(F, L, L, L)
     tp1 = TensorProduct1(F, L, L, L, for_atomic_moment=True)
@@ -100,10 +102,10 @@ def test_TensorProductWeighted1(NT0, NT1, NT2, NT3):
 
     # 2. x with Nz=2, y with Nz=1 (d = e XOR 0 = e)
     x_even = x
-    x_odd = (x * 0.5)
+    x_odd = x * 0.5
     x_full = torch.cat([x_even, x_odd], dim=-3)
     z_full = tp(x_full, y, R)
-    
+
     assert z_full.shape == (B, 2, F, (3 ** (L + 1) - 1) // 2)
     # Output sector 0 should be the product of x_even and y
     assert torch.allclose(z_full[:, 0:1], z, atol=1e-6)
@@ -120,11 +122,11 @@ def test_TensorProductWeighted2(NT0, NT1, NT2, NT3):
 
     x_old = base.repeat(B, F, 1)
     x_even = x_old.unsqueeze(-3)
-    x_odd  = (x_old * 0.5).unsqueeze(-3)
-    
+    x_odd = (x_old * 0.5).unsqueeze(-3)
+
     y_old = base.repeat(B, 1)
     y_even = y_old.unsqueeze(-2)
-    y_odd  = (y_old * 0.3).unsqueeze(-2)
+    y_odd = (y_old * 0.3).unsqueeze(-2)
 
     tp_nd2 = TensorProductWeighted2(F, L, L, L)
     num_paths = sum(len(v) for v in tp_nd2.paths.values())
