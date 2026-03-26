@@ -1,3 +1,5 @@
+"""Learning-rate schedulers for carnet training."""
+
 import torch
 from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts, LinearLR, SequentialLR
 
@@ -5,12 +7,20 @@ from torch.optim.lr_scheduler import CosineAnnealingWarmRestarts, LinearLR, Sequ
 def LinearWarmupCosineAnnealingWarmRestarts(
     optimizer, start_factor: float, warmup_epochs: int, **kwargs
 ):
-    """
-    Create a learning rate scheduler that combines linear warmup and cosine annealing
-    with warm restarts.
+    """Create a scheduler that combines linear warmup and cosine annealing with warm restarts.
 
     Args:
-        kwargs: keyword arguments for the CosineAnnealingWarmRestarts scheduler.
+        optimizer: Wrapped optimizer.
+        start_factor: Multiplicative factor for the initial learning rate at epoch 0.
+            The LR increases linearly from ``lr * start_factor`` to ``lr`` over
+            ``warmup_epochs`` epochs.
+        warmup_epochs: Number of epochs for the linear warmup phase.
+        **kwargs: Additional keyword arguments forwarded to
+            :class:`~torch.optim.lr_scheduler.CosineAnnealingWarmRestarts`.
+
+    Returns:
+        A :class:`~torch.optim.lr_scheduler.SequentialLR` that first applies linear
+        warmup and then cosine annealing with warm restarts.
     """
     return SequentialLR(
         optimizer,

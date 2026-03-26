@@ -1,3 +1,5 @@
+"""PyG transforms for atomic structure data."""
+
 from typing import Union
 
 import torch

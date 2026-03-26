@@ -1,3 +1,5 @@
+"""Ziegler-Biersack-Littmark (ZBL) nuclear repulsion potential."""
+
 from typing import Any, Optional, Tuple
 
 import ase.data
@@ -62,8 +64,17 @@ class ZBLEnergy(torch.nn.Module):
         edge_idx: Tensor,
         atomic_number: Tensor,
     ) -> torch.Tensor:
-        """
-        Compute ZBL energy of each atom.
+        """Compute ZBL atomic energies.
+
+        Args:
+            edge_vector: Displacement vectors from center to neighbor atoms.
+                Shape ``(n_edges, 3)``.
+            edge_idx: Edge indices ``[i, j]`` for center and neighbor atoms.
+                Shape ``(2, n_edges)``.
+            atomic_number: Atomic number of each atom. Shape ``(n_atoms,)``.
+
+        Returns:
+            Per-atom ZBL energy contribution. Shape ``(n_atoms,)``.
         """
 
         # Indices of center atoms i and neighbor atoms j; (n_edges,)
@@ -134,5 +145,14 @@ class ZBLEnergy(torch.nn.Module):
         return zbl_conf, zbl_atom
 
 
-def inverse_softplus(x: Tensor):
+def inverse_softplus(x: Tensor) -> Tensor:
+    """Inverse of the softplus function: ``log(exp(x) - 1)``.
+
+    Args:
+        x: Input tensor. Values must be positive to avoid ``log`` of a
+            non-positive number.
+
+    Returns:
+        Tensor of the same shape as ``x``.
+    """
     return torch.log(torch.exp(x) - 1.0)

@@ -1,3 +1,5 @@
+"""Autograd-based force and virial stress computation."""
+
 import torch
 from torch import Tensor
 
@@ -47,7 +49,7 @@ def compute_forces_stress(
         strain: shape(B, 3, 3), strain tensor. B is the batch size.
         training: Whether the model is in training mode.
 
-    Return:
+    Returns:
         Forces on the atoms. Shape (n_atoms, 3).
         Virial stress on the atoms. Shape (B, 3, 3).
     """
@@ -92,7 +94,7 @@ def compute_forces_stress_single_config(
         strain: shape(3, 3), strain tensor.
         training: Whether the model is in training mode.
 
-    Return:
+    Returns:
         Forces on the atoms. Shape (n_atoms, 3).
         Virial stress on the atoms. Shape (3, 3).
     """

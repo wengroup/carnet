@@ -1,7 +1,21 @@
+"""Multi-layer perceptron (MLP) module."""
+
 from torch import Tensor, nn
 
 
 class MLP(nn.Module):
+    """MLP with SiLU activation.
+
+    Total number of layers is ``len(hidden_features) + 1``.
+
+    Args:
+        in_features: Size of each input sample.
+        out_features: Size of each output sample.
+        hidden_features: List of hidden layer sizes. If ``None``, no hidden layers.
+        activation: Activation function applied between layers. Default is SiLU.
+        out_activation: Whether to apply the activation function after the last layer.
+    """
+
     def __init__(
         self,
         in_features: int,
@@ -10,18 +24,6 @@ class MLP(nn.Module):
         activation: nn.Module = nn.SiLU(),
         out_activation: bool = False,
     ):
-        """
-        MLP with SiLU activation.
-
-        Total number of layers is len(hidden_features) + 1.
-
-        Args:
-            in_features:
-            out_features:
-            hidden_features: List of hidden layer sizes. If None, no hidden layers.
-            activation: Activation function. Default is SiLU.
-            out_activation: Whether to apply activation to the output layer.
-        """
         super().__init__()
         self.in_features = in_features
         self.out_features = out_features
@@ -44,4 +46,11 @@ class MLP(nn.Module):
         self.layers = nn.Sequential(*layers)
 
     def forward(self, input: Tensor) -> Tensor:
+        """
+        Args:
+            input: tensor of shape (..., in_features).
+
+        Returns:
+            tensor of shape (..., out_features).
+        """
         return self.layers(input)

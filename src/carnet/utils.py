@@ -27,7 +27,16 @@ def smooth_norm(x: Tensor, dim: int = -1, eps: float = 1e-7) -> Tensor:
 
 
 def time_it(func, *args, **kwargs):
-    """Time a function."""
+    """Time a function and print the average wall-clock time.
+
+    Args:
+        func: Callable to time.
+        *args: Positional arguments forwarded to ``func``.
+        **kwargs: Keyword arguments forwarded to ``func``.
+
+    Returns:
+        The return value of ``func(*args, **kwargs)``.
+    """
     import time
 
     num_runs = 1
@@ -53,13 +62,13 @@ def get_rotation_matrix(
     """
     Create a 3D rotation matrix from Euler angles.
 
-    Parameters:
-        angles: 3 rotation angles (a, b, c)
-        order: rotation order (e.g., 'xyz', 'zyx', etc.)
-        degrees: whether angles are in degrees (default: radians)
+    Args:
+        angles: 3 rotation angles ``(a, b, c)``.
+        order: rotation order (e.g., ``'xyz'``, ``'zyx'``).
+        degrees: if ``True``, angles are interpreted as degrees; otherwise radians.
 
     Returns:
-        3x3 rotation matrix
+        3x3 rotation matrix as a float tensor.
     """
     if degrees:
         angles = [math.radians(angle) for angle in angles]

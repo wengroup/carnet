@@ -1,3 +1,5 @@
+"""Linear map and linear combination modules for equivariant feature tensors."""
+
 import math
 
 import torch
@@ -202,6 +204,9 @@ class LinearMap2(nn.Module):
     species.
 
     Args:
+        in_features: F, number of input features.
+        out_features: F', number of output features.
+        num_atom_types: number of distinct atom species.
         bias: whether to add bias. If True, bias is added to the even Z2 sector
             (Nz=0) at the scalar position (T=0) only, preserving equivariance.
     """
@@ -268,10 +273,13 @@ class LinearMap3(nn.Module):
     """
     Linear map of tensors.
 
-    Similar to LinearMap, but the weight matrix is different for atoms of different
-    species.
+    Similar to LinearMap, but separates the weight into a feature weight and a
+    per-species scalar, rather than a full species-dependent matrix as in LinearMap2.
 
     Args:
+        in_features: F, number of input features.
+        out_features: F', number of output features.
+        num_atom_types: number of distinct atom species.
         bias: whether to add bias. If True, bias is added to the even Z2 sector
             (Nz=0) at the scalar position (T=0) only, preserving equivariance.
     """

@@ -1,3 +1,5 @@
+"""Utilities for converting elastic tensors to Voigt notation."""
+
 import numpy as np
 import torch
 from torch import Tensor

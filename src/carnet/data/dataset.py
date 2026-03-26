@@ -1,3 +1,5 @@
+"""PyG InMemoryDataset classes for interatomic potential and tensor property models."""
+
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -330,6 +332,14 @@ def _to_numpy(d):
 
 
 def _get_mean_atomic_energy(self) -> Tensor:
+    """Compute the mean per-atom energy across the dataset.
+
+    Args:
+        self: A dataset whose items expose ``y["energy"]`` and ``pos``.
+
+    Returns:
+        Scalar tensor with the mean atomic energy.
+    """
     energies = []
     for config in self:
         energies.append(config.y["energy"] / len(config["pos"]))
@@ -338,6 +348,14 @@ def _get_mean_atomic_energy(self) -> Tensor:
 
 
 def _get_root_mean_square_force(self) -> Tensor:
+    """Compute the root-mean-square force across the dataset.
+
+    Args:
+        self: A dataset whose items expose ``y["forces"]`` and ``pos``.
+
+    Returns:
+        Scalar tensor with the RMS force.
+    """
     s = 0
     n = 0
     for config in self:

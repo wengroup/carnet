@@ -61,7 +61,16 @@ class LayerNorm(nn.Module):
             self.register_parameter("a", None)
             self.register_parameter("b", None)
 
-    def forward(self, input: Tensor):
+    def forward(self, input: Tensor) -> Tensor:
+        """
+        Args:
+            input: tensor of shape ``(..., Nz, F, T)``, where ``Nz`` is the Z2
+                symmetry sector dimension, ``F`` is the number of features, and
+                ``T`` is the total number of tensor components.
+
+        Returns:
+            Normalized tensor of the same shape as ``input``.
+        """
 
         # shape of input: (..., Nz, F, T)
 

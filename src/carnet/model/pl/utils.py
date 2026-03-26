@@ -1,3 +1,5 @@
+"""Utilities for loading and managing Lightning checkpoints and models."""
+
 import subprocess
 from pathlib import Path
 

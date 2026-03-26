@@ -1,3 +1,5 @@
+"""Neighbor-list construction for atomic structures."""
+
 import numpy as np
 from matscipy.neighbours import neighbour_list
 

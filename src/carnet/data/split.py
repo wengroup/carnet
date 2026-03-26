@@ -1,3 +1,5 @@
+"""Train/val/test split utilities for pandas DataFrames."""
+
 from typing import Optional
 
 import pandas as pd

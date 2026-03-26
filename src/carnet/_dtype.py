@@ -1,3 +1,5 @@
+"""Default dtype constants used throughout the carnet package."""
+
 import torch
 
 DTYPE = torch.get_default_dtype()
