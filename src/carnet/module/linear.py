@@ -37,13 +37,13 @@ class LinearCombination(nn.Module):
     def forward(self, input: Tensor) -> Tensor:
         """
         Args:
-            input: tensor of shape (...,P, F, t)
+            input: tensor of shape (..., P, F, t)
 
         Returns:
             tensor of shape (..., F, t)
         """
 
-        return torch.einsum("pf,...pft->...ft", self.weight, input)
+        return torch.einsum("pf, ...pft -> ...ft", self.weight, input)
 
     def get_weights(self) -> Tensor:
         """Return the combination weights of shape (in_features, const_features)."""
@@ -98,7 +98,7 @@ class SlicedLinearCombination(nn.Module):
         W_full = self.weight[self.weight_map]
 
         # (t, p, f) * (..., p, f, t) -> (..., f, t)
-        # We use einsum to handle the shared t dimension correctly
+        # We use einsum to handle the shared t dimension correctly.
         return torch.einsum("tpf, ...pft -> ...ft", W_full, input)
 
     def get_in_feature_weights(self, i: int) -> Tensor:
@@ -132,16 +132,14 @@ class LinearMap(nn.Module):
     """
     Linear map of tensors.
 
-    Given a tensor of shape (..., F, t), this module computes the linear map of the
-    tensor along the F (last but one) dimension, and returns a tensor of shape
-    (..., F', t).
+    Given a tensor of shape (..., Nz, F, t), this module computes the linear map of the
+    tensor along the F dimension, and returns a tensor of shape (..., Nz, F', t).
 
     Args:
         in_features: F
         out_features: F'
-        bias: whether to add bias. Typically, should be `False`, except when t=1
-            (scalar case); otherwise, the bias would be added to all slices along t,
-            which will break the equivariance.
+        bias: whether to add bias. If True, bias is added to the even Z2 sector
+            (Nz=0) at the scalar position (T=0) only, preserving equivariance.
     """
 
     def __init__(self, in_features: int, out_features: int, bias: bool = False):
@@ -173,17 +171,19 @@ class LinearMap(nn.Module):
     def forward(self, input: Tensor) -> Tensor:
         """
         Args:
-            input: tensor of shape (..., F, t)
+            input: tensor of shape (..., Nz, F, t)
 
         Returns:
-            tensor of shape (..., F', t)
+            tensor of shape (..., Nz, F', t)
         """
-
-        # out = torch.einsum("ij,...jt->...it", self.weight, input)
+        # matmul broadcasts (F', F) over all leading dims including Nz:
+        # (F', F) @ (..., Nz, F, t) -> (..., Nz, F', t)
         out = torch.matmul(self.weight, input)
 
         if self.bias is not None:
-            out += self.bias.unsqueeze(-1)
+            # bias is an invariant constant (even/time-even) → add to
+            # even Z2 sector (Nz=0), scalar position (T=0) only.
+            out[..., 0, :, 0] = out[..., 0, :, 0] + self.bias
 
         return out
 
@@ -202,9 +202,8 @@ class LinearMap2(nn.Module):
     species.
 
     Args:
-        bias: whether to add bias. Typically, should be `False`, except when t=1
-            (scalar case); otherwise, the bias would be added to all slices along t,
-            which will break the equivariance.
+        bias: whether to add bias. If True, bias is added to the even Z2 sector
+            (Nz=0) at the scalar position (T=0) only, preserving equivariance.
     """
 
     def __init__(
@@ -242,25 +241,25 @@ class LinearMap2(nn.Module):
     def forward(self, input: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
-            input: shape (N, Nd, F, t), where Nd is the discrete-symmetry channel dim,
+            input: shape (N, Nz, F, t), where Nz is the Z2 symmetry sector dim,
                 and F is the in_features.
             atom_type: shape (N,)
 
         Returns:
-            shape (N, Nd, F', t), where F' is the out_features.
+            shape (N, Nz, F', t), where F' is the out_features.
         """
         # self.weight: (num_atom_types, out_features, in_features)
         # W: (N, out_features, in_features)
         W = self.weight[atom_type]
 
-        # (N, 1, out, in) @ (N, Nd, in, t) -> (N, Nd, out, t)
+        # (N, 1, out, in) @ (N, Nz, in, t) -> (N, Nz, out, t)
         out = W[:, None] @ input
 
         if self.bias is not None:
             b = self.bias[atom_type]  # (N, out_features)
-            out = (
-                out + b[:, None, :, None]
-            )  # (N, 1, out, 1) broadcasts over (N, Nd, out, t)
+            # bias is an invariant constant (even parity / time-even) → add to
+            # even Z2 sector (Nz=0), scalar position (T=0) only.
+            out[..., 0, :, 0] = out[..., 0, :, 0] + b
 
         return out
 
@@ -273,9 +272,8 @@ class LinearMap3(nn.Module):
     species.
 
     Args:
-        bias: whether to add bias. Typically, should be `False`, except when t=1
-            (scalar case); otherwise, the bias would be added to all slices along t,
-            which will break the equivariance.
+        bias: whether to add bias. If True, bias is added to the even Z2 sector
+            (Nz=0) at the scalar position (T=0) only, preserving equivariance.
     """
 
     def __init__(
@@ -313,25 +311,25 @@ class LinearMap3(nn.Module):
     def forward(self, input: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
-            input: shape (N, Nd, F, t), where Nd is the discrete-symmetry channel dim,
+            input: shape (N, Nz, F, t), where Nz is the Z2 symmetry sector dim,
                 and F is the in_features.
             atom_type: shape (N,)
 
         Returns:
-            shape (N, Nd, F', t), where F' is the out_features.
+            shape (N, Nz, F', t), where F' is the out_features.
         """
-        # (out, in) @ (N, Nd, in, t) -> (N, Nd, out, t)  — matmul broadcasts over leading dims
+        # (out, in) @ (N, Nz, in, t) -> (N, Nz, out, t)  — matmul broadcasts over leading dims
         out = torch.matmul(self.weight_feats, input)
         w_species = self.weight_species[atom_type]  # (N,)
         out = (
             out * w_species[:, None, None, None]
-        )  # (N, 1, 1, 1) broadcasts over (N, Nd, out, t)
+        )  # (N, 1, 1, 1) broadcasts over (N, Nz, out, t)
 
         if self.bias is not None:
             b = self.bias[atom_type]  # (N, out_features)
-            out = (
-                out + b[:, None, :, None]
-            )  # (N, 1, out, 1) broadcasts over (N, Nd, out, t)
+            # bias is an invariant constant (even parity / time-even) → add to
+            # even Z2 sector (Nz=0), scalar position (T=0) only.
+            out[..., 0, :, 0] = out[..., 0, :, 0] + b
 
         return out
 
@@ -397,20 +395,22 @@ class SlicedLinearMap(nn.Module):
     def forward(self, input: Tensor) -> Tensor:
         """
         Args:
-            input: tensor of shape (..., F, T)
+            input: tensor of shape (..., Nz, F, T)
 
         Returns:
-            tensor of shape (..., F', T)
+            tensor of shape (..., Nz, F', T)
         """
         # Expand weights to (T, out_F, in_F)
         W_full = self.weight[self.weight_map]
 
         # (T, out_F, in_F) * (..., in_F, T) -> (..., out_F, T)
+        # We use einsum to handle the shared T dimension correctly.
         out = torch.einsum("tif, ...ft -> ...it", W_full, input)
 
         if self.bias_param is not None:
-            # Add bias only to the first entry of the T dimension (the scalar)
-            out[..., 0] = out[..., 0] + self.bias_param
+            # bias_param is an invariant constant (even parity / time-even).
+            # Add to even Z2 sector (Nz=0, dim -3), scalar position (T=0, dim -1) only.
+            out[..., 0, :, 0] = out[..., 0, :, 0] + self.bias_param
 
         return out
 
@@ -468,17 +468,17 @@ class SlicedLinearMap2(nn.Module):
     def forward(self, input: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
-            input: tensor of shape (..., F, T)
+            input: tensor of shape (..., Nz, F, T)
             atom_type: shape (N,)
 
         Returns:
-            tensor of shape (..., F', T)
+            tensor of shape (..., Nz, F', T)
         """
 
         out = []
         for layer, s in zip(self.linear, self.slices):
             out.append(layer(input[..., s], atom_type))
-        out = torch.cat(out, dim=-1)  # Shape (..., F', T)
+        out = torch.cat(out, dim=-1)  # Shape (..., Nz, F', T)
         return out
 
 
@@ -535,15 +535,15 @@ class SlicedLinearMap3(nn.Module):
     def forward(self, input: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
-            input: tensor of shape (..., F, T)
+            input: tensor of shape (..., Nz, F, T)
             atom_type: shape (N,)
 
         Returns:
-            tensor of shape (..., F', T)
+            tensor of shape (..., Nz, F', T)
         """
 
         out = []
         for layer, s in zip(self.linear, self.slices):
             out.append(layer(input[..., s], atom_type))
-        out = torch.cat(out, dim=-1)  # Shape (..., F', T)
+        out = torch.cat(out, dim=-1)  # Shape (..., Nz, F', T)
         return out

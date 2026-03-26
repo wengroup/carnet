@@ -16,7 +16,7 @@ def test_HyperMoment(config_info):
     hm = HyperMoment(F, L, max_out_L)
     out = hm(x)
 
-    # Check the total shape; Nd=1 for mode="none"
+    # Check the total shape; Nz=1 for mode="none"
     assert out.shape == (num_atoms, 1, F, (3 ** (max_out_L + 1) - 1) // 2)
 
     # Check each l is a natural tensor (select sector 0)

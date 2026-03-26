@@ -1,8 +1,10 @@
 import torch
 from natt.utils import is_symmetric, is_traceless
 
-from carnet.module.layer import Layer
+from carnet.module.layer import Layer, LayerMagnetic
 from carnet.module.radial import RadialBasis
+from carnet.core.unit_vector import Polyadics
+from carnet.utils import smooth_norm, smooth_normalize
 
 from ..conftest import create_feature_tensors
 
@@ -38,7 +40,7 @@ def test_Layer(config_info):
 
     out = layer(edge_vector, edge_idx, atom_type, x, radial_basis, None)
 
-    # Check the total shape; Nd=1 for mode="none"
+    # Check the total shape; Nz=1 for mode="none"
     assert out.shape == (num_atoms, 1, F, (3 ** (max_out_L + 1) - 1) // 2)
 
     # Check each l is a natural tensor (select sector 0)
@@ -51,3 +53,85 @@ def test_Layer(config_info):
 
         assert is_symmetric(sliced, start_dim=2, atol=1e-6), f"l={l3} is not symmetric"
         assert is_traceless(sliced, start_dim=2, atol=1e-5), f"l={l3} is not traceless"
+
+
+def test_LayerMagnetic(config_info):
+    coords, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = config_info
+    Na = num_atoms.sum()
+
+    F = 5
+    L1 = 0
+    L2 = L3 = 2
+    max_out_L = 2
+
+    # First layer input: (Na, 2, F, 1)
+    x = torch.zeros(Na, 2, F, 1)
+    x[:, 0, :, 0] = torch.randn(Na, F)
+
+    # Magmon
+    magmon = torch.randn(Na, 3)
+    magmon_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
+    magmon_poly = magmon_polyadics_module(smooth_normalize(magmon))
+
+    radial_mag = RadialBasis(8, 5.0, basis_type="bessel")
+    magmon_radial = radial_mag(smooth_norm(magmon))
+
+    # Position radial
+    radial_pos = RadialBasis(8, 5.0, basis_type="bessel")
+    radial_basis = radial_pos(torch.linalg.vector_norm(edge_vector, dim=-1))
+
+    layer = LayerMagnetic(
+        F=F,
+        L1=L1,
+        L2=L2,
+        L3=L3,
+        num_atom_types=num_atom_types,
+        num_average_neigh=1.0,
+        radial_output_dim=radial_pos.output_dim,
+        magmon_radial_output_dim=radial_mag.output_dim,
+        max_out_L=max_out_L,
+        layer_index=0,
+    )
+
+    out = layer(
+        edge_vector,
+        edge_idx,
+        atom_type,
+        x,
+        radial_basis,
+        None,
+        magmon_poly=magmon_poly,
+        magmon_radial=magmon_radial,
+    )
+
+    # Check the total shape; Nz=2 for magnetic mode
+    assert out.shape == (Na, 2, F, (3 ** (max_out_L + 1) - 1) // 2)
+
+    # Later layer
+    L1_later = 2
+    x_later = torch.randn(Na, 2, F, (3 ** (L1_later + 1) - 1) // 2)
+    layer_later = LayerMagnetic(
+        F=F,
+        L1=L1_later,
+        L2=L2,
+        L3=L3,
+        num_atom_types=num_atom_types,
+        num_average_neigh=1.0,
+        radial_output_dim=radial_pos.output_dim,
+        magmon_radial_output_dim=radial_mag.output_dim,
+        max_out_L=max_out_L,
+        layer_index=1,
+    )
+
+    out_later = layer_later(
+        edge_vector,
+        edge_idx,
+        atom_type,
+        x_later,
+        radial_basis,
+        None,
+        magmon_poly=magmon_poly,
+        magmon_radial=magmon_radial,
+    )
+
+    assert out_later.shape == (Na, 2, F, (3 ** (max_out_L + 1) - 1) // 2)

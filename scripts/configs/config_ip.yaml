@@ -55,6 +55,10 @@ model:
   num_layers: 2 # number of layers
   num_average_neigh: auto # average number of neighbors (float), if `auto` determined automatically from training set
 
+  # Z2 symmetry mode: "none" (default), "parity" for spatial inversion symmetry.
+  # Uncomment to enable parity symmetry (even/odd split of polar and axial components).
+  # z2_sym_mode: parity
+
   # ZBL repulsion
   use_zbl: true # use ZBL potential for short-range repulsion
   zbl_trainable: true # Train ZBL parameters or not; ignored if `use_zbl` is `false`

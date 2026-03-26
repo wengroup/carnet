@@ -8,6 +8,24 @@ import torch
 from torch import Tensor, nn
 
 
+def smooth_normalize(x: Tensor, dim: int = -1, eps: float = 1e-7) -> Tensor:
+    """Normalize ``x`` along ``dim``: ``x / sqrt(‖x‖² + eps)``.
+
+    Replaces ``F.normalize``, which can produce NaN in second-order autograd
+    (``create_graph=True``) when ``x = 0``.
+    """
+    return x / x.pow(2).sum(dim=dim, keepdim=True).add(eps).sqrt()
+
+
+def smooth_norm(x: Tensor, dim: int = -1, eps: float = 1e-7) -> Tensor:
+    """Compute the norm of ``x`` along ``dim``: ``sqrt(‖x‖² + eps)``.
+
+    Replaces ``torch.linalg.vector_norm``, which can produce NaN in second-order
+    autograd (``create_graph=True``) when ``x = 0``.
+    """
+    return x.pow(2).sum(dim=dim).add(eps).sqrt()
+
+
 def time_it(func, *args, **kwargs):
     """Time a function."""
     import time

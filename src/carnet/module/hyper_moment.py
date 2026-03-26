@@ -33,6 +33,10 @@ class HyperMoment(nn.Module):
         max_out_L: Max rank for the output hyper moment feature tensor.
             If None, set to L.
         max_degree: Max correlation degree of the hyper moment feature tensor.
+        tp_path_mode: Path-selection strategy for the tensor products.
+        tp_path_polar_only: Restrict coupling paths to polar-only.
+        level: Maximum level when tp_path_mode="level".
+        Nz: Z2 sector count. 1 for z2_sym_mode="none", 2 for parity/time_reversal.
     """
 
     def __init__(
@@ -44,6 +48,7 @@ class HyperMoment(nn.Module):
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
         level: int = None,
+        Nz: int = 1,
     ):
         super().__init__()
 
@@ -83,6 +88,7 @@ class HyperMoment(nn.Module):
                     L,
                     L,
                     out_L,
+                    Nz=Nz,
                     normalize="unity",
                     path_mode=tp_path_mode,
                     path_polar_only=tp_path_polar_only,
@@ -105,11 +111,12 @@ class HyperMoment(nn.Module):
     def forward(self, x: Tensor) -> Tensor:
         """
         Args:
-            x: Atomic moment tensors. Shape (..., F, T), where F is the number of
-                features, and T=(3**(L+1)-1)/2 is the number of tensor components.
+            x: Atomic moment tensors. Shape (..., Nz, F, T), where Nz is the
+                Z2 symmetry sector dim, F is the number of features,
+                and T=(3**(L+1)-1)/2 is the tensor dim.
 
         Returns:
-            Hyper moments. Shape (n_atoms, F, T'), where T' is the number of tensor
+            Hyper moments. Shape (n_atoms, Nz, F, T'), where T' is the number of tensor
             components, determined by max_out_L.
         """
         assert x.shape[-1] == (3 ** (self.L + 1) - 1) // 2, "Invalid input shape."

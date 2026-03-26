@@ -17,8 +17,8 @@ class LayerNorm(nn.Module):
         """
         Layer normalization layer.
 
-        For a feature tensor of shape (..., F, T), this layer normalizes the features
-        using statistics computed across the channel dimension (F).
+        For a feature tensor of shape (..., Nz, F, T), this layer normalizes the
+        features using statistics computed across the channel dimension (F).
         Statistics are computed separately for each slice across the T dimension.
 
         For scalars, the normalization is
@@ -63,7 +63,7 @@ class LayerNorm(nn.Module):
 
     def forward(self, input: Tensor):
 
-        # shape of input: (..., F, T)
+        # shape of input: (..., Nz, F, T)
 
         # For each feature slice:
         # 1. compute norm (when `norm`) or norm dividing by number of elements of each
@@ -75,32 +75,32 @@ class LayerNorm(nn.Module):
         start = 0
         for size in self.slice_sizes:
             end = start + size
-            data = input[..., :, start:end]  # (..., F, size)
+            data = input[..., :, start:end]  # (..., Nz, F, size)
 
             if size == 1:
                 # Compute mean across feature dimension (F) for scalar. This assumes input 0 is
                 # a scalar, which should be the case.
-                mean = data.mean(dim=-2, keepdim=True)  # (..., 1, 1)
+                mean = data.mean(dim=-2, keepdim=True)  # (..., Nz, 1, 1)
                 data = data - mean
 
             if self.normalization == "component":
-                # (..., F, 1)
+                # (..., Nz, F, 1)
                 norm = data.pow(2).mean(dim=-1, keepdim=True)
             elif self.normalization == "norm":
-                # (..., F, 1)
+                # (..., Nz, F, 1)
                 norm = data.pow(2).sum(dim=-1, keepdim=True)
             else:
                 raise ValueError()
 
-            # (..., 1, 1)
+            # (..., Nz, 1, 1)
             scaling = torch.sqrt(norm.mean(dim=-2, keepdim=True) + self.eps)
 
-            data = data / scaling  # (..., F, slice_size)
+            data = data / scaling  # (..., Nz, F, slice_size)
             out.append(data)
 
             start = end
 
-        out = torch.cat(out, dim=-1)  # (..., F, T)
+        out = torch.cat(out, dim=-1)  # (..., Nz, F, T)
 
         if self.affine:
             # `a` is of the shape (F, len(slice_sizes)), we make it of the shape
@@ -108,6 +108,6 @@ class LayerNorm(nn.Module):
             # it across the T dimension according to the slice sizes.
             a = torch.repeat_interleave(self.a, self.slice_sizes, dim=1)
             out *= a
-            out[..., :, 0:1] += self.b
+            out[..., :, :, 0:1] += self.b
 
         return out

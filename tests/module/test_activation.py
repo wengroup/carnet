@@ -33,7 +33,7 @@ def test_elu():
     assert_one(elu, 0.0, 0.0)
     assert_one(elu, 1.0, 1.0)
 
-    _plot(elu)
+    # _plot(elu)
 
 
 def test_relu():
@@ -41,7 +41,7 @@ def test_relu():
     assert_one(relu, 0.0, 0.0)
     assert_one(relu, 1.0, 1.0)
 
-    _plot(relu)
+    # _plot(relu)
 
 
 def test_silu():
@@ -51,7 +51,7 @@ def test_silu():
     assert_one(silu, 0.0, 0.0)
     assert_one(silu, 1.0, f(1.0))
 
-    _plot(silu)
+    # _plot(silu)
 
 
 def test_shifted_softplus():
@@ -61,4 +61,4 @@ def test_shifted_softplus():
     assert_one(shifted_softplus, 0.0, 0.0)
     assert_one(shifted_softplus, 1.0, f(1.0))
 
-    _plot(shifted_softplus)
+    # _plot(shifted_softplus)

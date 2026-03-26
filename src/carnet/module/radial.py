@@ -97,9 +97,12 @@ class BesselBasis(nn.Module):
         self.register_buffer("prefactor", torch.tensor((2.0 / r_cut) ** 0.5))
 
     def forward(self, r: Tensor) -> Tensor:
-        return (
-            self.prefactor * torch.sin(self.freqs * r.unsqueeze(-1)) / r.unsqueeze(-1)
-        )
+        # Rewrite sin(freq*r)/r = freq * sinc(freq*r/π), using PyTorch's normalized
+        # sinc: sinc(x) = sin(π*x)/(π*x), with sinc(0) = 1 exactly.
+        # This avoids the 0/0 = NaN that the naive sin(freq*r)/r produces when r=0
+        # (e.g. for non-magnetic atoms whose magmon magnitude is zero).
+        r_ = r.unsqueeze(-1)
+        return self.prefactor * self.freqs * torch.sinc(self.freqs * r_ / torch.pi)
 
 
 @torch.jit.script

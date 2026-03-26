@@ -169,23 +169,23 @@ def batched_config_info(config_info):
     return coords, atom_types, edge_vector, edge_idx, num_atoms, num_atom_types
 
 
-def create_feature_tensors(n_atoms: int, F: int, L: int, Nd: int = 1):
+def create_feature_tensors(n_atoms: int, F: int, L: int, Nz: int = 1):
     """
     Create atomic features for testing.
 
     Args:
         n_atoms: number of atoms
-        Nd: discrete-symmetry channel dim (1 for mode="none")
+        Nz: Z2 symmetry sector dim (1 for mode="none")
         F: channel dimension
         L: maximum rank of natural tensors, the feature tensor will have ranks up to L.
 
     Returns:
-        Tensor of shape (n_atoms, Nd, F, T), where T = (3**(L+1) - 1) // 2. The values
-        across n_atoms, Nd, and F dims are the same.
+        Tensor of shape (n_atoms, Nz, F, T), where T = (3**(L+1) - 1) // 2. The values
+        across n_atoms, Nz, and F dims are the same.
 
     """
     x = torch.cat([get_NT(l).view(-1) for l in range(L + 1)])
     x = x.repeat(n_atoms, F, 1)   # (n_atoms, F, T)
-    x = x.unsqueeze(1).expand(n_atoms, Nd, F, -1).clone()  # (n_atoms, Nd, F, T)
+    x = x.unsqueeze(1).expand(n_atoms, Nz, F, -1).clone()  # (n_atoms, Nz, F, T)
 
     return x

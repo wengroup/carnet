@@ -94,8 +94,9 @@ class StructureScalar(nn.Module):
     ) -> tuple[Tensor, Tensor]:
         """
         Args:
-            atom_feats: list of scalar atomic features, each of shape (n_atoms, F, 1),
-                where `F` is the channel dimension.
+            atom_feats: list of scalar atomic features, each of shape (n_atoms, Nz, F, 1),
+                where `Nz` is the Z2 symmetry sector dimension and `F` is the
+                channel dimension.
             atom_type: The atomic type of each atom. Shape (n_atoms,).
             atomic_number: The atomic numbers of each atom. 1D tensor. Note the
                 difference between atom_type and atomic_numbers: the former is the
@@ -114,8 +115,8 @@ class StructureScalar(nn.Module):
 
         v_atom = 0
         for i, fn in enumerate(self.out_layers):
-            # Select sector 0 (even / time-even) from the Nd axis, then squeeze the
-            # scalar T dim. atom_feats[i]: (Na, Nd, F, 1) → af: (Na, F)
+            # Select sector 0 (even / time-even) from the Nz axis, then squeeze the
+            # scalar T dim. atom_feats[i]: (Na, Nz, F, 1) → af: (Na, F)
             af = atom_feats[i][:, 0, :, :]   # (Na, F, 1)
             v_atom += fn(af.squeeze(-1)).view(-1)  # shape (n_atoms,)
 
@@ -277,8 +278,8 @@ class AtomicTensor(nn.Module):
         """
         assert len(atom_feats) == self.num_atom_feats, "Incorrect number of atom feats."
 
-        # Select sector 0 (even / time-even) from the Nd axis.
-        # atom_feats[i]: (Na, Nd, F, T) → (Na, F, T)
+        # Select sector 0 (even / time-even) from the Nz axis.
+        # atom_feats[i]: (Na, Nz, F, T) → (Na, F, T)
         new_atom_feats = [x[:, 0, :, :] for x in atom_feats]
 
         # Apply layer norm to the last layer's atomic feats
@@ -483,6 +484,11 @@ class _AtomicScalar(nn.Module):
 
     def forward(self, atom_feats: list[Tensor], atom_type: Tensor) -> Tensor:
         """
+        Args:
+            atom_feats: list of atomic features, each of shape (n_atoms, F, 1).
+                The Nz axis has already been stripped by the caller (AtomicTensor).
+            atom_type: The atomic type of each atom. Shape (n_atoms,).
+
         Returns:
             Shape (n_atoms, out_features, 1).
         """
@@ -490,7 +496,8 @@ class _AtomicScalar(nn.Module):
 
         V = 0
         for i, fn in enumerate(self.layers):
-            # shape (n_atoms, out_features, 1)
+            # atom_feats[i]: (Na, out_features, 1)
+            # fn(af): (Na, out_features) → (Na, out_features, 1)
             V += fn(atom_feats[i].squeeze(-1)).unsqueeze(-1)
 
         # TODO, allow the per species scale and shift?
@@ -509,7 +516,7 @@ class _AtomicScalar(nn.Module):
 
         # Bias for each atomic type
         if self.element_bias is not None:
-            V += self.element_bias[atom_type].view(-1, 1, 1)
+            V += self.element_bias[atom_type].view(-1, 1, 1)  # (Na,) → (Na, 1, 1)
 
         return V
 
@@ -551,14 +558,18 @@ class _AtomicTensor(nn.Module):
 
     def forward(self, atom_feats: list[Tensor], atom_type: Tensor) -> Tensor:
         """
+        Args:
+            atom_feats: list of atomic features, each of shape (n_atoms, Nz, F, T).
+            atom_type: The atomic type of each atom. Shape (n_atoms,).
+
         Returns:
-            Shape (n_atoms, out_features, 3**l).
+            Shape (n_atoms, Nz, out_features, T).
         """
         assert len(atom_feats) == self.num_atom_feats, "Incorrect number of atom feats."
 
         V = 0
         for i, fn in enumerate(self.layers):
-            V += fn(atom_feats[i])  # shape (n_atoms,out_features, 3**l)
+            V += fn(atom_feats[i])  # shape (n_atoms, Nz, out_features, 3**l)
 
         # TODO, allow the per species scale and shift?
         # Shift and scale the output

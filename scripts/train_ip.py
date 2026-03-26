@@ -13,7 +13,7 @@ from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetIP
 from carnet.data.transform import ConsecutiveAtomType
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import InteratomicPotential, InteratomicPotentialMagnetic
 from carnet.model.pl.pl_ip import InteratomicPotentialLitModule
 from carnet.model.pl.utils import (
     get_args,
@@ -179,8 +179,18 @@ def check_configs(config: dict):
             "provided in `data.target_names`."
         )
 
+    if (
+        config["loss"].get("magnetic_forces_ratio", 0.0) > 1e-6
+        and "magnetic_forces" not in config["data"]["target_names"]
+    ):
+        raise ValueError(
+            "Config inconsistence: `magnetic_forces_ratio` is set in `loss`, but "
+            "`magnetic_forces` not provided in `data.target_names`."
+        )
+
 
 def get_model(
+    model_class,
     model_hparams: dict,
     loss_hparams=None,
     metrics_hparams=None,
@@ -189,7 +199,7 @@ def get_model(
     ema_hparams=None,
     other_hparams: dict = None,
 ):
-    m = InteratomicPotential(**model_hparams)
+    m = model_class(**model_hparams)
 
     # TODO, enable jit
     # m = torch.jit.script(m)
@@ -215,7 +225,7 @@ def get_model(
     return model
 
 
-def main(config: dict):
+def main(config: dict, model_class):
     L.seed_everything(config["seed_everything"])
 
     t0 = time.perf_counter()
@@ -241,6 +251,7 @@ def main(config: dict):
     # Create new model
     if restore_checkpoint is None:
         model = get_model(
+            model_class,
             config["model"],  # do not pop to pass to other_hparams to track with WandB
             loss_hparams=config.pop("loss"),
             metrics_hparams=config.pop("metrics"),
@@ -260,7 +271,14 @@ def main(config: dict):
         # Note, given that `ckpt_path=restore_checkpoint` is passed to trainer.fit()
         # below, anything related to Lightning Trainer, such as lr_scheduler and
         # optimizer, if changed here, will not be effective, as they will be restored
-        # from the checkpoint.
+        # from the checkpoint. Then, if you want to change them, you can
+        # manually update the checkpoint file, e.g. via:
+        # carnet.model.pl.utils.update_checkpoint()
+        #
+        # This will only change stuff that is related to the training process that is
+        # native to lightning, like the ones mentioned above; it will not update stuff
+        # not native to lightning. For example, ema hyperparameters will not be restored
+        # since it is defined in the model class, not in the lightning module.
         names = {
             "loss": "loss_hparams",
             "metrics": "metrics_hparams",
@@ -272,7 +290,7 @@ def main(config: dict):
 
         model = load_model(
             InteratomicPotentialLitModule,
-            InteratomicPotential,
+            model_class,
             restore_checkpoint,
             overrides=overrides,
         )
@@ -305,7 +323,7 @@ def main(config: dict):
     #
     # If you just want to use model parameters saved in a checkpoint, which is loaded
     # above in load_model(), but not restore settings like epoch, comment out
-    # `ckpt_path = restore_checkpint`.
+    # `ckpt_path = restore_checkpoint`.
     #
     # In a restoring training, if, e.g., lr_scheduler hyperparameters are changed and
     # new values are provided in `config`, they won't be effective, since their state
@@ -360,7 +378,12 @@ def main(config: dict):
 
 if __name__ == "__main__":
 
-    config_file = Path(__file__).parent / "configs" / "config_ip.yaml"
+    # model_class = InteratomicPotential
+    # config_file = Path(__file__).parent / "configs" / "config_ip.yaml"
+
+    model_class = InteratomicPotentialMagnetic
+    config_file = Path(__file__).parent / "configs" / "config_ip_magnetic.yaml"
+
 
     config = get_args(config_file)
     pprint(config)
@@ -375,7 +398,7 @@ if __name__ == "__main__":
     # # This makes WandB to run in `offline` mode
     # swanlab.sync_wandb(wandb_run=False)
 
-    main(config)
+    main(config, model_class)
 
     # Remove the processed data directory to save space
     shutil.rmtree("./processed", ignore_errors=True)

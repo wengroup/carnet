@@ -107,6 +107,58 @@ def compute_forces_stress_single_config(
     return forces, stress
 
 
+def compute_forces_magnetic_forces(
+    energy: Tensor, coords: Tensor, magmon: Tensor, training: bool = False
+) -> tuple[Tensor, Tensor]:
+    """Compute forces and magnetic forces (gradient of energy w.r.t. magmon vectors).
+
+    Args:
+        energy: shape (n_configs,) total energy.
+        coords: shape (n_atoms, 3) atomic coordinates.
+        magmon: shape (n_atoms, 3) magnetic moment vectors.
+        training: whether the model is in training mode.
+
+    Returns:
+        forces: shape (n_atoms, 3).
+        magnetic_forces: shape (n_atoms, 3).
+    """
+    grad = torch.autograd.grad([energy.sum()], [coords, magmon], create_graph=training)
+    return -grad[0], -grad[1]
+
+
+def compute_forces_stress_magnetic_forces(
+    energy: Tensor,
+    coords: Tensor,
+    magmon: Tensor,
+    cell: Tensor,
+    strain: Tensor,
+    training: bool = False,
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Compute forces, virial stress, and magnetic forces.
+
+    Args:
+        energy: shape (n_configs,) total energy.
+        coords: shape (n_atoms, 3) atomic coordinates.
+        magmon: shape (n_atoms, 3) magnetic moment vectors.
+        cell: shape (B, 3, 3) unit cells.
+        strain: shape (B, 3, 3) strain tensors.
+        training: whether the model is in training mode.
+
+    Returns:
+        forces: shape (n_atoms, 3).
+        stress: shape (B, 3, 3).
+        magnetic_forces: shape (n_atoms, 3).
+    """
+    grad = torch.autograd.grad(
+        [energy.sum()], [coords, strain, magmon], create_graph=training
+    )
+    forces = -grad[0]
+    volume = torch.linalg.det(cell).abs().view(-1, 1, 1)
+    stress = grad[1] / volume
+    magnetic_forces = -grad[2]
+    return forces, stress, magnetic_forces
+
+
 @torch.jit.script
 def apply_strain(
     pos: Tensor, cell: Tensor, batch: Tensor

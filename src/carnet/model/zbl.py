@@ -1,3 +1,5 @@
+from typing import Any, Optional, Tuple
+
 import ase.data
 import torch
 import torch.nn.functional as F
@@ -92,6 +94,44 @@ class ZBLEnergy(torch.nn.Module):
         v_atom = scatter(v_edges, i_idx, dim=0, reduce="sum", dim_size=Z.shape[0])
 
         return v_atom
+
+    def get_energy(
+        self,
+        edge_vector: Tensor,
+        edge_idx: Tensor,
+        atomic_number: Tensor,
+        lammps_natoms: Tuple[int, int],
+        lammps_class: Optional[Any],
+        batch: Optional[Tensor],
+        num_atoms: Tensor,
+    ) -> tuple[Tensor, Tensor]:
+        """Compute ZBL atomic energies and reduce to per-configuration totals.
+
+        Args:
+            edge_vector: Shape (n_edges, 3).
+            edge_idx: Shape (2, n_edges).
+            atomic_number: Atomic number of each atom. Shape (n_atoms,).
+            lammps_natoms: (n_local, n_ghost) from LAMMPS MLIAP; (0, 0) otherwise.
+            lammps_class: The LAMMPS MLIAP Python object, or None.
+            batch: Configuration index of each atom. Shape (n_atoms,). If None,
+                inferred from num_atoms.
+            num_atoms: Number of atoms per configuration. Shape (n_configs,).
+
+        Returns:
+            zbl_conf: ZBL energy per configuration. Shape (n_configs,).
+            zbl_atom: ZBL atomic energy (local atoms only in LAMMPS mode).
+                Shape (n_atoms,) or (n_local,).
+        """
+        zbl_atom = self(edge_vector, edge_idx, atomic_number)
+        # Truncate ghosts in LAMMPS mode
+        if lammps_class is not None:
+            zbl_atom = zbl_atom[:lammps_natoms[0]]
+        if batch is None:
+            batch = torch.repeat_interleave(num_atoms)
+        zbl_conf = scatter(
+            zbl_atom, batch, reduce="sum", dim=0, dim_size=num_atoms.shape[0]
+        )
+        return zbl_conf, zbl_atom
 
 
 def inverse_softplus(x: Tensor):

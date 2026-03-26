@@ -142,6 +142,7 @@ def test_polyadics():
 
     out_ref_2 = get_polyadics_from_vector_2(a, L)
 
-    assert torch.allclose(out_poly, out_poly_3, atol=1e-6)
-    assert torch.allclose(out_poly, out_ref_1, atol=1e-6)
-    assert torch.allclose(out_poly, out_ref_2, atol=1e-6)
+    # New API: Polyadics returns (..., Nz, T); squeeze the Nz=1 dim for comparison.
+    assert torch.allclose(out_poly.squeeze(-2), out_poly_3, atol=1e-6)
+    assert torch.allclose(out_poly.squeeze(-2), out_ref_1, atol=1e-6)
+    assert torch.allclose(out_poly.squeeze(-2), out_ref_2, atol=1e-6)
