@@ -21,6 +21,10 @@ dependencies = [
     "lightning",
     "wandb",
     "scikit-learn",
+    "torchmetrics",
+    "tqdm",
+    "pyyaml",
+    "natt @ git+https://github.com/mjwen/natt.git",
 ]
 
 [project.optional-dependencies]
