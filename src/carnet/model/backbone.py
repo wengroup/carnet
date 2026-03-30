@@ -503,7 +503,7 @@ class BackboneCollinear(BackboneBase):
         edge_idx: Tensor,
         atom_type: Tensor,
         num_atoms: Tensor,
-        magmon: Optional[Tensor] = None,
+        magmon: Tensor,
         return_all: bool = False,
         scalar_only: bool = False,
         lammps_natoms: Tuple[int, int] = (0, 0),
@@ -515,8 +515,7 @@ class BackboneCollinear(BackboneBase):
             edge_idx: Edge index tensor. Shape (2, n_edges).
             atom_type: Atom types. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
-            magmon: Per-atom scalar magnetic moments. Shape (n_atoms,). Optional;
-                if None the magnetic gating is skipped (pure geometric model).
+            magmon: Per-atom scalar magnetic moments. Shape (n_atoms,).
             return_all: If True, return features from every layer; otherwise only
                 the last layer.
             scalar_only: If True, return only scalar (rank-0) features.
@@ -533,9 +532,7 @@ class BackboneCollinear(BackboneBase):
         polyadics = self.polyadics_module(unit_vecs)
         radial_basis = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
 
-        magnetic_basis = (
-            self.magnetic_module(magmon, atom_type) if magmon is not None else None
-        )
+        magnetic_basis = self.magnetic_module(magmon, atom_type)
 
         output = []
         for i, layer in enumerate(self.layers):
