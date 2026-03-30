@@ -1,7 +1,6 @@
 import itertools
 import os
 import shutil
-import time
 from pathlib import Path
 from pprint import pprint
 
@@ -25,6 +24,7 @@ from carnet.model.pl.utils import (
     instantiate_class,
     load_model,
 )
+from carnet.utils import timer
 
 
 def get_dataset(
@@ -242,15 +242,14 @@ def create_model(
 def main(config: dict, model_class):
     L.seed_everything(config["seed_everything"])
 
-    t0 = time.perf_counter()
-
     # Set default dtype
     dtype = config.get("default_dtype", "float32")
     torch.set_default_dtype(getattr(torch, dtype))
 
     # Load data
     config = update_data_configs(config)
-    train_loader, val_loader, test_loader = get_dataloaders(**config["data"])
+    with timer(f"loading data"):
+        train_loader, val_loader, test_loader = get_dataloaders(**config["data"])
 
     # Update model
     config = update_model_configs(config, train_loader.dataset)
@@ -344,38 +343,29 @@ def main(config: dict, model_class):
 
     trainer = Trainer(callbacks=callbacks, logger=logger, **config["trainer"])
 
-    t1 = time.perf_counter()
-    print(f"Time for data loading and model initialization: {t1 - t0:.5e} seconds")
-
     # Train model
-    t0 = time.perf_counter()
-    trainer.fit(
-        model,
-        train_dataloaders=train_loader,
-        val_dataloaders=val_loader,
-        ckpt_path=fit_ckpt_path,
-    )
-    t1 = time.perf_counter()
-    print(f"Time for model training: {t1 - t0:.5e} seconds")
+    with timer("model training"):
+        trainer.fit(
+            model,
+            train_dataloaders=train_loader,
+            val_dataloaders=val_loader,
+            ckpt_path=fit_ckpt_path,
+        )
 
     # Save the last epoch model
     # The behavior of  `save_last` in ModelCheckpoint callback is buggy; save manually
     trainer.save_checkpoint("./last_epoch.ckpt")
 
     # Test results on the best model determined by the validation set
-    t0 = time.perf_counter()
-    out = trainer.test(ckpt_path="best", dataloaders=test_loader)
-    t1 = time.perf_counter()
+    with timer("testing the best model"):
+        out = trainer.test(ckpt_path="best", dataloaders=test_loader)
     print("Best model test results:", out)
     print(f"Best checkpoint path: {trainer.checkpoint_callback.best_model_path}")
-    print(f"Time for testing the best model: {t1 - t0:.5e} seconds")
 
     # Validation results on best model
-    t0 = time.perf_counter()
-    out = trainer.validate(ckpt_path="best", dataloaders=val_loader)
-    t1 = time.perf_counter()
+    with timer("validating the best model"):
+        out = trainer.validate(ckpt_path="best", dataloaders=val_loader)
     print("Best model val results:", out)
-    print(f"Time for validating the best model: {t1 - t0:.5e} seconds")
 
 
 if __name__ == "__main__":
