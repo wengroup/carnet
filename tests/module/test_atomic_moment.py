@@ -4,7 +4,7 @@ from natt.utils import is_symmetric, is_traceless
 from carnet.core.unit_vector import Polyadics
 from carnet.module.atomic_moment import (
     AtomicMoment,
-    AtomicMomentColinear,
+    AtomicMomentCollinear,
     AtomicMomentMagnetic,
     AtomicMomentMagneticFirst,
 )
@@ -151,7 +151,7 @@ def test_AtomicMomentMagnetic(config_info):
     assert out.shape == (Na, 2, F, (3 ** (L3 + 1) - 1) // 2)
 
 
-def test_AtomicMomentColinear(config_info):
+def test_AtomicMomentCollinear(config_info):
     coords, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = config_info
     Na = num_atoms.sum()
 
@@ -160,7 +160,7 @@ def test_AtomicMomentColinear(config_info):
     T1 = (3 ** (L1 + 1) - 1) // 2
     x = torch.randn(Na, 1, F, T1)
 
-    # Scalar magnetic moments (colinear)
+    # Scalar magnetic moments (collinear)
     magmon = torch.randn(Na)
     mag_basis_module = MagneticBasis(
         num_atom_types=num_atom_types,
@@ -174,7 +174,7 @@ def test_AtomicMomentColinear(config_info):
     radial_pos = RadialBasis(8, 5.0, basis_type="bessel")
     radial_basis = radial_pos(torch.linalg.vector_norm(edge_vector, dim=-1))
 
-    am = AtomicMomentColinear(
+    am = AtomicMomentCollinear(
         F=F,
         L1=L1,
         L2=L2,

@@ -6,7 +6,7 @@ import torch
 from torch import Tensor, nn
 
 from carnet.core.unit_vector import Polyadics
-from carnet.module.layer import Layer, LayerColinear, LayerMagnetic
+from carnet.module.layer import Layer, LayerCollinear, LayerMagnetic
 from carnet.module.radial import MagneticBasis, RadialBasis
 from carnet.utils import smooth_norm, smooth_normalize
 
@@ -395,14 +395,14 @@ class BackboneMagnetic(BackboneBase):
         return output
 
 
-class BackboneColinear(BackboneBase):
+class BackboneCollinear(BackboneBase):
     """
-    Backbone for z2_sym_mode="colinear".
+    Backbone for z2_sym_mode="collinear".
 
     Accepts per-atom scalar magnetic moments (``magmon``) and encodes them
     via :class:`~carnet.module.radial.MagneticBasis` (Chebyshev polynomials of
     the scalar moment with species-dependent weights).  The basis is passed to
-    each :class:`~carnet.module.layer.LayerColinear` as a multiplicative gate.
+    each :class:`~carnet.module.layer.LayerCollinear` as a multiplicative gate.
 
     Feature tensors have Nz=1 (no Z2 sectors).
 
@@ -411,7 +411,7 @@ class BackboneColinear(BackboneBase):
         m_max: Maximum magnetic moment value for the Chebyshev basis.
         m_radial_basis_degree: Polynomial degree for the magnetic basis.
         m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLP in
-            each layer's AtomicMomentColinear.
+            each layer's AtomicMomentCollinear.
         For all other args, see :class:`BackboneBase`.
     """
 
@@ -471,7 +471,7 @@ class BackboneColinear(BackboneBase):
             L1 = 0 if i == 0 else max_L
             out_L = self.max_out_L if i == num_layers - 1 else max_L
             self.layers.append(
-                LayerColinear(
+                LayerCollinear(
                     F=F,
                     L1=L1,
                     L2=max_L,

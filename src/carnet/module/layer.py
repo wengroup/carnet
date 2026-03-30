@@ -8,7 +8,7 @@ from carnet.ext.lammps.utils import handle_lammps, truncate_ghosts
 
 from .atomic_moment import (
     AtomicMoment,
-    AtomicMomentColinear,
+    AtomicMomentCollinear,
     AtomicMomentMagnetic,
     AtomicMomentMagneticFirst,
 )
@@ -476,11 +476,11 @@ class LayerMagnetic(LayerBase):
         return self._post_am(am, atom_feats, atom_type, lammps_class, lammps_natoms)
 
 
-class LayerColinear(LayerBase):
+class LayerCollinear(LayerBase):
     """
-    Interaction layer for z2_sym_mode="colinear".
+    Interaction layer for z2_sym_mode="collinear".
 
-    Uses :class:`AtomicMomentColinear` with scalar magnetic moment gating.
+    Uses :class:`AtomicMomentCollinear` with scalar magnetic moment gating.
     Feature tensors have Nz=1 (no Z2 sectors).
     """
 
@@ -538,7 +538,7 @@ class LayerColinear(LayerBase):
             layer_index=layer_index,
             Nz=1,
         )
-        self.atomic_moment = AtomicMomentColinear(
+        self.atomic_moment = AtomicMomentCollinear(
             F=self.F,
             L1=self.L1,
             L2=self.L2,

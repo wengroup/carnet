@@ -5,7 +5,7 @@ from typing import Any, Optional, Tuple
 import torch
 from torch import Tensor, nn
 
-from .backbone import Backbone, BackboneColinear, BackboneMagnetic
+from .backbone import Backbone, BackboneCollinear, BackboneMagnetic
 from .readout import StructureScalar
 from .zbl import ZBLEnergy
 
@@ -350,16 +350,16 @@ class InteratomicPotentialMagnetic(nn.Module):
         return energy, e_atom
 
 
-class InteratomicPotentialColinear(nn.Module):
+class InteratomicPotentialCollinear(nn.Module):
     """
-    Interatomic potential for colinear magnetic systems (z2_sym_mode="colinear").
+    Interatomic potential for collinear magnetic systems (z2_sym_mode="collinear").
 
     Accepts per-atom scalar magnetic moments (``magmon``).  The scalar moment is
     encoded via :class:`~carnet.module.radial.MagneticBasis` (species-dependent
     Chebyshev polynomials) and applied as a multiplicative gate in each interaction
     layer.
 
-    For non-colinear (general 3D) magnetic moments use
+    For non-collinear (general 3D) magnetic moments use
     :class:`InteratomicPotentialMagnetic` instead.
     """
 
@@ -412,7 +412,7 @@ class InteratomicPotentialColinear(nn.Module):
         """
         super().__init__()
 
-        self.backbone = BackboneColinear(
+        self.backbone = BackboneCollinear(
             F=F,
             max_L=max_L,
             num_atom_types=num_atom_types,

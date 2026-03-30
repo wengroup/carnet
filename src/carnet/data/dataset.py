@@ -135,18 +135,18 @@ class DatasetIP(BaseDataset):
         pre_transform=None,
         pre_filter=None,
         log: bool = True,
-        colinear: bool = False,
-    ):
+        collinear: bool = False,
+        ):
         """
         Args:
-            colinear: If True, extract the x-component of per-atom ``magmon`` and
+            collinear: If True, extract the x-component of per-atom ``magmon`` and
                 ``magnetic_forces`` vectors to produce scalars. Use this when the
                 data contains 3-vector magnetic moments for a collinear magnetic
                 system (where all moments are aligned along one axis) and you want
-                to train with :class:`~carnet.model.ip.InteratomicPotentialColinear`.
+                to train with :class:`~carnet.model.ip.InteratomicPotentialCollinear`.
             For all other args, see :class:`BaseDataset`.
         """
-        self.colinear = colinear
+        self.collinear = collinear
         super().__init__(
             filename=filename,
             target_names=target_names,
@@ -168,9 +168,9 @@ class DatasetIP(BaseDataset):
 
             y["energy"] = y["energy"].reshape(1)
 
-            # For colinear magnetic systems, magnetic moments and forces are stored
+            # For collinear magnetic systems, magnetic moments and forces are stored
             # as 3-vectors but only the x-component (the collinear axis) is used.
-            if self.colinear:
+            if self.collinear:
                 if "magmon" in y:
                     y["magmon"] = y["magmon"][:, 0].reshape(-1)
                 if "magnetic_forces" in y:

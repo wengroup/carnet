@@ -16,7 +16,7 @@ from carnet.data.dataset import DatasetIP
 from carnet.data.transform import ConsecutiveAtomType
 from carnet.model.ip import (
     InteratomicPotential,
-    InteratomicPotentialColinear,
+    InteratomicPotentialCollinear,
     InteratomicPotentialMagnetic,
 )
 from carnet.model.pl.pl_ip import InteratomicPotentialLitModule
@@ -33,7 +33,7 @@ def get_dataset(
     target_names: list[str],
     atomic_number: list[int],
     r_cut: float,
-    colinear: bool = False,
+    collinear: bool = False,
 ):
     dataset = DatasetIP(
         filename=filename,
@@ -41,7 +41,7 @@ def get_dataset(
         r_cut=r_cut,
         transform=ConsecutiveAtomType(atomic_number),
         log=False,
-        colinear=colinear,
+        collinear=collinear,
     )
 
     return dataset
@@ -56,12 +56,12 @@ def get_dataloaders(
     train_batch_size,
     val_batch_size,
     test_batch_size,
-    colinear=False,
+    collinear=False,
     target_names=("energy", "forces"),
 ):
 
     trainset = get_dataset(
-        trainset_filename, target_names, atomic_number, r_cut, colinear
+        trainset_filename, target_names, atomic_number, r_cut, collinear
     )
     train_loader = DataLoader(
         trainset, batch_size=train_batch_size, shuffle=True, drop_last=True
@@ -394,8 +394,8 @@ if __name__ == "__main__":
     model_class = InteratomicPotential
     config_file = Path(__file__).parent / "configs" / "config_ip.yaml"
 
-    # model_class = InteratomicPotentialColinear
-    # config_file = Path(__file__).parent / "configs" / "config_ip_colinear.yaml"
+    # model_class = InteratomicPotentialCollinear
+    # config_file = Path(__file__).parent / "configs" / "config_ip_collinear.yaml"
 
     # model_class = InteratomicPotentialMagnetic
     # config_file = Path(__file__).parent / "configs" / "config_ip_magnetic.yaml"

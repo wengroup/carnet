@@ -8,7 +8,7 @@ class MagneticBasis(nn.Module):
     """Magnetic basis functions using Chebyshev polynomials of scalar magnetic moments.
 
     Unlike RadialBasis, this is not distance-dependent and uses species-dependent
-    learnable weights. Intended for colinear magnetic systems where magnetic moments
+    learnable weights. Intended for collinear magnetic systems where magnetic moments
     are scalars (the component along the collinear axis).
 
     Args:

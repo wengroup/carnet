@@ -497,11 +497,11 @@ class AtomicMomentMagnetic(nn.Module):
         return self.tp_mag_post(M, magmon_poly, magmon_radial)
 
 
-class AtomicMomentColinear(nn.Module):
-    """Atomic moment for colinear magnetic mode (z2_sym_mode="colinear").
+class AtomicMomentCollinear(nn.Module):
+    """Atomic moment for collinear magnetic mode (z2_sym_mode="collinear").
 
     Extends the standard AtomicMoment with multiplicative gating by a scalar
-    magnetic basis. The magnetic basis (precomputed by BackboneColinear from
+    magnetic basis. The magnetic basis (precomputed by BackboneCollinear from
     scalar magmon values) is passed through a small MLP to produce per-atom
     magnetic scaling factors M. Gating is applied at two points:
 
@@ -552,7 +552,7 @@ class AtomicMomentColinear(nn.Module):
         self.tp_path_mode = tp_path_mode
         self.level = level
 
-        # Nz=1: no Z2 sectors for colinear mode
+        # Nz=1: no Z2 sectors for collinear mode
         self.polyadics_module = Polyadics(L2, Nz=1, normalize="unity")
 
         self.tp = TensorProductWeighted1(
