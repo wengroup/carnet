@@ -32,46 +32,81 @@ def load_model(
     checkpoint: Path,
     map_location: str = None,
     overrides: dict | None = None,
+    params_load_mode: str = "separate",
 ):
     """
-    Load the model from checkpoint.
+    Load the lightning module from checkpoint.
+
+    This will fully restore the lightning module. It first creates a new instance of
+    `lit_model_cls` using the same hyperparameters saved in the checkpoint (override
+    then if `override` is provided, and then loads the model parameters (including
+    ema) in the state dict of the checkpoint.
+
+    `optimizer` and `lr_scheduler` will also be created as they are defined in the
+    `lit_model_cls`. However, this only creates the optimizer and lr_scheduler,
+    instances, but not load their states (e.g. momentum, learning rate, etc) from the
+    checkpoint. These can be done by trainer.fit(ckpt_path=checkpoint) if you want to
+    restore the training state. Also trainer.fit(ckpt_path=checkpoint) will restore the
+    epoch, global step, etc.
+
+    Note, if trainer.fit(ckpt_path=checkpoint) is called after this function, settings
+    like `overrides` and `params_load_mode` will not be effective, as they will be
+    overwritten by the checkpoint loaded by the trainer.
 
     Args:
-        lit_model_cls: the Lightning model class, e.g.
-        `carnet.model.pl.pl_ip.InteratomicPotentialLitModule`
-        model_cls: the model class, e.g. `carnet.model.ip.InteratomicPotential`
+        lit_model_cls: the Lightning model class, e.g. `InteratomicPotentialLitModule`
+        model_cls: the pure model class, e.g. `InteratomicPotential`
         checkpoint: path to the checkpoint
         map_location: device to load the model to
-        overrides: additional hyperparameters to override these saved in the
-            checkpoint. Accepts a dictionary of hyperparameters, each should be of the
-            same format as defined in the lightning module's `__init__` method, e.g.
-            see the __init__ method of
-            `carnet.model.pl.pl_ip.InteratomicPotentialLitModule`.
-
+        overrides: additional hyperparameters to override these saved in the checkpoint.
+            They will be used to instantiate the lightning module, instead of the ones
+            saved in the checkpoint. Accepts a dictionary of hyperparameters, each
+            should be of the same format as defined in the __init__ method of the
+            `lit_model_cls`.
+        params_load_mode: The checkpoint stores two set of parameters: "running"
+            parameters and "ema" parameters. This specifies how to load the parameters
+            into the model and the ema model.
+            - "separate": load the "running" parameters into the model and the "ema"
+               parameters into the ema model. This is good for resuming training.
+            - "running": load the "running" parameters into both the model and the ema
+               model.
+            - "ema": load the "ema" parameters into both the model and the ema model.
+              This is good for evaluation or inference, as the "ema" parameters usually
+              have better performance than the "running" parameters. This is typically
+              better than "running" for finetuning as well, as the "ema" parameters are
+              usually more stable than the "running".
     """
-    # create the model to load, using the same hyperparameters saved in the checkpoint
+
+    # Create a pure PyTorch `model_cls` model
+    # Note, we cannot simply do load_from_checkpoint(checkpoint) to load the model.
+    # We have to first create a pure `model_cls` model and pass it to
+    # load_from_checkpoint. This is because in `lit_model_cls`, we pass `model` as a
+    # positional argument to the `__init__` method, and it is not saved in the
+    # checkpoint.
+    # For more, see the `encoder` example here:
+    # https://lightning.ai/docs/pytorch/stable/common/checkpointing_basic.html#initialize-with-other-parameters
     d = torch.load(checkpoint, map_location=map_location, weights_only=True)
-
-    # We should not do the below: what if a user what to run in a different dtype,
-    # e.g. for better numerical stability?
-    # dtype = d["hyper_parameters"]["other_hparams"]["default_dtype"]
-    # torch.set_default_dtype(getattr(torch, dtype))
-
-    # create model
     model_hparams = d["hyper_parameters"]["other_hparams"]["model"]
     model = model_cls(**model_hparams)
 
-    # Create the lit model
-    # Note 1, this will only restore model parameters, not the epoch, optimizer state,
-    # lr_scheduler state, etc.
-    # Note 2, model has to be provided, as the lightning module receives it as a
-    # positional argument, and it is not part of the hyperparameters (saved to
-    # checkpoint).
-    # Note 3,
+    # Create lightning module
     overrides = overrides or {}
     lit_model = lit_model_cls.load_from_checkpoint(
         checkpoint, map_location=map_location, model=model, **overrides
     )
+
+    if params_load_mode == "separate":
+        # By default, lit_model_cls.load_from_checkpoint loaded separately
+        pass
+    elif params_load_mode == "running":
+        lit_model.ema.copy_params_from_model_to_ema()
+    elif params_load_mode == "ema":
+        lit_model.ema.copy_params_from_ema_to_model()
+    else:
+        supported = ["separate", "running", "ema"]
+        raise ValueError(
+            f"Unsupported params_load_mode: {params_load_mode}. Options: {supported}."
+        )
 
     return lit_model
 
