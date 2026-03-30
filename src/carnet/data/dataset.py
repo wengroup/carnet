@@ -136,7 +136,7 @@ class DatasetIP(BaseDataset):
         pre_filter=None,
         log: bool = True,
         collinear: bool = False,
-        ):
+    ):
         """
         Args:
             collinear: If True, extract the x-component of per-atom ``magmon`` and
