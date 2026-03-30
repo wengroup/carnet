@@ -88,7 +88,7 @@ def test_LayerMagnetic(config_info):
         num_atom_types=num_atom_types,
         num_average_neigh=1.0,
         radial_output_dim=radial_pos.output_dim,
-        magmon_radial_output_dim=radial_mag.output_dim,
+        m_radial_output_dim=radial_mag.output_dim,
         max_out_L=max_out_L,
         layer_index=0,
     )
@@ -100,8 +100,8 @@ def test_LayerMagnetic(config_info):
         x,
         radial_basis,
         None,
-        magmon_poly=magmon_poly,
-        magmon_radial=magmon_radial,
+        magmon_poly,
+        magmon_radial,
     )
 
     # Check the total shape; Nz=2 for magnetic mode
@@ -118,7 +118,7 @@ def test_LayerMagnetic(config_info):
         num_atom_types=num_atom_types,
         num_average_neigh=1.0,
         radial_output_dim=radial_pos.output_dim,
-        magmon_radial_output_dim=radial_mag.output_dim,
+        m_radial_output_dim=radial_mag.output_dim,
         max_out_L=max_out_L,
         layer_index=1,
     )
@@ -130,8 +130,8 @@ def test_LayerMagnetic(config_info):
         x_later,
         radial_basis,
         None,
-        magmon_poly=magmon_poly,
-        magmon_radial=magmon_radial,
+        magmon_poly,
+        magmon_radial,
     )
 
     assert out_later.shape == (Na, 2, F, (3 ** (max_out_L + 1) - 1) // 2)

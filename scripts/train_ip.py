@@ -8,12 +8,17 @@ from pprint import pprint
 import lightning as L
 import pandas as pd
 import torch
+from IPython.core.ultratb import count_lines_in_py_file
 from lightning import Trainer
 from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetIP
 from carnet.data.transform import ConsecutiveAtomType
-from carnet.model.ip import InteratomicPotential, InteratomicPotentialMagnetic
+from carnet.model.ip import (
+    InteratomicPotential,
+    InteratomicPotentialColinear,
+    InteratomicPotentialMagnetic,
+)
 from carnet.model.pl.pl_ip import InteratomicPotentialLitModule
 from carnet.model.pl.utils import (
     get_args,
@@ -24,7 +29,11 @@ from carnet.model.pl.utils import (
 
 
 def get_dataset(
-    filename: Path, target_names: list[str], atomic_number: list[int], r_cut: float
+    filename: Path,
+    target_names: list[str],
+    atomic_number: list[int],
+    r_cut: float,
+    colinear: bool = False,
 ):
     dataset = DatasetIP(
         filename=filename,
@@ -32,6 +41,7 @@ def get_dataset(
         r_cut=r_cut,
         transform=ConsecutiveAtomType(atomic_number),
         log=False,
+        colinear=colinear,
     )
 
     return dataset
@@ -46,10 +56,13 @@ def get_dataloaders(
     train_batch_size,
     val_batch_size,
     test_batch_size,
+    colinear=False,
     target_names=("energy", "forces"),
 ):
 
-    trainset = get_dataset(trainset_filename, target_names, atomic_number, r_cut)
+    trainset = get_dataset(
+        trainset_filename, target_names, atomic_number, r_cut, colinear
+    )
     train_loader = DataLoader(
         trainset, batch_size=train_batch_size, shuffle=True, drop_last=True
     )
@@ -378,11 +391,14 @@ def main(config: dict, model_class):
 
 if __name__ == "__main__":
 
-    # model_class = InteratomicPotential
-    # config_file = Path(__file__).parent / "configs" / "config_ip.yaml"
+    model_class = InteratomicPotential
+    config_file = Path(__file__).parent / "configs" / "config_ip.yaml"
 
-    model_class = InteratomicPotentialMagnetic
-    config_file = Path(__file__).parent / "configs" / "config_ip_magnetic.yaml"
+    # model_class = InteratomicPotentialColinear
+    # config_file = Path(__file__).parent / "configs" / "config_ip_colinear.yaml"
+
+    # model_class = InteratomicPotentialMagnetic
+    # config_file = Path(__file__).parent / "configs" / "config_ip_magnetic.yaml"
 
     config = get_args(config_file)
     pprint(config)

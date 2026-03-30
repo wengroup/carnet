@@ -124,6 +124,41 @@ class BaseDataset(InMemoryDataset):
 class DatasetIP(BaseDataset):
     """Dataset for interatomic potentials."""
 
+    def __init__(
+        self,
+        filename,
+        target_names,
+        r_cut: float = 5.0,
+        atom_featurizer=None,
+        root=".",
+        transform=None,
+        pre_transform=None,
+        pre_filter=None,
+        log: bool = True,
+        colinear: bool = False,
+    ):
+        """
+        Args:
+            colinear: If True, extract the x-component of per-atom ``magmon`` and
+                ``magnetic_forces`` vectors to produce scalars. Use this when the
+                data contains 3-vector magnetic moments for a collinear magnetic
+                system (where all moments are aligned along one axis) and you want
+                to train with :class:`~carnet.model.ip.InteratomicPotentialColinear`.
+            For all other args, see :class:`BaseDataset`.
+        """
+        self.colinear = colinear
+        super().__init__(
+            filename=filename,
+            target_names=target_names,
+            r_cut=r_cut,
+            atom_featurizer=atom_featurizer,
+            root=root,
+            transform=transform,
+            pre_transform=pre_transform,
+            pre_filter=pre_filter,
+            log=log,
+        )
+
     def read_data(self, filename: str) -> list[Config]:
         df = pd.read_json(filename)
 
@@ -132,6 +167,14 @@ class DatasetIP(BaseDataset):
             y = _to_numpy(y)
 
             y["energy"] = y["energy"].reshape(1)
+
+            # For colinear magnetic systems, magnetic moments and forces are stored
+            # as 3-vectors but only the x-component (the collinear axis) is used.
+            if self.colinear:
+                if "magmon" in y:
+                    y["magmon"] = y["magmon"][:, 0].reshape(-1)
+                if "magnetic_forces" in y:
+                    y["magnetic_forces"] = y["magnetic_forces"][:, 0].reshape(-1)
 
             if "cell" not in row:
                 cell = None

@@ -6,6 +6,7 @@ import torch
 from torch import Tensor, nn
 
 from carnet.core.unit_vector import Polyadics
+from carnet.utils import smooth_normalize
 
 from .mlp import MLP
 from .product import TensorProductWeighted1, TensorProductWeighted2
@@ -180,7 +181,7 @@ class AtomicMomentMagneticFirst(nn.Module):
         num_atom_types: Number of atom types (unused; kept for API consistency).
         num_average_neigh: Average number of neighbours (for normalisation).
         radial_output_dim: Output dimension of the position radial basis.
-        magmon_radial_output_dim: Output dimension of the magmon radial basis.
+        m_radial_output_dim: Output dimension of the magmon radial basis.
         radial_mlp_hidden_layers: Hidden-layer sizes for radial MLPs.
         tp_path_mode: Path-selection strategy for tensor products.
         tp_path_polar_only: Restrict paths to polar-only coupling.
@@ -196,8 +197,9 @@ class AtomicMomentMagneticFirst(nn.Module):
         num_atom_types: int,
         num_average_neigh: float,
         radial_output_dim: int,
-        magmon_radial_output_dim: int,
+        m_radial_output_dim: int,
         radial_mlp_hidden_layers: list[int] | int = 2,
+        m_radial_mlp_hidden_layers: list[int] | int = 2,
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
         level: int = None,
@@ -211,6 +213,8 @@ class AtomicMomentMagneticFirst(nn.Module):
 
         # Position polyadics are time-even (no even/odd split), so Nz=1.
         self.polyadics_module = Polyadics(L2, Nz=1, normalize="unity")
+        # Magmon polyadics have even/odd split, so Nz=2.
+        self.magmon_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
 
         if isinstance(radial_mlp_hidden_layers, int):
             _hidden = [F] * radial_mlp_hidden_layers
@@ -243,8 +247,8 @@ class AtomicMomentMagneticFirst(nn.Module):
             L_in=L_pos_out,
             L_mag=L_mag,
             L_out=L3,
-            radial_output_dim=magmon_radial_output_dim,
-            radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+            radial_output_dim=m_radial_output_dim,
+            radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
             level=level,
@@ -256,8 +260,8 @@ class AtomicMomentMagneticFirst(nn.Module):
             L_in=L3,
             L_mag=L_mag,
             L_out=L3,
-            radial_output_dim=magmon_radial_output_dim,
-            radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+            radial_output_dim=m_radial_output_dim,
+            radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
             level=level,
@@ -274,9 +278,10 @@ class AtomicMomentMagneticFirst(nn.Module):
         atom_type: Tensor,
         atom_feats: Tensor,
         radial_basis: Tensor,
-        polyadics: Optional[Tensor],
-        magmon_poly: Tensor,
-        magmon_radial: Tensor,
+        polyadics: Optional[Tensor] = None,
+        magmon_radial: Optional[Tensor] = None,
+        magmon_poly: Optional[Tensor] = None,
+        magmon: Optional[Tensor] = None,
     ) -> Tensor:
         """
         Args:
@@ -286,8 +291,9 @@ class AtomicMomentMagneticFirst(nn.Module):
             atom_feats: Shape (Na, 2, F, T1), where T1 = (3^(L1+1)-1)//2.
             radial_basis: Precomputed position radial basis. Shape (n_edges, radial_output_dim).
             polyadics: Position polyadics (time-even). Shape (n_edges, 1, T2), or None.
-            magmon_poly: Even/odd-split magmon polyadics. Shape (Na, 2, T_mag).
-            magmon_radial: Radial basis from magmon magnitude. Shape (Na, magmon_radial_output_dim).
+            magmon_radial: Radial basis from magmon magnitude. Shape (Na, m_radial_output_dim).
+            magmon_poly: Even/odd-split magmon polyadics. Shape (Na, 2, T_mag), or None.
+            magmon: Raw 3D magmon vectors. Shape (Na, 3). Required if magmon_poly is None.
 
         Returns:
             Updated atom feats. Shape (Na, 2, F, T3).
@@ -295,6 +301,8 @@ class AtomicMomentMagneticFirst(nn.Module):
         i_idx = edge_idx[0]
         j_idx = edge_idx[1]
 
+        if magmon_poly is None:
+            magmon_poly = self.magmon_polyadics_module(smooth_normalize(magmon, dim=-1))
         if polyadics is None:
             polyadics = self.polyadics_module(
                 nn.functional.normalize(edge_vector, p=2.0, dim=-1)
@@ -346,7 +354,7 @@ class AtomicMomentMagnetic(nn.Module):
         num_atom_types: Number of atom types (unused; kept for API consistency).
         num_average_neigh: Average number of neighbours (for normalisation).
         radial_output_dim: Output dimension of the position radial basis.
-        magmon_radial_output_dim: Output dimension of the magmon radial basis.
+        m_radial_output_dim: Output dimension of the magmon radial basis.
         radial_mlp_hidden_layers: Hidden-layer sizes for radial MLPs.
         tp_path_mode: Path-selection strategy for tensor products.
         tp_path_polar_only: Restrict paths to polar-only coupling.
@@ -362,8 +370,9 @@ class AtomicMomentMagnetic(nn.Module):
         num_atom_types: int,
         num_average_neigh: float,
         radial_output_dim: int,
-        magmon_radial_output_dim: int,
+        m_radial_output_dim: int,
         radial_mlp_hidden_layers: list[int] | int = 2,
+        m_radial_mlp_hidden_layers: list[int] | int = 2,
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
         level: int = None,
@@ -374,6 +383,8 @@ class AtomicMomentMagnetic(nn.Module):
 
         # Position polyadics are time-even (no even/odd split), so Nz=1.
         self.polyadics_module = Polyadics(L2, Nz=1, normalize="unity")
+        # Magmon polyadics have even/odd split, so Nz=2.
+        self.magmon_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
 
         if isinstance(radial_mlp_hidden_layers, int):
             _hidden = [F] * radial_mlp_hidden_layers
@@ -406,8 +417,8 @@ class AtomicMomentMagnetic(nn.Module):
             L_in=L1,
             L_mag=L_mag,
             L_out=L3,
-            radial_output_dim=magmon_radial_output_dim,
-            radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+            radial_output_dim=m_radial_output_dim,
+            radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
             level=level,
@@ -419,8 +430,8 @@ class AtomicMomentMagnetic(nn.Module):
             L_in=L3,
             L_mag=L_mag,
             L_out=L3,
-            radial_output_dim=magmon_radial_output_dim,
-            radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+            radial_output_dim=m_radial_output_dim,
+            radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
             level=level,
@@ -437,9 +448,10 @@ class AtomicMomentMagnetic(nn.Module):
         atom_type: Tensor,
         atom_feats: Tensor,
         radial_basis: Tensor,
-        polyadics: Optional[Tensor],
-        magmon_poly: Tensor,
-        magmon_radial: Tensor,
+        polyadics: Optional[Tensor] = None,
+        magmon_radial: Optional[Tensor] = None,
+        magmon_poly: Optional[Tensor] = None,
+        magmon: Optional[Tensor] = None,
     ) -> Tensor:
         """
         Args:
@@ -449,8 +461,9 @@ class AtomicMomentMagnetic(nn.Module):
             atom_feats: Shape (Na, 2, F, T1), where T1 = (3^(L1+1)-1)//2.
             radial_basis: Precomputed position radial basis. Shape (n_edges, radial_output_dim).
             polyadics: Position polyadics (time-even). Shape (n_edges, 1, T2), or None.
-            magmon_poly: Even/odd-split magmon polyadics. Shape (Na, 2, T_mag).
-            magmon_radial: Radial basis from magmon magnitude. Shape (Na, magmon_radial_output_dim).
+            magmon_radial: Radial basis from magmon magnitude. Shape (Na, m_radial_output_dim).
+            magmon_poly: Even/odd-split magmon polyadics. Shape (Na, 2, T_mag), or None.
+            magmon: Raw 3D magmon vectors. Shape (Na, 3). Required if magmon_poly is None.
 
         Returns:
             Updated atom feats. Shape (Na, 2, F, T3).
@@ -458,6 +471,8 @@ class AtomicMomentMagnetic(nn.Module):
         i_idx = edge_idx[0]
         j_idx = edge_idx[1]
 
+        if magmon_poly is None:
+            magmon_poly = self.magmon_polyadics_module(smooth_normalize(magmon, dim=-1))
         if polyadics is None:
             polyadics = self.polyadics_module(
                 nn.functional.normalize(edge_vector, p=2.0, dim=-1)
@@ -480,6 +495,158 @@ class AtomicMomentMagnetic(nn.Module):
 
         # Step 3: per-atom magmon post-product.
         return self.tp_mag_post(M, magmon_poly, magmon_radial)
+
+
+class AtomicMomentColinear(nn.Module):
+    """Atomic moment for colinear magnetic mode (z2_sym_mode="colinear").
+
+    Extends the standard AtomicMoment with multiplicative gating by a scalar
+    magnetic basis. The magnetic basis (precomputed by BackboneColinear from
+    scalar magmon values) is passed through a small MLP to produce per-atom
+    magnetic scaling factors M. Gating is applied at two points:
+
+    - Per-edge: ``R_all *= M_j``  (neighbour magnetic scaling of radial weights)
+    - Per-atom: ``msg *= M``      (centre-atom magnetic scaling of output)
+
+    Always uses Nz=1 (no Z2 sectors).
+
+    Args:
+        F: Channel dimension.
+        L1: Max rank for the atomic features.
+        L2: Max rank for the polyadics from the unit vectors.
+        L3: Max rank for the output tensor product.
+        num_atom_types: Number of atom types.
+        num_average_neigh: Average number of neighbours (for normalisation).
+        radial_output_dim: Output dimension of the precomputed radial basis.
+        m_radial_output_dim: Output dimension of the precomputed magnetic basis.
+        radial_mlp_hidden_layers: Hidden layer sizes for the radial MLP.
+        m_radial_mlp_hidden_layers: Hidden layer sizes for the magnetic MLP.
+        tp_path_mode: Path-selection strategy for the tensor product.
+        tp_path_polar_only: Restrict coupling paths to polar-only.
+        level: Maximum level when tp_path_mode="level".
+    """
+
+    def __init__(
+        self,
+        F: int,
+        L1: int,
+        L2: int,
+        L3: int | list[int] | None,
+        num_atom_types: int,
+        num_average_neigh: float,
+        radial_output_dim: int,
+        m_radial_output_dim: int,
+        radial_mlp_hidden_layers: list[int] | int = 2,
+        m_radial_mlp_hidden_layers: list[int] | int = 2,
+        tp_path_mode: str = "lite",
+        tp_path_polar_only: bool = False,
+        level: int = None,
+    ):
+        super().__init__()
+        self.F = F
+        self.L1 = L1
+        self.L2 = L2
+        self.L3 = check_rank(L1, L2, L3)
+        self.num_atom_types = num_atom_types
+        self.num_average_neigh = num_average_neigh
+        self.tp_path_mode = tp_path_mode
+        self.level = level
+
+        # Nz=1: no Z2 sectors for colinear mode
+        self.polyadics_module = Polyadics(L2, Nz=1, normalize="unity")
+
+        self.tp = TensorProductWeighted1(
+            F,
+            L1,
+            L2,
+            L3,
+            normalize="unity",
+            path_mode=tp_path_mode,
+            path_polar_only=tp_path_polar_only,
+            level=level,
+        )
+
+        if isinstance(radial_mlp_hidden_layers, int):
+            radial_mlp_hidden_layers = [F] * radial_mlp_hidden_layers
+        self.all_paths = [str(p) for paths in self.tp.paths.values() for p in paths]
+        self.radial_mlp = MLP(
+            in_features=radial_output_dim,
+            out_features=F * len(self.all_paths),
+            hidden_features=radial_mlp_hidden_layers,
+            out_activation=False,
+        )
+
+        if isinstance(m_radial_mlp_hidden_layers, int):
+            m_radial_mlp_hidden_layers = [F] * m_radial_mlp_hidden_layers
+        self.magnetic_mlp = MLP(
+            in_features=m_radial_output_dim,
+            out_features=F,
+            hidden_features=m_radial_mlp_hidden_layers,
+            out_activation=False,
+        )
+
+        self.register_buffer(
+            "inv_sqrt_num_average_neigh", torch.as_tensor(1.0 / num_average_neigh**0.5)
+        )
+
+    def forward(
+        self,
+        edge_vector: Tensor,
+        edge_idx: Tensor,
+        atom_type: Tensor,
+        atom_feats: Tensor,
+        radial_basis: Tensor,
+        magnetic_basis: Tensor,
+        polyadics: Optional[Tensor] = None,
+    ) -> Tensor:
+        """
+        Args:
+            edge_vector: Edge vectors. Shape (n_edges, 3).
+            edge_idx: Indices of center and neighbor atoms. Shape (2, n_edges).
+            atom_type: Atom types. Shape (Na,).
+            atom_feats: Shape (Na, 1, F, T1).
+            radial_basis: Precomputed radial basis. Shape (n_edges, radial_output_dim).
+            magnetic_basis: Precomputed magnetic basis. Shape (Na, m_radial_output_dim).
+            polyadics: Optional precomputed polyadics. Shape (n_edges, 1, T2).
+
+        Returns:
+            Updated atom feats. Shape (Na, 1, F, T3).
+        """
+        assert (
+            atom_feats.shape[-1] == (3 ** (self.L1 + 1) - 1) // 2
+        ), "Invalid atom feats shape."
+
+        i_idx = edge_idx[0]
+        j_idx = edge_idx[1]
+
+        if polyadics is None:
+            polyadics = self.polyadics_module(
+                nn.functional.normalize(edge_vector, p=2.0, dim=-1)
+            )
+
+        # Magnetic gating factors
+        M = self.magnetic_mlp(magnetic_basis)  # (Na, F)
+        M_j = M[j_idx]  # (n_edges, F)
+
+        # Radial params; (n_edges, n_paths, F)
+        R_all = self.radial_mlp(radial_basis).view(-1, len(self.all_paths), self.F)
+
+        # Gate radial weights by neighbour magnetic moment: (n_edges, 1, F) * (n_edges, n_paths, F)
+        R_all = M_j.unsqueeze(1) * R_all
+
+        # (n_edges, 1, F, T3)
+        product = self.tp(atom_feats[j_idx], polyadics, R_all)
+
+        # Aggregate; (Na, 1, F, T3)
+        msg = (
+            scatter(product, i_idx, reduce="sum", dim=0, dim_size=atom_feats.shape[0])
+            * self.inv_sqrt_num_average_neigh
+        )
+
+        # Gate output by centre-atom magnetic moment: (Na, 1, F, 1) * (Na, 1, F, T3)
+        msg = M.unsqueeze(1).unsqueeze(-1) * msg
+
+        return msg
 
 
 class _TPMagmon(nn.Module):

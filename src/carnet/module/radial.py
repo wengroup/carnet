@@ -4,6 +4,60 @@ import torch
 from torch import Tensor, nn
 
 
+class MagneticBasis(nn.Module):
+    """Magnetic basis functions using Chebyshev polynomials of scalar magnetic moments.
+
+    Unlike RadialBasis, this is not distance-dependent and uses species-dependent
+    learnable weights. Intended for colinear magnetic systems where magnetic moments
+    are scalars (the component along the collinear axis).
+
+    Args:
+        num_atom_types: Number of atom types.
+        radial_basis_degree: Max degree of the Chebyshev polynomial. Total number of
+            basis functions is radial_basis_degree + 1.
+        m_min: Minimum magnetic moment value for normalization.
+        m_max: Maximum magnetic moment value for normalization.
+    """
+
+    def __init__(
+        self,
+        num_atom_types: int,
+        radial_basis_degree: int = 2,
+        m_min: float = -4,
+        m_max: float = 4,
+    ):
+        super().__init__()
+        self.num_atom_types = num_atom_types
+        self.radial_basis_degree = radial_basis_degree
+        self.register_buffer(
+            "output_dim", torch.tensor(radial_basis_degree + 1, dtype=torch.int)
+        )
+
+        self.basis = ChebyshevBasis(
+            degree=radial_basis_degree, r_min=m_min, r_cut=m_max
+        )
+
+        # Species-dependent learnable weights: shape (num_atom_types, degree+1)
+        self.c = nn.Parameter(torch.empty(num_atom_types, radial_basis_degree + 1))
+        k = (1 / (radial_basis_degree + 1)) ** 0.5
+        nn.init.uniform_(self.c, -k, k)
+
+    def forward(self, magmon: Tensor, atom_type: Tensor) -> Tensor:
+        """
+        Args:
+            magmon: Scalar magnetic moments per atom. Shape (Na,).
+            atom_type: Atom types. Shape (Na,).
+
+        Returns:
+            Magnetic basis functions. Shape (Na, radial_basis_degree + 1).
+        """
+        radial = self.basis(magmon)  # (Na, degree+1)
+
+        # Species-dependent linear combination
+        c = self.c[atom_type]  # (Na, degree+1)
+        return radial * c
+
+
 class RadialBasis(nn.Module):
     r"""Radial basis functions.
 
@@ -63,14 +117,15 @@ class ChebyshevBasis(nn.Module):
     Chebyshev polynomial basis functions.
     """
 
-    def __init__(self, degree: int, r_cut: float):
+    def __init__(self, degree: int, r_cut: float, r_min: float = 0.0):
         super().__init__()
         self.degree = degree
         self.register_buffer("r_cut", torch.tensor(r_cut))
+        self.register_buffer("r_min", torch.tensor(r_min))
 
     def forward(self, r: Tensor) -> Tensor:
-        # Normalize distance to [0, 1] range
-        x = (r / self.r_cut).clamp(0.0, 1.0)
+        # Normalize to [0, 1] range
+        x = ((r - self.r_min) / (self.r_cut - self.r_min)).clamp(0.0, 1.0)
 
         # Chebyshev polynomials of the first kind.
         # Note: Should not use torch.special.chebyshev_polynomial_t, because it does

@@ -6,8 +6,8 @@ import torch
 from torch import Tensor, nn
 
 from carnet.core.unit_vector import Polyadics
-from carnet.module.layer import Layer, LayerMagnetic
-from carnet.module.radial import RadialBasis
+from carnet.module.layer import Layer, LayerColinear, LayerMagnetic
+from carnet.module.radial import MagneticBasis, RadialBasis
 from carnet.utils import smooth_norm, smooth_normalize
 
 
@@ -236,7 +236,9 @@ class BackboneMagnetic(BackboneBase):
 
     Args:
         m_cut: Cutoff for the magnetic-moment magnitude radial basis.
-        magmon_basis_degree: Polynomial degree for the magmon radial basis.
+        m_radial_basis_degree: Polynomial degree for the magmon radial basis.
+        m_radial_basis_type: Basis type for the magmon radial basis.
+        m_radial_mlp_hidden_layers: Hidden-layer sizes for the magmon radial MLPs.
         For all other args, see :class:`BackboneBase`.
     """
 
@@ -256,7 +258,10 @@ class BackboneMagnetic(BackboneBase):
         radial_basis_degree: int = 8,
         radial_basis_type: str = "bessel",
         radial_mlp_hidden_layers: list[int] | int = 2,
-        magmon_basis_degree: int = 8,
+        # magnetic radial
+        m_radial_basis_degree: int = 8,
+        m_radial_basis_type: str = "bessel",
+        m_radial_mlp_hidden_layers: list[int] | int = 2,
         #
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
@@ -284,11 +289,12 @@ class BackboneMagnetic(BackboneBase):
         self.polyadics_module = Polyadics(max_L, Nz=1, normalize="unity")
         # Magmon polyadics: even/odd split (rank-l → sector l%2), so Nz=2.
         self.magmon_polyadics_module = Polyadics(max_L, Nz=2, normalize="unity")
+        # TODO, seems we should not use envelope
         self.magmon_radial_module = RadialBasis(
-            magmon_basis_degree,
+            m_radial_basis_degree,
             m_cut,
             envelope=6,
-            basis_type=radial_basis_type,
+            basis_type=m_radial_basis_type,
         )
 
         # First layer has scalar-only input (L1=0); last layer targets max_out_L.
@@ -305,8 +311,9 @@ class BackboneMagnetic(BackboneBase):
                     num_atom_types=num_atom_types,
                     num_average_neigh=num_average_neigh,
                     radial_output_dim=self.radial_module.output_dim,
-                    magmon_radial_output_dim=self.magmon_radial_module.output_dim,
+                    m_radial_output_dim=self.magmon_radial_module.output_dim,
                     radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+                    m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
                     max_out_L=out_L,
                     max_degree=max_degree,
                     tp_path_mode=tp_path_mode,
@@ -376,11 +383,173 @@ class BackboneMagnetic(BackboneBase):
                 atom_feats,
                 radial_basis,
                 polyadics,
+                magmon_poly,
+                magmon_radial,
                 lammps_natoms=lammps_natoms,
                 lammps_class=lammps_class,
                 first_layer=(i == 0),
-                magmon_poly=magmon_poly,
-                magmon_radial=magmon_radial,
+            )
+            if return_all or i == self.num_layers - 1:
+                output.append(self._select_output(atom_feats, scalar_only))
+
+        return output
+
+
+class BackboneColinear(BackboneBase):
+    """
+    Backbone for z2_sym_mode="colinear".
+
+    Accepts per-atom scalar magnetic moments (``magmon``) and encodes them
+    via :class:`~carnet.module.radial.MagneticBasis` (Chebyshev polynomials of
+    the scalar moment with species-dependent weights).  The basis is passed to
+    each :class:`~carnet.module.layer.LayerColinear` as a multiplicative gate.
+
+    Feature tensors have Nz=1 (no Z2 sectors).
+
+    Args:
+        m_min: Minimum magnetic moment value for the Chebyshev basis.
+        m_max: Maximum magnetic moment value for the Chebyshev basis.
+        m_radial_basis_degree: Polynomial degree for the magnetic basis.
+        m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLP in
+            each layer's AtomicMomentColinear.
+        For all other args, see :class:`BackboneBase`.
+    """
+
+    def __init__(
+        self,
+        F: int,
+        max_L: int,
+        num_atom_types: int,
+        r_cut: float,
+        num_layers: int,
+        num_average_neigh: float,
+        m_min: float = -4,
+        m_max: float = 4,
+        m_radial_basis_degree: int = 2,
+        m_radial_mlp_hidden_layers: list[int] | int = 2,
+        # angular
+        max_out_L: int = None,
+        max_degree: int = 3,
+        # radial
+        radial_basis_degree: int = 8,
+        radial_basis_type: str = "bessel",
+        radial_mlp_hidden_layers: list[int] | int = 2,
+        #
+        tp_path_mode: str = "lite",
+        tp_path_polar_only: bool = False,
+        level: int = None,
+        # optional layers
+        use_linear_channel_input: bool = False,
+        use_linear_channel_hyper: bool = False,
+        use_linear_channel_residual: bool = True,
+        atomic_moment_weight_mode: str = "full",
+        residual_weight_mode: str = "full",
+        residual: bool = True,
+    ):
+        super().__init__(
+            F=F,
+            max_L=max_L,
+            num_atom_types=num_atom_types,
+            r_cut=r_cut,
+            num_layers=num_layers,
+            max_out_L=max_out_L,
+            radial_basis_degree=radial_basis_degree,
+            radial_basis_type=radial_basis_type,
+        )
+
+        self.polyadics_module = Polyadics(max_L, Nz=1, normalize="unity")
+
+        self.magnetic_module = MagneticBasis(
+            num_atom_types=num_atom_types,
+            radial_basis_degree=m_radial_basis_degree,
+            m_min=m_min,
+            m_max=m_max,
+        )
+
+        self.layers = nn.ModuleList()
+        for i in range(num_layers):
+            L1 = 0 if i == 0 else max_L
+            out_L = self.max_out_L if i == num_layers - 1 else max_L
+            self.layers.append(
+                LayerColinear(
+                    F=F,
+                    L1=L1,
+                    L2=max_L,
+                    L3=max_L,
+                    num_atom_types=num_atom_types,
+                    num_average_neigh=num_average_neigh,
+                    radial_output_dim=self.radial_module.output_dim,
+                    m_radial_output_dim=self.magnetic_module.output_dim,
+                    radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+                    m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+                    max_out_L=out_L,
+                    max_degree=max_degree,
+                    tp_path_mode=tp_path_mode,
+                    tp_path_polar_only=tp_path_polar_only,
+                    level=level,
+                    residual=residual,
+                    use_linear_channel_input=use_linear_channel_input,
+                    use_linear_channel_hyper=use_linear_channel_hyper,
+                    use_linear_channel_residual=use_linear_channel_residual,
+                    atomic_moment_weight_mode=atomic_moment_weight_mode,
+                    residual_weight_mode=residual_weight_mode,
+                    layer_index=i,
+                )
+            )
+
+    def forward(
+        self,
+        edge_vector: Tensor,
+        edge_idx: Tensor,
+        atom_type: Tensor,
+        num_atoms: Tensor,
+        magmon: Optional[Tensor] = None,
+        return_all: bool = False,
+        scalar_only: bool = False,
+        lammps_natoms: Tuple[int, int] = (0, 0),
+        lammps_class: Optional[Any] = None,
+    ) -> list[Tensor]:
+        """
+        Args:
+            edge_vector: Edge vectors. Shape (n_edges, 3).
+            edge_idx: Edge index tensor. Shape (2, n_edges).
+            atom_type: Atom types. Shape (n_atoms,).
+            num_atoms: Number of atoms per configuration. Shape (n_configs,).
+            magmon: Per-atom scalar magnetic moments. Shape (n_atoms,). Optional;
+                if None the magnetic gating is skipped (pure geometric model).
+            return_all: If True, return features from every layer; otherwise only
+                the last layer.
+            scalar_only: If True, return only scalar (rank-0) features.
+            lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
+            lammps_class: The LAMMPS MLIAP Python object.
+
+        Returns:
+            List of atom-feature tensors. Shape of each: (Na, 1, F, T') where
+            T' = (3^(max_out_L+1) - 1) / 2 (or 1 if scalar_only).
+        """
+        atom_feats = self._embed_atoms(atom_type, Nz=1)
+
+        unit_vecs = nn.functional.normalize(edge_vector, p=2.0, dim=-1)
+        polyadics = self.polyadics_module(unit_vecs)
+        radial_basis = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
+
+        magnetic_basis = (
+            self.magnetic_module(magmon, atom_type) if magmon is not None else None
+        )
+
+        output = []
+        for i, layer in enumerate(self.layers):
+            atom_feats = layer(
+                edge_vector,
+                edge_idx,
+                atom_type,
+                atom_feats,
+                radial_basis,
+                magnetic_basis,
+                polyadics,
+                lammps_natoms=lammps_natoms,
+                lammps_class=lammps_class,
+                first_layer=(i == 0),
             )
             if return_all or i == self.num_layers - 1:
                 output.append(self._select_output(atom_feats, scalar_only))

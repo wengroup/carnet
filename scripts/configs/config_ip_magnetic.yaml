@@ -33,8 +33,6 @@ model:
   num_layers: 2 # number of layers
   num_average_neigh: auto # average number of neighbors (float), if `auto` determined automatically from training set
 
-  # Time-reversal symmetry is hardcoded in InteratomicPotentialMagnetic.
-
   # ZBL repulsion
   use_zbl: false # use ZBL potential for short-range repulsion
   zbl_trainable: true # Train ZBL parameters or not; ignored if `use_zbl` is `false`
@@ -58,7 +56,9 @@ model:
 
   # magmon radial basis
   m_cut: 3.8 # magnitude cutoff for the magmon radial basis
-  magmon_basis_degree: 8
+  m_radial_basis_degree: 8
+  m_radial_basis_type: bessel
+  m_radial_mlp_hidden_layers: 2
 
   # optional layers
   use_linear_channel_input: false
@@ -107,6 +107,10 @@ lr_scheduler:
     mode: min
     factor: 0.8
     patience: 100
+#lr_scheduler:
+#  class_path: torch.optim.lr_scheduler.CosineAnnealingLR
+#  init_args:
+#    T_max: 5 # should be equal to trainer.max_epochs
 
 ema: # exponential moving average, https://github.com/lucidrains/ema-pytorch
   beta: 0.999

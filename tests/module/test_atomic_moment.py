@@ -4,10 +4,11 @@ from natt.utils import is_symmetric, is_traceless
 from carnet.core.unit_vector import Polyadics
 from carnet.module.atomic_moment import (
     AtomicMoment,
+    AtomicMomentColinear,
     AtomicMomentMagnetic,
     AtomicMomentMagneticFirst,
 )
-from carnet.module.radial import RadialBasis
+from carnet.module.radial import MagneticBasis, RadialBasis
 from carnet.utils import smooth_norm, smooth_normalize
 
 from ..conftest import create_feature_tensors
@@ -86,7 +87,7 @@ def test_AtomicMomentMagneticFirst(config_info):
         num_atom_types=num_atom_types,
         num_average_neigh=1.0,
         radial_output_dim=radial_pos.output_dim,
-        magmon_radial_output_dim=radial_mag.output_dim,
+        m_radial_output_dim=radial_mag.output_dim,
     )
 
     out = am(
@@ -96,8 +97,8 @@ def test_AtomicMomentMagneticFirst(config_info):
         x,
         radial_basis,
         None,
-        magmon_poly,
         magmon_radial,
+        magmon_poly,
     )
 
     assert out.shape == (Na, 2, F, (3 ** (L3 + 1) - 1) // 2)
@@ -133,7 +134,7 @@ def test_AtomicMomentMagnetic(config_info):
         num_atom_types=num_atom_types,
         num_average_neigh=1.0,
         radial_output_dim=radial_pos.output_dim,
-        magmon_radial_output_dim=radial_mag.output_dim,
+        m_radial_output_dim=radial_mag.output_dim,
     )
 
     out = am(
@@ -143,8 +144,46 @@ def test_AtomicMomentMagnetic(config_info):
         x,
         radial_basis,
         None,
-        magmon_poly,
         magmon_radial,
+        magmon_poly,
     )
 
     assert out.shape == (Na, 2, F, (3 ** (L3 + 1) - 1) // 2)
+
+
+def test_AtomicMomentColinear(config_info):
+    coords, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = config_info
+    Na = num_atoms.sum()
+
+    F = 5
+    L1 = L2 = L3 = 2
+    T1 = (3 ** (L1 + 1) - 1) // 2
+    x = torch.randn(Na, 1, F, T1)
+
+    # Scalar magnetic moments (colinear)
+    magmon = torch.randn(Na)
+    mag_basis_module = MagneticBasis(
+        num_atom_types=num_atom_types,
+        radial_basis_degree=2,
+        m_min=-4,
+        m_max=4,
+    )
+    magnetic_basis = mag_basis_module(magmon, atom_type)
+
+    # Position radial
+    radial_pos = RadialBasis(8, 5.0, basis_type="bessel")
+    radial_basis = radial_pos(torch.linalg.vector_norm(edge_vector, dim=-1))
+
+    am = AtomicMomentColinear(
+        F=F,
+        L1=L1,
+        L2=L2,
+        L3=L3,
+        num_atom_types=num_atom_types,
+        num_average_neigh=1.0,
+        radial_output_dim=radial_pos.output_dim,
+        m_radial_output_dim=mag_basis_module.output_dim,
+    )
+
+    out = am(edge_vector, edge_idx, atom_type, x, radial_basis, magnetic_basis)
+    assert out.shape == (Na, 1, F, (3 ** (L3 + 1) - 1) // 2)
