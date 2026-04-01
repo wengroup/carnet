@@ -511,7 +511,7 @@ class LayerCollinear(LayerBase):
     ):
         """
         Args:
-            m_radial_output_dim: Output dimension of the magnetic basis (from MagneticBasis).
+            m_radial_output_dim: Output dimension of the magnetic basis (from MagneticCollinearBasis).
             m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLP.
             For all other args, see :class:`LayerBase`.
         """

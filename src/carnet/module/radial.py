@@ -1,10 +1,12 @@
 """Radial basis functions."""
 
+from typing import Optional
+
 import torch
 from torch import Tensor, nn
 
 
-class MagneticBasis(nn.Module):
+class MagneticCollinearBasis(nn.Module):
     """Magnetic basis functions using Chebyshev polynomials of scalar magnetic moments.
 
     Unlike RadialBasis, this is not distance-dependent and uses species-dependent
@@ -69,7 +71,7 @@ class RadialBasis(nn.Module):
         self,
         radial_basis_degree: int = 8,
         r_cut: float = 5,
-        envelope: int = 6,
+        envelope: Optional[int] = 6,
         basis_type: str = "bessel",
     ):
         """
@@ -107,8 +109,9 @@ class RadialBasis(nn.Module):
             A tensor of shape (len(r), output_dim).
         """
         basis_out = self.basis(r)
+        if self.envelope is None:
+            return basis_out
         env = dimenet_envelope(r, self.r_cut, p=self.envelope)
-
         return basis_out * env.unsqueeze(-1)
 
 

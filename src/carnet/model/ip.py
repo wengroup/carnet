@@ -210,6 +210,8 @@ class InteratomicPotentialMagnetic(nn.Module):
         m_radial_basis_degree: int = 8,
         m_radial_basis_type: str = "bessel",
         m_radial_mlp_hidden_layers: list[int] | int = 2,
+        magmon_polyadics_mode: str = "normalized",
+        magmon_radial_mode: str = "norm",
         #
         tp_path_mode: str = "full",
         tp_path_polar_only: bool = False,
@@ -256,6 +258,8 @@ class InteratomicPotentialMagnetic(nn.Module):
             m_radial_basis_degree=m_radial_basis_degree,
             m_radial_basis_type=m_radial_basis_type,
             m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+            magmon_polyadics_mode=magmon_polyadics_mode,
+            magmon_radial_mode=magmon_radial_mode,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
             level=level,
@@ -355,7 +359,7 @@ class InteratomicPotentialCollinear(nn.Module):
     Interatomic potential for collinear magnetic systems (z2_sym_mode="collinear").
 
     Accepts per-atom scalar magnetic moments (``magmon``).  The scalar moment is
-    encoded via :class:`~carnet.module.radial.MagneticBasis` (species-dependent
+    encoded via :class:`~carnet.module.radial.MagneticCollinearBasis` (species-dependent
     Chebyshev polynomials) and applied as a multiplicative gate in each interaction
     layer.
 

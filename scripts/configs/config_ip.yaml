@@ -6,7 +6,7 @@ default_dtype: float32
 #   - If `restore_checkpoint` is null, it trains from scratch.
 #   - Otherwise, it resumes training from the checkpoint by `restore_checkpoint`.
 # - `finetune`: Use this to finetune a model from a checkpoint; of course, a
-#   `restore_checkpoint` must be provided in this case. The code only restores model 
+#   `restore_checkpoint` must be provided in this case. The code only restores model
 #   parameters from the checkpoint and will use values specified in the config file
 #   for all other hyperparameters.
 execution_mode: train # options are `train` and `finetune`

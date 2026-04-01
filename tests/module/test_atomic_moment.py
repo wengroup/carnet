@@ -8,7 +8,7 @@ from carnet.module.atomic_moment import (
     AtomicMomentMagnetic,
     AtomicMomentMagneticFirst,
 )
-from carnet.module.radial import MagneticBasis, RadialBasis
+from carnet.module.radial import MagneticCollinearBasis, RadialBasis
 from carnet.utils import smooth_norm, smooth_normalize
 
 from ..conftest import create_feature_tensors
@@ -162,7 +162,7 @@ def test_AtomicMomentCollinear(config_info):
 
     # Scalar magnetic moments (collinear)
     magmon = torch.randn(Na)
-    mag_basis_module = MagneticBasis(
+    mag_basis_module = MagneticCollinearBasis(
         num_atom_types=num_atom_types,
         radial_basis_degree=2,
         m_min=-4,

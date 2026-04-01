@@ -55,10 +55,16 @@ model:
   radial_basis_type: bessel
 
   # magmon radial basis
-  m_cut: 3.8 # magnitude cutoff for the magmon radial basis
+  m_cut: 3.8 # magnitude cutoff for the magmon radial basis (cutoff for ||m||)
   m_radial_basis_degree: 8
   m_radial_basis_type: bessel
   m_radial_mlp_hidden_layers: 2
+  # "normalized": normalize magmon to unit vector before polyadics
+  # "raw": use raw magmon (encodes both direction and magnitude)
+  magmon_polyadics_mode: normalized
+  # "norm": expand radial basis on ||m|| (smooth_norm)
+  # "norm_sq": expand on ||m||² (smoother 2nd derivative at m=0)
+  magmon_radial_mode: norm
 
   # optional layers
   use_linear_channel_input: false

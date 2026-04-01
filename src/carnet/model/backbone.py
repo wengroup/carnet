@@ -7,7 +7,7 @@ from torch import Tensor, nn
 
 from carnet.core.unit_vector import Polyadics
 from carnet.module.layer import Layer, LayerCollinear, LayerMagnetic
-from carnet.module.radial import MagneticBasis, RadialBasis
+from carnet.module.radial import MagneticCollinearBasis, RadialBasis
 from carnet.utils import smooth_norm, smooth_normalize
 
 
@@ -262,6 +262,8 @@ class BackboneMagnetic(BackboneBase):
         m_radial_basis_degree: int = 8,
         m_radial_basis_type: str = "bessel",
         m_radial_mlp_hidden_layers: list[int] | int = 2,
+        magmon_polyadics_mode: str = "normalized",
+        magmon_radial_mode: str = "norm",
         #
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
@@ -285,17 +287,33 @@ class BackboneMagnetic(BackboneBase):
             radial_basis_type=radial_basis_type,
         )
 
+        self.magmon_polyadics_mode = magmon_polyadics_mode
+        self.magmon_radial_mode = magmon_radial_mode
+
         # Position polyadics are time-even (no even/odd split needed for TR).
         self.polyadics_module = Polyadics(max_L, Nz=1, normalize="unity")
         # Magmon polyadics: even/odd split (rank-l → sector l%2), so Nz=2.
         self.magmon_polyadics_module = Polyadics(max_L, Nz=2, normalize="unity")
-        # TODO, seems we should not use envelope
-        self.magmon_radial_module = RadialBasis(
-            m_radial_basis_degree,
-            m_cut,
-            envelope=6,
-            basis_type=m_radial_basis_type,
-        )
+
+        if magmon_radial_mode == "norm_sq":
+            # Expand on ||m||²; r_cut = m_cut² so m_cut still refers to ||m||.
+            self.magmon_radial_module = RadialBasis(
+                m_radial_basis_degree,
+                m_cut**2,
+                envelope=None,
+                basis_type=m_radial_basis_type,
+            )
+        elif magmon_radial_mode == "norm":
+            self.magmon_radial_module = RadialBasis(
+                m_radial_basis_degree,
+                m_cut,
+                envelope=None,
+                basis_type=m_radial_basis_type,
+            )
+        else:
+            raise ValueError(
+                f"magmon_radial_mode must be 'norm' or 'norm_sq', got {magmon_radial_mode!r}"
+            )
 
         # First layer has scalar-only input (L1=0); last layer targets max_out_L.
         self.layers = nn.ModuleList()
@@ -368,11 +386,26 @@ class BackboneMagnetic(BackboneBase):
         # Shared position radial basis
         radial_basis = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
 
-        # smooth_normalize/smooth_norm avoid NaN in second-order autograd at magmon=0.
-        magmon_unit = smooth_normalize(magmon, dim=-1)  # (Na, 3)
-        magmon_poly = self.magmon_polyadics_module(magmon_unit)
+        if self.magmon_polyadics_mode == "normalized":
+            # smooth_normalize avoids NaN in second-order autograd at magmon=0.
+            magmon_poly = self.magmon_polyadics_module(smooth_normalize(magmon, dim=-1))
+        elif self.magmon_polyadics_mode == "raw":
+            magmon_poly = self.magmon_polyadics_module(magmon)
+        else:
+            raise ValueError(
+                f"magmon_polyadics_mode must be 'normalized' or 'raw', got {self.magmon_polyadics_mode!r}"
+            )
 
-        magmon_radial = self.magmon_radial_module(smooth_norm(magmon, dim=-1))  # (Na,)
+        if self.magmon_radial_mode == "norm_sq":
+            # Expand on ||m||² — smooth 2nd derivative at m=0.
+            magmon_radial = self.magmon_radial_module(magmon.pow(2).sum(-1))
+        elif self.magmon_radial_mode == "norm":
+            # smooth_norm avoids NaN in second-order autograd at magmon=0.
+            magmon_radial = self.magmon_radial_module(smooth_norm(magmon, dim=-1))
+        else:
+            raise ValueError(
+                f"magmon_radial_mode must be 'norm' or 'norm_sq', got {self.magmon_radial_mode!r}"
+            )
 
         output = []
         for i, layer in enumerate(self.layers):
@@ -400,7 +433,7 @@ class BackboneCollinear(BackboneBase):
     Backbone for z2_sym_mode="collinear".
 
     Accepts per-atom scalar magnetic moments (``magmon``) and encodes them
-    via :class:`~carnet.module.radial.MagneticBasis` (Chebyshev polynomials of
+    via :class:`~carnet.module.radial.MagneticCollinearBasis` (Chebyshev polynomials of
     the scalar moment with species-dependent weights).  The basis is passed to
     each :class:`~carnet.module.layer.LayerCollinear` as a multiplicative gate.
 
@@ -459,7 +492,7 @@ class BackboneCollinear(BackboneBase):
 
         self.polyadics_module = Polyadics(max_L, Nz=1, normalize="unity")
 
-        self.magnetic_module = MagneticBasis(
+        self.magnetic_module = MagneticCollinearBasis(
             num_atom_types=num_atom_types,
             radial_basis_degree=m_radial_basis_degree,
             m_min=m_min,
