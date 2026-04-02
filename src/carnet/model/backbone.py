@@ -8,7 +8,6 @@ from torch import Tensor, nn
 from carnet.core.unit_vector import Polyadics
 from carnet.module.layer import Layer, LayerCollinear, LayerMagnetic
 from carnet.module.radial import MagneticCollinearBasis, RadialBasis
-from carnet.utils import smooth_norm, smooth_normalize
 
 
 class BackboneBase(nn.Module):
@@ -260,10 +259,10 @@ class BackboneMagnetic(BackboneBase):
         radial_mlp_hidden_layers: list[int] | int = 2,
         # magnetic radial
         m_radial_basis_degree: int = 8,
-        m_radial_basis_type: str = "bessel",
+        m_radial_basis_type: str = "chebyshev",
         m_radial_mlp_hidden_layers: list[int] | int = 2,
-        magmon_polyadics_mode: str = "normalized",
-        magmon_radial_mode: str = "norm",
+        magmon_polyadics_mode: str = "separate",
+        magmon_scale: Tensor = None,
         #
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
@@ -288,32 +287,37 @@ class BackboneMagnetic(BackboneBase):
         )
 
         self.magmon_polyadics_mode = magmon_polyadics_mode
-        self.magmon_radial_mode = magmon_radial_mode
+
+        # RMS ||magmon|| used by "by_dataset" (scalar) and "by_species" (per-species) modes.
+        if magmon_polyadics_mode in ("by_dataset", "by_species") and magmon_scale is None:
+            raise ValueError(
+                f"magmon_scale must be provided when magmon_polyadics_mode={magmon_polyadics_mode!r}. "
+                "Set magmon_polyadics_mode='by_dataset' or 'by_species' in the config and the "
+                "training script will compute magmon_scale automatically from the dataset."
+            )
+        if magmon_scale is not None:
+            self.register_buffer("magmon_scale", magmon_scale)
+        else:
+            self.magmon_scale = None
 
         # Position polyadics are time-even (no even/odd split needed for TR).
         self.polyadics_module = Polyadics(max_L, Nz=1, normalize="unity")
         # Magmon polyadics: even/odd split (rank-l → sector l%2), so Nz=2.
         self.magmon_polyadics_module = Polyadics(max_L, Nz=2, normalize="unity")
 
-        if magmon_radial_mode == "norm_sq":
-            # Expand on ||m||²; r_cut = m_cut² so m_cut still refers to ||m||.
-            self.magmon_radial_module = RadialBasis(
-                m_radial_basis_degree,
-                m_cut**2,
-                envelope=None,
-                basis_type=m_radial_basis_type,
-            )
-        elif magmon_radial_mode == "norm":
-            self.magmon_radial_module = RadialBasis(
-                m_radial_basis_degree,
-                m_cut,
-                envelope=None,
-                basis_type=m_radial_basis_type,
-            )
-        else:
+        if m_radial_basis_type != "chebyshev":
             raise ValueError(
-                f"magmon_radial_mode must be 'norm' or 'norm_sq', got {magmon_radial_mode!r}"
+                f"m_radial_basis_type must be 'chebyshev', got {m_radial_basis_type!r}. "
+                "Sinc-based bases (e.g. 'bessel') have a 0/0 singularity in their gradient "
+                "at r=0 that produces NaN in the mixed derivative d2e/(dm dw) during training."
             )
+
+        self.magmon_radial_module = RadialBasis(
+            m_radial_basis_degree,
+            m_cut,
+            envelope=None,
+            basis_type=m_radial_basis_type,
+        )
 
         # First layer has scalar-only input (L1=0); last layer targets max_out_L.
         self.layers = nn.ModuleList()
@@ -386,26 +390,33 @@ class BackboneMagnetic(BackboneBase):
         # Shared position radial basis
         radial_basis = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
 
-        if self.magmon_polyadics_mode == "normalized":
-            # smooth_normalize avoids NaN in second-order autograd at magmon=0.
-            magmon_poly = self.magmon_polyadics_module(smooth_normalize(magmon, dim=-1))
-        elif self.magmon_polyadics_mode == "raw":
-            magmon_poly = self.magmon_polyadics_module(magmon)
+        if self.magmon_polyadics_mode == "separate":
+            # Normalize each magmon to a unit vector independently.
+            # Cleanly separates direction (polyadics) from magnitude (radial basis),
+            # mirroring the position-vector treatment. Gradient is I/||m|| at m=0
+            # so training with near-zero moments may see large magnetic forces.
+            magmon_poly = self.magmon_polyadics_module(
+                nn.functional.normalize(magmon, p=2, dim=-1)
+            )
+        elif self.magmon_polyadics_mode == "by_dataset":
+            # Divide by a single global RMS scalar computed across the entire training set.
+            # Gradient is I/magmon_scale everywhere — constant, no singularity at m=0.
+            magmon_poly = self.magmon_polyadics_module(magmon / self.magmon_scale)
+        elif self.magmon_polyadics_mode == "by_species":
+            # Divide by per-species RMS; non-magnetic species are floored (see train_ip.py).
+            # Gradient is I/magmon_scale[species] — constant per species, no singularity.
+            magmon_poly = self.magmon_polyadics_module(
+                magmon / self.magmon_scale[atom_type].unsqueeze(-1)
+            )
         else:
             raise ValueError(
-                f"magmon_polyadics_mode must be 'normalized' or 'raw', got {self.magmon_polyadics_mode!r}"
+                f"magmon_polyadics_mode must be 'separate', 'by_dataset', or 'by_species', "
+                f"got {self.magmon_polyadics_mode!r}"
             )
 
-        if self.magmon_radial_mode == "norm_sq":
-            # Expand on ||m||² — smooth 2nd derivative at m=0.
-            magmon_radial = self.magmon_radial_module(magmon.pow(2).sum(-1))
-        elif self.magmon_radial_mode == "norm":
-            # smooth_norm avoids NaN in second-order autograd at magmon=0.
-            magmon_radial = self.magmon_radial_module(smooth_norm(magmon, dim=-1))
-        else:
-            raise ValueError(
-                f"magmon_radial_mode must be 'norm' or 'norm_sq', got {self.magmon_radial_mode!r}"
-            )
+        magmon_radial = self.magmon_radial_module(
+            torch.linalg.vector_norm(magmon, dim=-1)
+        )
 
         output = []
         for i, layer in enumerate(self.layers):

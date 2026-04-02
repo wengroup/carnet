@@ -12,6 +12,7 @@ from torch_geometric.data import InMemoryDataset
 from torch_geometric.data.data import BaseData
 
 from carnet.data.data import Config
+from carnet.data.transform import ConsecutiveAtomType
 
 
 class BaseDataset(InMemoryDataset):
@@ -238,6 +239,62 @@ class DatasetIP(BaseDataset):
              Scalar tensor.
         """
         return _get_root_mean_square_force(self)
+
+    def get_magmon_rms(self) -> Tensor:
+        """Global RMS ||magmon|| as a scalar, averaged across all atoms and species.
+
+        Returns a scalar tensor.  Use this for ``magmon_polyadics_mode="by_dataset"``.
+        """
+        sq_sum = torch.tensor(0.0)
+        count = 0
+        for config in self:
+            magmon = config.y["magmon"]  # (Na, 3)
+            sq_sum += magmon.pow(2).sum()   # sum of all squared components = sum of ||m_i||^2
+            count += magmon.shape[0]
+        return (sq_sum / count).sqrt()
+
+    def get_magmon_rms_per_species(
+        self,
+        atomic_numbers: list[int],
+        floor_fraction: float = 0.1,
+    ) -> Tensor:
+        """Per-species RMS ||magmon||, with a floor to handle non-magnetic species.
+
+        Returns a tensor of shape ``(num_atom_types,)`` where element ``s`` is the
+        RMS ||magmon|| for species ``s``.  Species whose RMS falls below
+        ``floor_fraction * global_rms`` are clamped to that floor, preventing
+        near-zero division for non-magnetic species.
+        Use this for ``magmon_polyadics_mode="by_species"``.
+
+        Args:
+            atomic_numbers: Ordered list of unique atomic numbers, mapping
+                atom_type index → atomic number.
+            floor_fraction: Minimum allowed per-species RMS as a fraction of the
+                global RMS.  Default 0.1.
+
+        Returns:
+            Tensor of shape ``(len(atomic_numbers),)``.
+        """
+        num_types = len(atomic_numbers)
+        an_to_type = ConsecutiveAtomType(atomic_numbers)
+
+        sq_sum = torch.zeros(num_types)
+        counts = torch.zeros(num_types)
+        for config in self:
+            magmon = config.y["magmon"]          # (Na, 3)
+            atom_type = an_to_type.mapping[config["atomic_number"]]  # (Na,) 0-indexed
+            norms_sq = magmon.pow(2).sum(-1)     # (Na,)
+            sq_sum.scatter_add_(0, atom_type, norms_sq)
+            counts.scatter_add_(0, atom_type, torch.ones(len(atom_type)))
+
+        counts.clamp_(min=1)
+        rms_per_species = (sq_sum / counts).sqrt()
+
+        # Global RMS weighted by counts (same formula as get_magmon_rms).
+        global_rms = (sq_sum.sum() / counts.sum()).sqrt()
+        rms_per_species.clamp_(min=global_rms * floor_fraction)
+
+        return rms_per_species
 
 
 class DatasetTensor(BaseDataset):

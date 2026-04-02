@@ -208,10 +208,10 @@ class InteratomicPotentialMagnetic(nn.Module):
         radial_mlp_hidden_layers: list[int] | int = 2,
         # magnetic radial
         m_radial_basis_degree: int = 8,
-        m_radial_basis_type: str = "bessel",
+        m_radial_basis_type: str = "chebyshev",
         m_radial_mlp_hidden_layers: list[int] | int = 2,
-        magmon_polyadics_mode: str = "normalized",
-        magmon_radial_mode: str = "norm",
+        magmon_polyadics_mode: str = "separate",
+        magmon_scale: Tensor = None,
         #
         tp_path_mode: str = "full",
         tp_path_polar_only: bool = False,
@@ -259,7 +259,7 @@ class InteratomicPotentialMagnetic(nn.Module):
             m_radial_basis_type=m_radial_basis_type,
             m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
             magmon_polyadics_mode=magmon_polyadics_mode,
-            magmon_radial_mode=magmon_radial_mode,
+            magmon_scale=magmon_scale,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
             level=level,
