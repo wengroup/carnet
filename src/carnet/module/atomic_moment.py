@@ -164,24 +164,24 @@ class AtomicMoment(nn.Module):
 class AtomicMomentMagneticFirst(nn.Module):
     """Atomic moment for the first layer (L1=0) of time_reversal mode.
 
-    The first layer has no pre-existing features to multiply against magmon,
+    The first layer has no pre-existing features to multiply against magmom,
     so the order is::
 
         [(scalar_j ⊗ Pos_poly) ⊗ Mag_j_poly] ⊗ Mag_i_poly
 
     The position product runs per-edge using only the time-even sector (sector 0)
     of the scalar features.  The result is zero-padded to Nz=2 before the
-    per-edge magmon product.
+    per-edge magmom product.
 
     Args:
         F: Channel dimension.
         L1: Must be 0 (first layer); asserted in __init__.
-        L2: Max rank for position and magmon polyadics.
+        L2: Max rank for position and magmom polyadics.
         L3: Max rank for output.
         num_atom_types: Number of atom types (unused; kept for API consistency).
         num_average_neigh: Average number of neighbours (for normalisation).
         radial_output_dim: Output dimension of the position radial basis.
-        m_radial_output_dim: Output dimension of the magmon radial basis.
+        m_radial_output_dim: Output dimension of the magmom radial basis.
         radial_mlp_hidden_layers: Hidden-layer sizes for radial MLPs.
         tp_path_mode: Path-selection strategy for tensor products.
         tp_path_polar_only: Restrict paths to polar-only coupling.
@@ -213,8 +213,8 @@ class AtomicMomentMagneticFirst(nn.Module):
 
         # Position polyadics are time-even (no even/odd split), so Nz=1.
         self.polyadics_module = Polyadics(L2, Nz=1, normalize="unity")
-        # Magmon polyadics have even/odd split, so Nz=2.
-        self.magmon_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
+        # Magmom polyadics have even/odd split, so Nz=2.
+        self.magmom_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
 
         if isinstance(radial_mlp_hidden_layers, int):
             _hidden = [F] * radial_mlp_hidden_layers
@@ -242,7 +242,7 @@ class AtomicMomentMagneticFirst(nn.Module):
 
         # tp_mag_edge: applied per-edge after position product, before scatter.
         L_pos_out = max(self.tp_pos.L3) if self.tp_pos.L3 else 0
-        self.tp_mag_edge = _TPMagmon(
+        self.tp_mag_edge = _TPMagmom(
             F=F,
             L_in=L_pos_out,
             L_mag=L_mag,
@@ -255,7 +255,7 @@ class AtomicMomentMagneticFirst(nn.Module):
         )
 
         # tp_mag_post: applied per-atom after scatter (always).
-        self.tp_mag_post = _TPMagmon(
+        self.tp_mag_post = _TPMagmom(
             F=F,
             L_in=L3,
             L_mag=L_mag,
@@ -279,9 +279,9 @@ class AtomicMomentMagneticFirst(nn.Module):
         atom_feats: Tensor,
         radial_basis: Tensor,
         polyadics: Optional[Tensor] = None,
-        magmon_radial: Optional[Tensor] = None,
-        magmon_poly: Optional[Tensor] = None,
-        magmon: Optional[Tensor] = None,
+        magmom_radial: Optional[Tensor] = None,
+        magmom_poly: Optional[Tensor] = None,
+        magmom: Optional[Tensor] = None,
     ) -> Tensor:
         """
         Args:
@@ -291,9 +291,9 @@ class AtomicMomentMagneticFirst(nn.Module):
             atom_feats: Shape (Na, 2, F, T1), where T1 = (3^(L1+1)-1)//2.
             radial_basis: Precomputed position radial basis. Shape (n_edges, radial_output_dim).
             polyadics: Position polyadics (time-even). Shape (n_edges, 1, T2), or None.
-            magmon_radial: Radial basis from magmon magnitude. Shape (Na, m_radial_output_dim).
-            magmon_poly: Even/odd-split magmon polyadics. Shape (Na, 2, T_mag), or None.
-            magmon: Raw 3D magmon vectors. Shape (Na, 3). Required if magmon_poly is None.
+            magmom_radial: Radial basis from magmom magnitude. Shape (Na, m_radial_output_dim).
+            magmom_poly: Even/odd-split magmom polyadics. Shape (Na, 2, T_mag), or None.
+            magmom: Raw 3D magmom vectors. Shape (Na, 3). Required if magmom_poly is None.
 
         Returns:
             Updated atom feats. Shape (Na, 2, F, T3).
@@ -301,8 +301,8 @@ class AtomicMomentMagneticFirst(nn.Module):
         i_idx = edge_idx[0]
         j_idx = edge_idx[1]
 
-        if magmon_poly is None:
-            magmon_poly = self.magmon_polyadics_module(smooth_normalize(magmon, dim=-1))
+        if magmom_poly is None:
+            magmom_poly = self.magmom_polyadics_module(smooth_normalize(magmom, dim=-1))
         if polyadics is None:
             polyadics = self.polyadics_module(
                 nn.functional.normalize(edge_vector, p=2.0, dim=-1)
@@ -318,11 +318,11 @@ class AtomicMomentMagneticFirst(nn.Module):
             x_pos[j_idx], polyadics, R_pos
         )  # (n_edges, 1, F, T_pos_out)
 
-        # Step 2: pad to Nz=2 (odd sector zeroed) and apply magmon product per-edge.
+        # Step 2: pad to Nz=2 (odd sector zeroed) and apply magmom product per-edge.
         edge_feats_2 = torch.cat([edge_feats, torch.zeros_like(edge_feats)], dim=-3)
         # edge_feats_2: (n_edges, 2, F, T_pos_out)
         edge_feats_2 = self.tp_mag_edge(
-            edge_feats_2, magmon_poly[j_idx], magmon_radial[j_idx]
+            edge_feats_2, magmom_poly[j_idx], magmom_radial[j_idx]
         )
         # edge_feats_2: (n_edges, 2, F, T3)
 
@@ -334,14 +334,14 @@ class AtomicMomentMagneticFirst(nn.Module):
             * self.inv_sqrt_num_average_neigh
         )
 
-        # Step 4: per-atom magmon post-product.
-        return self.tp_mag_post(M, magmon_poly, magmon_radial)
+        # Step 4: per-atom magmom post-product.
+        return self.tp_mag_post(M, magmom_poly, magmom_radial)
 
 
 class AtomicMomentMagnetic(nn.Module):
     """Atomic moment for later layers (L1>0) of time_reversal mode.
 
-    The magmon pre-product enriches atom features with magnetic information
+    The magmom pre-product enriches atom features with magnetic information
     before positional aggregation::
 
         [(x_j ⊗ Mag_j_poly) ⊗ Pos_poly] ⊗ Mag_i_poly
@@ -349,12 +349,12 @@ class AtomicMomentMagnetic(nn.Module):
     Args:
         F: Channel dimension.
         L1: Max rank of input features (must be > 0).
-        L2: Max rank for position and magmon polyadics.
+        L2: Max rank for position and magmom polyadics.
         L3: Max rank for output.
         num_atom_types: Number of atom types (unused; kept for API consistency).
         num_average_neigh: Average number of neighbours (for normalisation).
         radial_output_dim: Output dimension of the position radial basis.
-        m_radial_output_dim: Output dimension of the magmon radial basis.
+        m_radial_output_dim: Output dimension of the magmom radial basis.
         radial_mlp_hidden_layers: Hidden-layer sizes for radial MLPs.
         tp_path_mode: Path-selection strategy for tensor products.
         tp_path_polar_only: Restrict paths to polar-only coupling.
@@ -383,15 +383,15 @@ class AtomicMomentMagnetic(nn.Module):
 
         # Position polyadics are time-even (no even/odd split), so Nz=1.
         self.polyadics_module = Polyadics(L2, Nz=1, normalize="unity")
-        # Magmon polyadics have even/odd split, so Nz=2.
-        self.magmon_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
+        # Magmom polyadics have even/odd split, so Nz=2.
+        self.magmom_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
 
         if isinstance(radial_mlp_hidden_layers, int):
             _hidden = [F] * radial_mlp_hidden_layers
         else:
             _hidden = radial_mlp_hidden_layers
 
-        # tp_pos: after magmon_pre (rank L3, Nz=2) x time-even polyadics.
+        # tp_pos: after magmom_pre (rank L3, Nz=2) x time-even polyadics.
         # Position polyadics are time-even (Nz_y=1); Weighted1 handles any Nz of x.
         self.tp_pos = TensorProductWeighted1(
             F,
@@ -412,7 +412,7 @@ class AtomicMomentMagnetic(nn.Module):
         )
 
         # tp_mag_pre: applied per-atom before position product.
-        self.tp_mag_pre = _TPMagmon(
+        self.tp_mag_pre = _TPMagmom(
             F=F,
             L_in=L1,
             L_mag=L_mag,
@@ -425,7 +425,7 @@ class AtomicMomentMagnetic(nn.Module):
         )
 
         # tp_mag_post: applied per-atom after scatter (always).
-        self.tp_mag_post = _TPMagmon(
+        self.tp_mag_post = _TPMagmom(
             F=F,
             L_in=L3,
             L_mag=L_mag,
@@ -449,9 +449,9 @@ class AtomicMomentMagnetic(nn.Module):
         atom_feats: Tensor,
         radial_basis: Tensor,
         polyadics: Optional[Tensor] = None,
-        magmon_radial: Optional[Tensor] = None,
-        magmon_poly: Optional[Tensor] = None,
-        magmon: Optional[Tensor] = None,
+        magmom_radial: Optional[Tensor] = None,
+        magmom_poly: Optional[Tensor] = None,
+        magmom: Optional[Tensor] = None,
     ) -> Tensor:
         """
         Args:
@@ -461,9 +461,9 @@ class AtomicMomentMagnetic(nn.Module):
             atom_feats: Shape (Na, 2, F, T1), where T1 = (3^(L1+1)-1)//2.
             radial_basis: Precomputed position radial basis. Shape (n_edges, radial_output_dim).
             polyadics: Position polyadics (time-even). Shape (n_edges, 1, T2), or None.
-            magmon_radial: Radial basis from magmon magnitude. Shape (Na, m_radial_output_dim).
-            magmon_poly: Even/odd-split magmon polyadics. Shape (Na, 2, T_mag), or None.
-            magmon: Raw 3D magmon vectors. Shape (Na, 3). Required if magmon_poly is None.
+            magmom_radial: Radial basis from magmom magnitude. Shape (Na, m_radial_output_dim).
+            magmom_poly: Even/odd-split magmom polyadics. Shape (Na, 2, T_mag), or None.
+            magmom: Raw 3D magmom vectors. Shape (Na, 3). Required if magmom_poly is None.
 
         Returns:
             Updated atom feats. Shape (Na, 2, F, T3).
@@ -471,8 +471,8 @@ class AtomicMomentMagnetic(nn.Module):
         i_idx = edge_idx[0]
         j_idx = edge_idx[1]
 
-        if magmon_poly is None:
-            magmon_poly = self.magmon_polyadics_module(smooth_normalize(magmon, dim=-1))
+        if magmom_poly is None:
+            magmom_poly = self.magmom_polyadics_module(smooth_normalize(magmom, dim=-1))
         if polyadics is None:
             polyadics = self.polyadics_module(
                 nn.functional.normalize(edge_vector, p=2.0, dim=-1)
@@ -481,8 +481,8 @@ class AtomicMomentMagnetic(nn.Module):
 
         # [(x_j ⊗ Mag_j_poly) ⊗ Pos_poly] ⊗ Mag_i_poly
 
-        # Step 1: per-atom magmon pre-product.
-        am_pre = self.tp_mag_pre(atom_feats, magmon_poly, magmon_radial)
+        # Step 1: per-atom magmom pre-product.
+        am_pre = self.tp_mag_pre(atom_feats, magmom_poly, magmom_radial)
         # am_pre: (Na, 2, F, T3)
 
         # Step 2: position product per-edge + scatter.
@@ -493,8 +493,8 @@ class AtomicMomentMagnetic(nn.Module):
             * self.inv_sqrt_num_average_neigh
         )
 
-        # Step 3: per-atom magmon post-product.
-        return self.tp_mag_post(M, magmon_poly, magmon_radial)
+        # Step 3: per-atom magmom post-product.
+        return self.tp_mag_post(M, magmom_poly, magmom_radial)
 
 
 class AtomicMomentCollinear(nn.Module):
@@ -502,7 +502,7 @@ class AtomicMomentCollinear(nn.Module):
 
     Extends the standard AtomicMoment with multiplicative gating by a scalar
     magnetic basis. The magnetic basis (precomputed by BackboneCollinear from
-    scalar magmon values) is passed through a small MLP to produce per-atom
+    scalar magmom values) is passed through a small MLP to produce per-atom
     magnetic scaling factors M. Gating is applied at two points:
 
     - Per-edge: ``R_all *= M_j``  (neighbour magnetic scaling of radial weights)
@@ -649,22 +649,22 @@ class AtomicMomentCollinear(nn.Module):
         return msg
 
 
-class _TPMagmon(nn.Module):
-    """Per-atom tensor product of features with magmon-direction polyadics,
-    weighted by a radial basis from the magmon magnitude.
+class _TPMagmom(nn.Module):
+    """Per-atom tensor product of features with magmom-direction polyadics,
+    weighted by a radial basis from the magmom magnitude.
 
     Used in time_reversal mode for:
-    - step 1: x_j ⊗ magmon_j_poly (per-edge, index by j before calling)
-    - step 3: h_i ⊗ magmon_i_poly (per-atom, after aggregation)
+    - step 1: x_j ⊗ magmom_j_poly (per-edge, index by j before calling)
+    - step 3: h_i ⊗ magmom_i_poly (per-atom, after aggregation)
 
     No aggregation/scatter — purely local (per-atom or per-edge) operation.
 
     Args:
         F: Channel dimension.
         L_in: Max rank of input features.
-        L_mag: Max rank of magmon polyadics.
+        L_mag: Max rank of magmom polyadics.
         L_out: Max rank of output features.
-        radial_output_dim: Size of the precomputed magmon radial basis vector.
+        radial_output_dim: Size of the precomputed magmom radial basis vector.
         radial_mlp_hidden_layers: Hidden layers of the radial MLP. If int, that
             many hidden layers of size F are used.
         tp_path_mode: Path selection mode for TensorProduct.
@@ -686,7 +686,7 @@ class _TPMagmon(nn.Module):
         super().__init__()
         self.F = F
 
-        # Magmon polyadics have Nz=2 (even/odd-split), same as x → Weighted2.
+        # Magmom polyadics have Nz=2 (even/odd-split), same as x → Weighted2.
         self.tp = TensorProductWeighted2(
             F,
             L_in,
@@ -710,17 +710,17 @@ class _TPMagmon(nn.Module):
         self.n_paths = n_paths
 
     def forward(
-        self, feats: Tensor, magmon_poly: Tensor, magmon_radial: Tensor
+        self, feats: Tensor, magmom_poly: Tensor, magmom_radial: Tensor
     ) -> Tensor:
         """
         Args:
             feats: Feature tensor. Shape (N, 2, F, T_in).
-            magmon_poly: Even/odd-split polyadics of the magmon direction.
+            magmom_poly: Even/odd-split polyadics of the magmom direction.
                 Shape (N, 2, T_mag).
-            magmon_radial: Radial basis from magmon magnitude. Shape (N, radial_output_dim).
+            magmom_radial: Radial basis from magmom magnitude. Shape (N, radial_output_dim).
 
         Returns:
             Shape (N, 2, F, T_out).
         """
-        R = self.radial_mlp(magmon_radial).view(-1, self.n_paths, self.F)
-        return self.tp(feats, magmon_poly, R)
+        R = self.radial_mlp(magmom_radial).view(-1, self.n_paths, self.F)
+        return self.tp(feats, magmom_poly, R)

@@ -386,7 +386,7 @@ class LayerMagnetic(LayerBase):
     ):
         """
         Args:
-            m_radial_output_dim: Output dimension of the magmon radial basis.
+            m_radial_output_dim: Output dimension of the magmom radial basis.
             For all other args, see :class:`LayerBase`.
         """
         super().__init__(
@@ -439,8 +439,8 @@ class LayerMagnetic(LayerBase):
         atom_feats: Tensor,
         radial_basis: Tensor,
         polyadics: Optional[Tensor] = None,
-        magmon_poly: Optional[Tensor] = None,
-        magmon_radial: Optional[Tensor] = None,
+        magmom_poly: Optional[Tensor] = None,
+        magmom_radial: Optional[Tensor] = None,
         lammps_natoms: Tuple[int, int] = (0, 0),
         lammps_class: Optional[Any] = None,
         first_layer: bool = False,
@@ -453,8 +453,8 @@ class LayerMagnetic(LayerBase):
             atom_feats: Shape (Na, 2, F, T1).
             radial_basis: Precomputed radial basis. Shape (n_edges, radial_output_dim).
             polyadics: Precomputed position polyadics. Shape (n_edges, 1, T2).
-            magmon_poly: Even/odd-split magmon polyadics. Shape (Na, 2, T_mag).
-            magmon_radial: Magmon radial basis. Shape (Na, m_radial_output_dim).
+            magmom_poly: Even/odd-split magmom polyadics. Shape (Na, 2, T_mag).
+            magmom_radial: Magmom radial basis. Shape (Na, m_radial_output_dim).
             lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
             lammps_class: The LAMMPS MLIAP Python object.
             first_layer: Whether this is the first interaction layer.
@@ -470,8 +470,8 @@ class LayerMagnetic(LayerBase):
             am,
             radial_basis,
             polyadics,
-            magmon_radial,
-            magmon_poly,
+            magmom_radial,
+            magmom_poly,
         )
         return self._post_am(am, atom_feats, atom_type, lammps_class, lammps_natoms)
 

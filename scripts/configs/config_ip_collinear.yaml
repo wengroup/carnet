@@ -4,7 +4,7 @@ restore_checkpoint: null # path to checkpoint to restore from; if `null`, train 
 
 data:
 
-  # Dataset must include `magmon` (per-atom magnetic moment vectors, shape (N, 3) or
+  # Dataset must include `magmom` (per-atom magnetic moment vectors, shape (N, 3) or
   # scalars shape (N,)) and `magnetic_forces` labels.
   # With `collinear: true`, the x-component of the 3-vector is extracted as the scalar.
   trainset_filename: /Users/mjwen/Documents/Research/Dataset/magnetic_MTP/mtp_AlFe_n20.json
@@ -14,14 +14,14 @@ data:
     - energy
     - forces
     - stress
-    - magmon
+    - magmom
     - magnetic_forces
 
   r_cut: 5.0
   train_batch_size: 4
   val_batch_size: 20
   test_batch_size: 20
-  collinear: true  # extract x-component of magmon/magnetic_forces vectors
+  collinear: true  # extract x-component of magmom/magnetic_forces vectors
 
 model:
   # General

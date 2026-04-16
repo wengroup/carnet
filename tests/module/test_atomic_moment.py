@@ -67,13 +67,13 @@ def test_AtomicMomentMagneticFirst(config_info):
     x = torch.zeros(Na, 2, F, 1)
     x[:, 0, :, 0] = torch.randn(Na, F)
 
-    # Magmon
-    magmon = torch.randn(Na, 3)
-    magmon_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
-    magmon_poly = magmon_polyadics_module(smooth_normalize(magmon))
+    # Magmom
+    magmom = torch.randn(Na, 3)
+    magmom_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
+    magmom_poly = magmom_polyadics_module(smooth_normalize(magmom))
 
     radial_mag = RadialBasis(8, 5.0, basis_type="bessel")
-    magmon_radial = radial_mag(smooth_norm(magmon))
+    magmom_radial = radial_mag(smooth_norm(magmom))
 
     # Position radial
     radial_pos = RadialBasis(8, 5.0, basis_type="bessel")
@@ -97,8 +97,8 @@ def test_AtomicMomentMagneticFirst(config_info):
         x,
         radial_basis,
         None,
-        magmon_radial,
-        magmon_poly,
+        magmom_radial,
+        magmom_poly,
     )
 
     assert out.shape == (Na, 2, F, (3 ** (L3 + 1) - 1) // 2)
@@ -114,13 +114,13 @@ def test_AtomicMomentMagnetic(config_info):
     T1 = (3 ** (L1 + 1) - 1) // 2
     x = torch.randn(Na, 2, F, T1)
 
-    # Magmon
-    magmon = torch.randn(Na, 3)
-    magmon_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
-    magmon_poly = magmon_polyadics_module(smooth_normalize(magmon))
+    # Magmom
+    magmom = torch.randn(Na, 3)
+    magmom_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
+    magmom_poly = magmom_polyadics_module(smooth_normalize(magmom))
 
     radial_mag = RadialBasis(8, 5.0, basis_type="bessel")
-    magmon_radial = radial_mag(smooth_norm(magmon))
+    magmom_radial = radial_mag(smooth_norm(magmom))
 
     # Position radial
     radial_pos = RadialBasis(8, 5.0, basis_type="bessel")
@@ -144,8 +144,8 @@ def test_AtomicMomentMagnetic(config_info):
         x,
         radial_basis,
         None,
-        magmon_radial,
-        magmon_poly,
+        magmom_radial,
+        magmom_poly,
     )
 
     assert out.shape == (Na, 2, F, (3 ** (L3 + 1) - 1) // 2)
@@ -161,14 +161,14 @@ def test_AtomicMomentCollinear(config_info):
     x = torch.randn(Na, 1, F, T1)
 
     # Scalar magnetic moments (collinear)
-    magmon = torch.randn(Na)
+    magmom = torch.randn(Na)
     mag_basis_module = MagneticCollinearBasis(
         num_atom_types=num_atom_types,
         radial_basis_degree=2,
         m_min=-4,
         m_max=4,
     )
-    magnetic_basis = mag_basis_module(magmon, atom_type)
+    magnetic_basis = mag_basis_module(magmom, atom_type)
 
     # Position radial
     radial_pos = RadialBasis(8, 5.0, basis_type="bessel")

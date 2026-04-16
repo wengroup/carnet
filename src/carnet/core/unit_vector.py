@@ -28,7 +28,7 @@ class Polyadics(nn.Module):
             - ``Nz=2``: even/odd split; rank-*l* components go to sector
               ``l % 2`` (even ranks → sector 0, odd ranks → sector 1),
               shape ``(..., 2, T)``.  Used for z2_sym_mode="parity" position
-              polyadics and time_reversal magmon polyadics.
+              polyadics and time_reversal magmom polyadics.
 
         normalize: Normalisation convention for H tensors ("unity" or "none").
     """

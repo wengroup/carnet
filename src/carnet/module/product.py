@@ -20,7 +20,7 @@ Three classes are provided:
 - `TensorProductWeighted1`: radially-weighted TP, y has Nz=1 (no even/odd split); x can
   have any Nz (1 for none-mode, 2 for time_reversal position TP).
 - `TensorProductWeighted2`: radially-weighted TP, both x and y have Nz=2 (used
-  for parity mode and time_reversal magmon products).
+  for parity mode and time_reversal magmom products).
 
 All classes implement the Z2 sector algebra for the Z2 symmetry sector dimension
 (Nz):
@@ -276,7 +276,7 @@ class TensorProductWeighted2(_TensorProductBase):
 
     Used for:
     - z2_sym_mode="parity": x features and even/odd-split position polyadics.
-    - z2_sym_mode="time_reversal" with magmon polyadics: both carry magnetic
+    - z2_sym_mode="time_reversal" with magmom polyadics: both carry magnetic
       parity sectors.
 
     Full Z2 sector algebra: d = e XOR f.

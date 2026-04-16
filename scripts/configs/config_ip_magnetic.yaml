@@ -4,16 +4,16 @@ restore_checkpoint: null # path to checkpoint to restore from; if `null`, train 
 
 data:
 
-  # Dataset must include `magmon` (per-atom magnetic moment vectors, shape (N, 3))
-  # and `magnetic_forces` (gradients of energy w.r.t. magmon, shape (N, 3)) labels.
-  trainset_filename: /Users/mjwen/Documents/Research/Dataset/magnetic_MTP/mtp_AlFe_n20.json
-  valset_filename: /Users/mjwen/Documents/Research/Dataset/magnetic_MTP/mtp_AlFe_n20.json
-  testset_filename: /Users/mjwen/Documents/Research/Dataset/magnetic_MTP/mtp_AlFe_n20.json
+  # Dataset must include `magmom` (per-atom magnetic moment vectors, shape (N, 3))
+  # and `magnetic_forces` (gradients of energy w.r.t. magmom, shape (N, 3)) labels.
+  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
+  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
+  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
   target_names:
     - energy
     - forces
     - stress
-    - magmon
+    - magmom
     - magnetic_forces
 
   r_cut: 5.0
@@ -54,18 +54,18 @@ model:
   radial_basis_degree: 8
   radial_basis_type: bessel
 
-  # magmon radial basis
-  m_cut: 3.8 # magnitude cutoff for the magmon radial basis (cutoff for ||m||)
+  # magmom radial basis
+  m_cut: 3.8 # magnitude cutoff for the magmom radial basis (cutoff for ||m||)
   m_radial_basis_degree: 8
   m_radial_mlp_hidden_layers: 2
-  # magmon_polyadics_mode controls how magmon vectors are fed into the polyadics module:
+  # magmom_polyadics_mode controls how magmom vectors are fed into the polyadics module:
   #   "separate"   : F.normalize(m) — unit vector; cleanly separates direction from magnitude
   #                  (mirrors position-vector treatment); large gradient at m≈0
   #   "by_dataset" : m / rms — divide by one global RMS scalar across all atoms/species
   #   "by_species" : m / rms[species] — divide by per-species RMS (non-magnetic species
   #                  are floored to avoid near-zero division)
-  # magmon_scale is computed automatically from the training set for "by_dataset"/"by_species".
-  magmon_polyadics_mode: by_dataset
+  # magmom_scale is computed automatically from the training set for "by_dataset"/"by_species".
+  magmom_polyadics_mode: by_dataset
 
   # optional layers
   use_linear_channel_input: false

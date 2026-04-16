@@ -229,15 +229,15 @@ class BackboneMagnetic(BackboneBase):
     Backbone for z2_sym_mode="time_reversal".
 
     Composes multiple :class:`~carnet.module.layer.LayerMagnetic` modules.
-    Accepts per-atom magnetic moment vectors (``magmon``) and encodes their
+    Accepts per-atom magnetic moment vectors (``magmom``) and encodes their
     magnitude via a dedicated radial basis and their direction via even/odd-split
     polyadics.  Feature tensors carry Nz=2 sectors (time-even=0, time-odd=1).
 
     Args:
         m_cut: Cutoff for the magnetic-moment magnitude radial basis.
-        m_radial_basis_degree: Polynomial degree for the magmon radial basis.
-        m_radial_basis_type: Basis type for the magmon radial basis.
-        m_radial_mlp_hidden_layers: Hidden-layer sizes for the magmon radial MLPs.
+        m_radial_basis_degree: Polynomial degree for the magmom radial basis.
+        m_radial_basis_type: Basis type for the magmom radial basis.
+        m_radial_mlp_hidden_layers: Hidden-layer sizes for the magmom radial MLPs.
         For all other args, see :class:`BackboneBase`.
     """
 
@@ -261,8 +261,8 @@ class BackboneMagnetic(BackboneBase):
         m_radial_basis_degree: int = 8,
         m_radial_basis_type: str = "chebyshev",
         m_radial_mlp_hidden_layers: list[int] | int = 2,
-        magmon_polyadics_mode: str = "separate",
-        magmon_scale: Tensor = None,
+        magmom_polyadics_mode: str = "separate",
+        magmom_scale: Tensor = None,
         #
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
@@ -286,24 +286,27 @@ class BackboneMagnetic(BackboneBase):
             radial_basis_type=radial_basis_type,
         )
 
-        self.magmon_polyadics_mode = magmon_polyadics_mode
+        self.magmom_polyadics_mode = magmom_polyadics_mode
 
-        # RMS ||magmon|| used by "by_dataset" (scalar) and "by_species" (per-species) modes.
-        if magmon_polyadics_mode in ("by_dataset", "by_species") and magmon_scale is None:
+        # RMS ||magmom|| used by "by_dataset" (scalar) and "by_species" (per-species) modes.
+        if (
+            magmom_polyadics_mode in ("by_dataset", "by_species")
+            and magmom_scale is None
+        ):
             raise ValueError(
-                f"magmon_scale must be provided when magmon_polyadics_mode={magmon_polyadics_mode!r}. "
-                "Set magmon_polyadics_mode='by_dataset' or 'by_species' in the config and the "
-                "training script will compute magmon_scale automatically from the dataset."
+                f"magmom_scale must be provided when magmom_polyadics_mode={magmom_polyadics_mode!r}. "
+                "Set magmom_polyadics_mode='by_dataset' or 'by_species' in the config and the "
+                "training script will compute magmom_scale automatically from the dataset."
             )
-        if magmon_scale is not None:
-            self.register_buffer("magmon_scale", magmon_scale)
+        if magmom_scale is not None:
+            self.register_buffer("magmom_scale", magmom_scale)
         else:
-            self.magmon_scale = None
+            self.magmom_scale = None
 
         # Position polyadics are time-even (no even/odd split needed for TR).
         self.polyadics_module = Polyadics(max_L, Nz=1, normalize="unity")
-        # Magmon polyadics: even/odd split (rank-l → sector l%2), so Nz=2.
-        self.magmon_polyadics_module = Polyadics(max_L, Nz=2, normalize="unity")
+        # Magmom polyadics: even/odd split (rank-l → sector l%2), so Nz=2.
+        self.magmom_polyadics_module = Polyadics(max_L, Nz=2, normalize="unity")
 
         if m_radial_basis_type != "chebyshev":
             raise ValueError(
@@ -312,7 +315,7 @@ class BackboneMagnetic(BackboneBase):
                 "at r=0 that produces NaN in the mixed derivative d2e/(dm dw) during training."
             )
 
-        self.magmon_radial_module = RadialBasis(
+        self.magmom_radial_module = RadialBasis(
             m_radial_basis_degree,
             m_cut,
             envelope=None,
@@ -333,7 +336,7 @@ class BackboneMagnetic(BackboneBase):
                     num_atom_types=num_atom_types,
                     num_average_neigh=num_average_neigh,
                     radial_output_dim=self.radial_module.output_dim,
-                    m_radial_output_dim=self.magmon_radial_module.output_dim,
+                    m_radial_output_dim=self.magmom_radial_module.output_dim,
                     radial_mlp_hidden_layers=radial_mlp_hidden_layers,
                     m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
                     max_out_L=out_L,
@@ -357,7 +360,7 @@ class BackboneMagnetic(BackboneBase):
         edge_idx: Tensor,
         atom_type: Tensor,
         num_atoms: Tensor,
-        magmon: Tensor,
+        magmom: Tensor,
         return_all: bool = False,
         scalar_only: bool = False,
         lammps_natoms: Tuple[int, int] = (0, 0),
@@ -369,7 +372,7 @@ class BackboneMagnetic(BackboneBase):
             edge_idx: Edge index tensor. Shape (2, n_edges).
             atom_type: Atom types. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
-            magmon: Per-atom magnetic moment vectors. Shape (n_atoms, 3). Required.
+            magmom: Per-atom magnetic moment vectors. Shape (n_atoms, 3). Required.
             return_all: If True, return features from every layer; otherwise only
                 the last layer.
             scalar_only: If True, return only scalar (rank-0) features.
@@ -390,32 +393,32 @@ class BackboneMagnetic(BackboneBase):
         # Shared position radial basis
         radial_basis = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
 
-        if self.magmon_polyadics_mode == "separate":
-            # Normalize each magmon to a unit vector independently.
+        if self.magmom_polyadics_mode == "separate":
+            # Normalize each magmom to a unit vector independently.
             # Cleanly separates direction (polyadics) from magnitude (radial basis),
             # mirroring the position-vector treatment. Gradient is I/||m|| at m=0
             # so training with near-zero moments may see large magnetic forces.
-            magmon_poly = self.magmon_polyadics_module(
-                nn.functional.normalize(magmon, p=2, dim=-1)
+            magmom_poly = self.magmom_polyadics_module(
+                nn.functional.normalize(magmom, p=2, dim=-1)
             )
-        elif self.magmon_polyadics_mode == "by_dataset":
+        elif self.magmom_polyadics_mode == "by_dataset":
             # Divide by a single global RMS scalar computed across the entire training set.
-            # Gradient is I/magmon_scale everywhere — constant, no singularity at m=0.
-            magmon_poly = self.magmon_polyadics_module(magmon / self.magmon_scale)
-        elif self.magmon_polyadics_mode == "by_species":
+            # Gradient is I/magmom_scale everywhere — constant, no singularity at m=0.
+            magmom_poly = self.magmom_polyadics_module(magmom / self.magmom_scale)
+        elif self.magmom_polyadics_mode == "by_species":
             # Divide by per-species RMS; non-magnetic species are floored (see train_ip.py).
-            # Gradient is I/magmon_scale[species] — constant per species, no singularity.
-            magmon_poly = self.magmon_polyadics_module(
-                magmon / self.magmon_scale[atom_type].unsqueeze(-1)
+            # Gradient is I/magmom_scale[species] — constant per species, no singularity.
+            magmom_poly = self.magmom_polyadics_module(
+                magmom / self.magmom_scale[atom_type].unsqueeze(-1)
             )
         else:
             raise ValueError(
-                f"magmon_polyadics_mode must be 'separate', 'by_dataset', or 'by_species', "
-                f"got {self.magmon_polyadics_mode!r}"
+                f"magmom_polyadics_mode must be 'separate', 'by_dataset', or 'by_species', "
+                f"got {self.magmom_polyadics_mode!r}"
             )
 
-        magmon_radial = self.magmon_radial_module(
-            torch.linalg.vector_norm(magmon, dim=-1)
+        magmom_radial = self.magmom_radial_module(
+            torch.linalg.vector_norm(magmom, dim=-1)
         )
 
         output = []
@@ -427,8 +430,8 @@ class BackboneMagnetic(BackboneBase):
                 atom_feats,
                 radial_basis,
                 polyadics,
-                magmon_poly,
-                magmon_radial,
+                magmom_poly,
+                magmom_radial,
                 lammps_natoms=lammps_natoms,
                 lammps_class=lammps_class,
                 first_layer=(i == 0),
@@ -443,7 +446,7 @@ class BackboneCollinear(BackboneBase):
     """
     Backbone for z2_sym_mode="collinear".
 
-    Accepts per-atom scalar magnetic moments (``magmon``) and encodes them
+    Accepts per-atom scalar magnetic moments (``magmom``) and encodes them
     via :class:`~carnet.module.radial.MagneticCollinearBasis` (Chebyshev polynomials of
     the scalar moment with species-dependent weights).  The basis is passed to
     each :class:`~carnet.module.layer.LayerCollinear` as a multiplicative gate.
@@ -547,7 +550,7 @@ class BackboneCollinear(BackboneBase):
         edge_idx: Tensor,
         atom_type: Tensor,
         num_atoms: Tensor,
-        magmon: Tensor,
+        magmom: Tensor,
         return_all: bool = False,
         scalar_only: bool = False,
         lammps_natoms: Tuple[int, int] = (0, 0),
@@ -559,7 +562,7 @@ class BackboneCollinear(BackboneBase):
             edge_idx: Edge index tensor. Shape (2, n_edges).
             atom_type: Atom types. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
-            magmon: Per-atom scalar magnetic moments. Shape (n_atoms,).
+            magmom: Per-atom scalar magnetic moments. Shape (n_atoms,).
             return_all: If True, return features from every layer; otherwise only
                 the last layer.
             scalar_only: If True, return only scalar (rank-0) features.
@@ -576,7 +579,7 @@ class BackboneCollinear(BackboneBase):
         polyadics = self.polyadics_module(unit_vecs)
         radial_basis = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
 
-        magnetic_basis = self.magnetic_module(magmon, atom_type)
+        magnetic_basis = self.magnetic_module(magmom, atom_type)
 
         output = []
         for i, layer in enumerate(self.layers):

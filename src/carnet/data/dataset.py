@@ -140,7 +140,7 @@ class DatasetIP(BaseDataset):
     ):
         """
         Args:
-            collinear: If True, extract the x-component of per-atom ``magmon`` and
+            collinear: If True, extract the x-component of per-atom ``magmom`` and
                 ``magnetic_forces`` vectors to produce scalars. Use this when the
                 data contains 3-vector magnetic moments for a collinear magnetic
                 system (where all moments are aligned along one axis) and you want
@@ -172,8 +172,8 @@ class DatasetIP(BaseDataset):
             # For collinear magnetic systems, magnetic moments and forces are stored
             # as 3-vectors but only the x-component (the collinear axis) is used.
             if self.collinear:
-                if "magmon" in y:
-                    y["magmon"] = y["magmon"][:, 0].reshape(-1)
+                if "magmom" in y:
+                    y["magmom"] = y["magmom"][:, 0].reshape(-1)
                 if "magnetic_forces" in y:
                     y["magnetic_forces"] = y["magnetic_forces"][:, 0].reshape(-1)
 
@@ -240,31 +240,33 @@ class DatasetIP(BaseDataset):
         """
         return _get_root_mean_square_force(self)
 
-    def get_magmon_rms(self) -> Tensor:
-        """Global RMS ||magmon|| as a scalar, averaged across all atoms and species.
+    def get_magmom_rms(self) -> Tensor:
+        """Global RMS ||magmom|| as a scalar, averaged across all atoms and species.
 
-        Returns a scalar tensor.  Use this for ``magmon_polyadics_mode="by_dataset"``.
+        Returns a scalar tensor.  Use this for ``magmom_polyadics_mode="by_dataset"``.
         """
         sq_sum = torch.tensor(0.0)
         count = 0
         for config in self:
-            magmon = config.y["magmon"]  # (Na, 3)
-            sq_sum += magmon.pow(2).sum()   # sum of all squared components = sum of ||m_i||^2
-            count += magmon.shape[0]
+            magmom = config.y["magmom"]  # (Na, 3)
+            sq_sum += magmom.pow(
+                2
+            ).sum()  # sum of all squared components = sum of ||m_i||^2
+            count += magmom.shape[0]
         return (sq_sum / count).sqrt()
 
-    def get_magmon_rms_per_species(
+    def get_magmom_rms_per_species(
         self,
         atomic_numbers: list[int],
         floor_fraction: float = 0.1,
     ) -> Tensor:
-        """Per-species RMS ||magmon||, with a floor to handle non-magnetic species.
+        """Per-species RMS ||magmom||, with a floor to handle non-magnetic species.
 
         Returns a tensor of shape ``(num_atom_types,)`` where element ``s`` is the
-        RMS ||magmon|| for species ``s``.  Species whose RMS falls below
+        RMS ||magmom|| for species ``s``.  Species whose RMS falls below
         ``floor_fraction * global_rms`` are clamped to that floor, preventing
         near-zero division for non-magnetic species.
-        Use this for ``magmon_polyadics_mode="by_species"``.
+        Use this for ``magmom_polyadics_mode="by_species"``.
 
         Args:
             atomic_numbers: Ordered list of unique atomic numbers, mapping
@@ -281,16 +283,16 @@ class DatasetIP(BaseDataset):
         sq_sum = torch.zeros(num_types)
         counts = torch.zeros(num_types)
         for config in self:
-            magmon = config.y["magmon"]          # (Na, 3)
+            magmom = config.y["magmom"]  # (Na, 3)
             atom_type = an_to_type.mapping[config["atomic_number"]]  # (Na,) 0-indexed
-            norms_sq = magmon.pow(2).sum(-1)     # (Na,)
+            norms_sq = magmom.pow(2).sum(-1)  # (Na,)
             sq_sum.scatter_add_(0, atom_type, norms_sq)
             counts.scatter_add_(0, atom_type, torch.ones(len(atom_type)))
 
         counts.clamp_(min=1)
         rms_per_species = (sq_sum / counts).sqrt()
 
-        # Global RMS weighted by counts (same formula as get_magmon_rms).
+        # Global RMS weighted by counts (same formula as get_magmom_rms).
         global_rms = (sq_sum.sum() / counts.sum()).sqrt()
         rms_per_species.clamp_(min=global_rms * floor_fraction)
 

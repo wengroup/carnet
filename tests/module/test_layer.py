@@ -68,13 +68,13 @@ def test_LayerMagnetic(config_info):
     x = torch.zeros(Na, 2, F, 1)
     x[:, 0, :, 0] = torch.randn(Na, F)
 
-    # Magmon
-    magmon = torch.randn(Na, 3)
-    magmon_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
-    magmon_poly = magmon_polyadics_module(smooth_normalize(magmon))
+    # Magmom
+    magmom = torch.randn(Na, 3)
+    magmom_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
+    magmom_poly = magmom_polyadics_module(smooth_normalize(magmom))
 
     radial_mag = RadialBasis(8, 5.0, basis_type="bessel")
-    magmon_radial = radial_mag(smooth_norm(magmon))
+    magmom_radial = radial_mag(smooth_norm(magmom))
 
     # Position radial
     radial_pos = RadialBasis(8, 5.0, basis_type="bessel")
@@ -100,8 +100,8 @@ def test_LayerMagnetic(config_info):
         x,
         radial_basis,
         None,
-        magmon_poly,
-        magmon_radial,
+        magmom_poly,
+        magmom_radial,
     )
 
     # Check the total shape; Nz=2 for magnetic mode
@@ -130,8 +130,8 @@ def test_LayerMagnetic(config_info):
         x_later,
         radial_basis,
         None,
-        magmon_poly,
-        magmon_radial,
+        magmom_poly,
+        magmom_radial,
     )
 
     assert out_later.shape == (Na, 2, F, (3 ** (max_out_L + 1) - 1) // 2)

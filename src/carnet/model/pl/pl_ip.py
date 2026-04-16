@@ -8,7 +8,7 @@ A single :class:`InteratomicPotentialLitModule` handles both cases:
 - **Standard** (``z2_sym_mode="none"`` or ``"parity"``): set ``magnetic_forces_ratio``
   to 0 (or omit it) in the loss config.
 - **Magnetic** (``z2_sym_mode="time_reversal"``): set ``magnetic_forces_ratio > 0``
-  in the loss config. The module will automatically enable magmon gradient tracking
+  in the loss config. The module will automatically enable magmom gradient tracking
   and magnetic-force loss/metrics — mirroring how stress is handled.
 """
 
@@ -140,12 +140,12 @@ class InteratomicPotentialLitModule(LightningModule):
         pos = batch.pos
         pos.requires_grad_(True)
 
-        # Magmon: requires_grad to enable magnetic-force computation
+        # Magmom: requires_grad to enable magnetic-force computation
         if self.need_magnetic_forces:
-            magmon = batch.y["magmon"]
-            magmon.requires_grad_(True)
+            magmom = batch.y["magmom"]
+            magmom.requires_grad_(True)
         else:
-            magmon = None
+            magmom = None
 
         cell = batch.cell if hasattr(batch, "cell") else None
         if cell is not None:
@@ -169,8 +169,8 @@ class InteratomicPotentialLitModule(LightningModule):
             pos, batch.shift_vector, cell, batch.edge_index, batch.batch
         )
 
-        # Build model call kwargs; include magmon only when needed so that
-        # InteratomicPotential (which has no magmon param) is called correctly.
+        # Build model call kwargs; include magmom only when needed so that
+        # InteratomicPotential (which has no magmom param) is called correctly.
         call_kwargs = dict(
             edge_vector=edge_vector,
             edge_idx=batch.edge_index,
@@ -180,13 +180,13 @@ class InteratomicPotentialLitModule(LightningModule):
             batch=batch.batch,
         )
         if self.need_magnetic_forces:
-            call_kwargs["magmon"] = magmon
+            call_kwargs["magmom"] = magmom
 
         e_pred, _ = func(**call_kwargs)
 
         if self.need_magnetic_forces and self.need_stress:
             f_pred, s_pred, mf_pred = compute_forces_stress_magnetic_forces(
-                e_pred, pos, magmon, cell, strain, self.training
+                e_pred, pos, magmom, cell, strain, self.training
             )
         elif self.need_stress:
             f_pred, s_pred = compute_forces_stress(
@@ -195,7 +195,7 @@ class InteratomicPotentialLitModule(LightningModule):
             mf_pred = None
         elif self.need_magnetic_forces:
             f_pred, mf_pred = compute_forces_magnetic_forces(
-                e_pred, pos, magmon, self.training
+                e_pred, pos, magmom, self.training
             )
             s_pred = None
         else:

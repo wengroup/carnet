@@ -181,7 +181,7 @@ class InteratomicPotentialMagnetic(nn.Module):
     """
     Interatomic potential with time-reversal symmetry (z2_sym_mode="time_reversal").
 
-    Accepts per-atom magnetic moment vectors (``magmon``).  The magnetic moment
+    Accepts per-atom magnetic moment vectors (``magmom``).  The magnetic moment
     magnitude is encoded via a separate radial basis with cutoff ``m_cut``, and
     its direction enters tensor products as even/odd-split polyadics.  Feature
     tensors carry Nz=2 sectors: sector 0 for time-even and sector 1 for time-odd
@@ -210,8 +210,8 @@ class InteratomicPotentialMagnetic(nn.Module):
         m_radial_basis_degree: int = 8,
         m_radial_basis_type: str = "chebyshev",
         m_radial_mlp_hidden_layers: list[int] | int = 2,
-        magmon_polyadics_mode: str = "separate",
-        magmon_scale: Tensor = None,
+        magmom_polyadics_mode: str = "separate",
+        magmom_scale: Tensor = None,
         #
         tp_path_mode: str = "full",
         tp_path_polar_only: bool = False,
@@ -235,9 +235,9 @@ class InteratomicPotentialMagnetic(nn.Module):
         """
         Args:
             m_cut: Cutoff for the magnetic-moment magnitude radial basis.
-            m_radial_basis_degree: Polynomial degree for the magmon radial basis.
-            m_radial_basis_type: Basis type for the magmon radial basis.
-            m_radial_mlp_hidden_layers: Hidden-layer sizes for the magmon radial MLPs.
+            m_radial_basis_degree: Polynomial degree for the magmom radial basis.
+            m_radial_basis_type: Basis type for the magmom radial basis.
+            m_radial_mlp_hidden_layers: Hidden-layer sizes for the magmom radial MLPs.
             For all other args, see :class:`InteratomicPotential`.
         """
         super().__init__()
@@ -258,8 +258,8 @@ class InteratomicPotentialMagnetic(nn.Module):
             m_radial_basis_degree=m_radial_basis_degree,
             m_radial_basis_type=m_radial_basis_type,
             m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
-            magmon_polyadics_mode=magmon_polyadics_mode,
-            magmon_scale=magmon_scale,
+            magmom_polyadics_mode=magmom_polyadics_mode,
+            magmom_scale=magmom_scale,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
             level=level,
@@ -291,7 +291,7 @@ class InteratomicPotentialMagnetic(nn.Module):
         edge_idx: Tensor,
         atom_type: Tensor,
         num_atoms: Tensor,
-        magmon: Tensor,
+        magmom: Tensor,
         atomic_number: Tensor = None,
         batch: Tensor = None,
         lammps_natoms: Tuple[int, int] = (0, 0),
@@ -303,7 +303,7 @@ class InteratomicPotentialMagnetic(nn.Module):
             edge_idx: Edge index tensor. Shape (2, n_edges).
             atom_type: Atom type of each atom. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
-            magmon: Per-atom magnetic moment vectors. Shape (n_atoms, 3). Required.
+            magmom: Per-atom magnetic moment vectors. Shape (n_atoms, 3). Required.
             atomic_number: Atomic number of each atom. Shape (n_atoms,).
             batch: Configuration index of each atom. Shape (n_atoms,).
             lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
@@ -318,7 +318,7 @@ class InteratomicPotentialMagnetic(nn.Module):
             edge_idx,
             atom_type,
             num_atoms,
-            magmon,
+            magmom,
             return_all=True,
             scalar_only=True,
             lammps_natoms=lammps_natoms,
@@ -358,7 +358,7 @@ class InteratomicPotentialCollinear(nn.Module):
     """
     Interatomic potential for collinear magnetic systems (z2_sym_mode="collinear").
 
-    Accepts per-atom scalar magnetic moments (``magmon``).  The scalar moment is
+    Accepts per-atom scalar magnetic moments (``magmom``).  The scalar moment is
     encoded via :class:`~carnet.module.radial.MagneticCollinearBasis` (species-dependent
     Chebyshev polynomials) and applied as a multiplicative gate in each interaction
     layer.
@@ -463,7 +463,7 @@ class InteratomicPotentialCollinear(nn.Module):
         edge_idx: Tensor,
         atom_type: Tensor,
         num_atoms: Tensor,
-        magmon: Optional[Tensor] = None,
+        magmom: Optional[Tensor] = None,
         atomic_number: Tensor = None,
         batch: Tensor = None,
         lammps_natoms: Tuple[int, int] = (0, 0),
@@ -475,7 +475,7 @@ class InteratomicPotentialCollinear(nn.Module):
             edge_idx: Edge index tensor. Shape (2, n_edges).
             atom_type: Atom type of each atom. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
-            magmon: Scalar magnetic moment per atom. Shape (n_atoms,). Optional;
+            magmom: Scalar magnetic moment per atom. Shape (n_atoms,). Optional;
                 if None the magnetic gating is skipped (pure geometric model).
             atomic_number: Atomic number of each atom. Shape (n_atoms,).
             batch: Configuration index of each atom. Shape (n_atoms,).
@@ -491,7 +491,7 @@ class InteratomicPotentialCollinear(nn.Module):
             edge_idx,
             atom_type,
             num_atoms,
-            magmon,
+            magmom,
             return_all=True,
             scalar_only=True,
             lammps_natoms=lammps_natoms,

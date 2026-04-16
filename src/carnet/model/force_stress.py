@@ -110,28 +110,28 @@ def compute_forces_stress_single_config(
 
 
 def compute_forces_magnetic_forces(
-    energy: Tensor, coords: Tensor, magmon: Tensor, training: bool = False
+    energy: Tensor, coords: Tensor, magmom: Tensor, training: bool = False
 ) -> tuple[Tensor, Tensor]:
-    """Compute forces and magnetic forces (gradient of energy w.r.t. magmon vectors).
+    """Compute forces and magnetic forces (gradient of energy w.r.t. magmom vectors).
 
     Args:
         energy: shape (n_configs,) total energy.
         coords: shape (n_atoms, 3) atomic coordinates.
-        magmon: shape (n_atoms, 3) magnetic moment vectors.
+        magmom: shape (n_atoms, 3) magnetic moment vectors.
         training: whether the model is in training mode.
 
     Returns:
         forces: shape (n_atoms, 3).
         magnetic_forces: shape (n_atoms, 3).
     """
-    grad = torch.autograd.grad([energy.sum()], [coords, magmon], create_graph=training)
+    grad = torch.autograd.grad([energy.sum()], [coords, magmom], create_graph=training)
     return -grad[0], -grad[1]
 
 
 def compute_forces_stress_magnetic_forces(
     energy: Tensor,
     coords: Tensor,
-    magmon: Tensor,
+    magmom: Tensor,
     cell: Tensor,
     strain: Tensor,
     training: bool = False,
@@ -141,7 +141,7 @@ def compute_forces_stress_magnetic_forces(
     Args:
         energy: shape (n_configs,) total energy.
         coords: shape (n_atoms, 3) atomic coordinates.
-        magmon: shape (n_atoms, 3) magnetic moment vectors.
+        magmom: shape (n_atoms, 3) magnetic moment vectors.
         cell: shape (B, 3, 3) unit cells.
         strain: shape (B, 3, 3) strain tensors.
         training: whether the model is in training mode.
@@ -152,7 +152,7 @@ def compute_forces_stress_magnetic_forces(
         magnetic_forces: shape (n_atoms, 3).
     """
     grad = torch.autograd.grad(
-        [energy.sum()], [coords, strain, magmon], create_graph=training
+        [energy.sum()], [coords, strain, magmom], create_graph=training
     )
     forces = -grad[0]
     volume = torch.linalg.det(cell).abs().view(-1, 1, 1)

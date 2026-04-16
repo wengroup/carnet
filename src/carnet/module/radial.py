@@ -44,16 +44,16 @@ class MagneticCollinearBasis(nn.Module):
         k = (1 / (radial_basis_degree + 1)) ** 0.5
         nn.init.uniform_(self.c, -k, k)
 
-    def forward(self, magmon: Tensor, atom_type: Tensor) -> Tensor:
+    def forward(self, magmom: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
-            magmon: Scalar magnetic moments per atom. Shape (Na,).
+            magmom: Scalar magnetic moments per atom. Shape (Na,).
             atom_type: Atom types. Shape (Na,).
 
         Returns:
             Magnetic basis functions. Shape (Na, radial_basis_degree + 1).
         """
-        radial = self.basis(magmon)  # (Na, degree+1)
+        radial = self.basis(magmom)  # (Na, degree+1)
 
         # Species-dependent linear combination
         c = self.c[atom_type]  # (Na, degree+1)
@@ -158,7 +158,7 @@ class BesselBasis(nn.Module):
         # Rewrite sin(freq*r)/r = freq * sinc(freq*r/π), using PyTorch's normalized
         # sinc: sinc(x) = sin(π*x)/(π*x), with sinc(0) = 1 exactly.
         # This avoids the 0/0 = NaN that the naive sin(freq*r)/r produces when r=0
-        # (e.g. for non-magnetic atoms whose magmon magnitude is zero).
+        # (e.g. for non-magnetic atoms whose magmom magnitude is zero).
         r_ = r.unsqueeze(-1)
         return self.prefactor * self.freqs * torch.sinc(self.freqs * r_ / torch.pi)
 

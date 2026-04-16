@@ -167,16 +167,18 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
     if num_average_neigh.lower() == "auto":
         num_average_neigh = dataset.get_num_average_neigh()
 
-    # magmon_scale: only relevant for magnetic models using "by_dataset" or "by_species" mode.
-    mode = config["model"].get("magmon_polyadics_mode", None)
+    # magmom_scale: only relevant for magnetic models using "by_dataset" or "by_species" mode.
+    mode = config["model"].get("magmom_polyadics_mode", None)
     if mode == "by_dataset":
-        magmon_scale = dataset.get_magmon_rms()
-        config["model"]["magmon_scale"] = magmon_scale
-        print(f"Updated model configs - `magmon_scale`: {magmon_scale}")
+        magmom_scale = dataset.get_magmom_rms()
+        config["model"]["magmom_scale"] = magmom_scale
+        print(f"Updated model configs - `magmom_scale`: {magmom_scale}")
     elif mode == "by_species":
-        magmon_scale = dataset.get_magmon_rms_per_species(config["data"]["atomic_number"])
-        config["model"]["magmon_scale"] = magmon_scale
-        print(f"Updated model configs - `magmon_scale`: {magmon_scale}")
+        magmom_scale = dataset.get_magmom_rms_per_species(
+            config["data"]["atomic_number"]
+        )
+        config["model"]["magmom_scale"] = magmom_scale
+        print(f"Updated model configs - `magmom_scale`: {magmom_scale}")
 
     # update config file
     config["model"]["num_atom_types"] = num_atom_types
@@ -381,14 +383,14 @@ def main(config: dict, model_class):
 
 if __name__ == "__main__":
 
-    model_class = InteratomicPotential
-    config_file = Path(__file__).parent / "configs" / "config_ip.yaml"
+    # model_class = InteratomicPotential
+    # config_file = Path(__file__).parent / "configs" / "config_ip.yaml"
 
     # model_class = InteratomicPotentialCollinear
     # config_file = Path(__file__).parent / "configs" / "config_ip_collinear.yaml"
 
-    # model_class = InteratomicPotentialMagnetic
-    # config_file = Path(__file__).parent / "configs" / "config_ip_magnetic.yaml"
+    model_class = InteratomicPotentialMagnetic
+    config_file = Path(__file__).parent / "configs" / "config_ip_magnetic.yaml"
 
     config = get_args(config_file)
     pprint(config)
