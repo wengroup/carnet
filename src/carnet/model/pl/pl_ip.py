@@ -140,13 +140,6 @@ class InteratomicPotentialLitModule(LightningModule):
         pos = batch.pos
         pos.requires_grad_(True)
 
-        # Magmom: requires_grad to enable magnetic-force computation
-        if self.need_magnetic_forces:
-            magmom = batch.y["magmom"]
-            magmom.requires_grad_(True)
-        else:
-            magmom = None
-
         cell = batch.cell if hasattr(batch, "cell") else None
         if cell is not None:
             cell = cell.reshape(-1, 3, 3)  # (B*3, 3) -> (B, 3, 3)
@@ -169,8 +162,7 @@ class InteratomicPotentialLitModule(LightningModule):
             pos, batch.shift_vector, cell, batch.edge_index, batch.batch
         )
 
-        # Build model call kwargs; include magmom only when needed so that
-        # InteratomicPotential (which has no magmom param) is called correctly.
+        # Build model call kwargs
         call_kwargs = dict(
             edge_vector=edge_vector,
             edge_idx=batch.edge_index,
@@ -179,7 +171,16 @@ class InteratomicPotentialLitModule(LightningModule):
             atomic_number=batch.atomic_number,
             batch=batch.batch,
         )
+
+        # Magmom on atoms
+        magmom = batch.y.get("magmom", None)
+
+        # requires_grad to enable magnetic-force computation
         if self.need_magnetic_forces:
+            magmom.requires_grad_(True)
+
+        # Needed by magnetic models, not all
+        if magmom is not None:
             call_kwargs["magmom"] = magmom
 
         e_pred, _ = func(**call_kwargs)
