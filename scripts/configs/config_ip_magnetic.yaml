@@ -4,8 +4,16 @@ restore_checkpoint: null # path to checkpoint to restore from; if `null`, train 
 
 data:
 
-  # Dataset must include `magmom` (per-atom magnetic moment vectors, shape (N, 3))
-  # and `magnetic_forces` (gradients of energy w.r.t. magmom, shape (N, 3)) labels.
+  # Dataset must include:
+  # - coords, atomic numbers, and cell (if periodic) for constructing the graph
+  # - `energy` (scalar)
+  # - `magmom` (per-atom magnetic moment vectors, shape (N, 3))
+  #
+  # The below target are optional;
+  # - `forces` (gradients of energy w.r.t. atomic positions, shape (N, 3)) labels.
+  # - `stress` (gradients of energy w.r.t. strain, shape (6,)) labels.
+  # - `magnetic_forces` (gradients of energy w.r.t. magmom, shape (N, 3)) labels.
+  #
   trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
   valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
   testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
@@ -15,6 +23,22 @@ data:
     - stress
     - magmom
     - magnetic_forces
+
+#  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
+#  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
+#  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
+#  target_names:
+#    - energy
+#    - forces
+#    - magmom
+
+#  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json
+#  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json
+#  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json
+#  target_names:
+#    - energy
+#    - magmom
+
 
   r_cut: 5.0
   train_batch_size: 4
@@ -161,4 +185,4 @@ trainer:
         patience: 200
         verbose: true
 
-wandb_base_url: https://api.bandw.top  # https://api.wandb-cn.top
+wandb_base_url: https://api.bandw.top

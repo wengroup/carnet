@@ -96,9 +96,14 @@ class InteratomicPotentialLitModule(LightningModule):
         self.energy_metric = nn.ModuleDict(
             {f"metrics_{mode}": MetricClass() for mode in modes}
         )
-        self.forces_metric = nn.ModuleDict(
-            {f"metrics_{mode}": MetricClass() for mode in modes}
-        )
+
+        self.need_forces = self.loss_hparams.get("forces_ratio", 0.0) > 1e-6
+        if self.need_forces:
+            self.forces_metric = nn.ModuleDict(
+                {f"metrics_{mode}": MetricClass() for mode in modes}
+            )
+        else:
+            self.forces_metric = None
 
         self.need_stress = self.loss_hparams.get("stress_ratio", 0.0) > 1e-6
         if self.need_stress:
@@ -209,7 +214,7 @@ class InteratomicPotentialLitModule(LightningModule):
     def training_step(self, batch, batch_idx):
 
         e_ref = batch.y["energy"]
-        f_ref = batch.y["forces"]
+        f_ref = batch.y.get("forces", None)
         s_ref = batch.y.get("stress", None)
         mf_ref = batch.y.get("magnetic_forces", None)
 
@@ -263,7 +268,7 @@ class InteratomicPotentialLitModule(LightningModule):
         with torch.enable_grad():
 
             e_ref = batch.y["energy"]
-            f_ref = batch.y["forces"]
+            f_ref = batch.y.get("forces", None)
             s_ref = batch.y.get("stress", None)
             mf_ref = batch.y.get("magnetic_forces", None)
 
@@ -381,10 +386,13 @@ class InteratomicPotentialLitModule(LightningModule):
         else:
             e_loss = self.loss_hparams["energy_ratio"] * self.loss_func(e_pred, e_ref)
 
-        f_loss = self.loss_hparams["forces_ratio"] * self.loss_func(f_pred, f_ref)
+        loss = e_loss
+        losses = {"train/loss_energy": e_loss}
 
-        loss = e_loss + f_loss
-        losses = {"train/loss_energy": e_loss, "train/loss_forces": f_loss}
+        if self.need_forces:
+            f_loss = self.loss_hparams["forces_ratio"] * self.loss_func(f_pred, f_ref)
+            loss += f_loss
+            losses["train/loss_forces"] = f_loss
 
         if self.need_stress:
             s_loss = self.loss_hparams["stress_ratio"] * self.loss_func(s_pred, s_ref)
@@ -478,16 +486,19 @@ class InteratomicPotentialLitModule(LightningModule):
         else:
             self.energy_metric[f"metrics_{mode}"](e_pred, e_ref)
 
+        metrics = {
+            f"{mode}/{self.metrics_type}_e": self.energy_metric[f"metrics_{mode}"]
+        }
+
         # NOTE, the below will bias the MAE towards larger structures, because each
         # atom contributes to the MAE.
         # If we want to have a per-structure MAE, we should compute the MAE for each
         # structure separately, and then average over the structures.
-        self.forces_metric[f"metrics_{mode}"](f_pred, f_ref)
-
-        metrics = {
-            f"{mode}/{self.metrics_type}_e": self.energy_metric[f"metrics_{mode}"],
-            f"{mode}/{self.metrics_type}_f": self.forces_metric[f"metrics_{mode}"],
-        }
+        if self.need_stress:
+            self.forces_metric[f"metrics_{mode}"](f_pred, f_ref)
+            metrics[f"{mode}/{self.metrics_type}_f"] = self.forces_metric[
+                f"metrics" f"_{mode}"
+            ]
 
         if self.need_stress:
             self.stress_metric[f"metrics_{mode}"](s_pred, s_ref)

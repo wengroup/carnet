@@ -198,7 +198,16 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
 
 def check_configs(config: dict):
     if (
-        config["loss"].get("stress_ratio", 0.0) > 1e-6
+        config["loss"].get("forces_ratio", 0.0) > 1e-8
+        and "forces" not in config["data"]["target_names"]
+    ):
+        raise ValueError(
+            "Config inconsistence: `forces_ratio` is set in `loss`, but `forces` not "
+            "provided in `data.target_names`."
+        )
+
+    if (
+        config["loss"].get("stress_ratio", 0.0) > 1e-8
         and "stress" not in config["data"]["target_names"]
     ):
         raise ValueError(
@@ -207,7 +216,7 @@ def check_configs(config: dict):
         )
 
     if (
-        config["loss"].get("magnetic_forces_ratio", 0.0) > 1e-6
+        config["loss"].get("magnetic_forces_ratio", 0.0) > 1e-8
         and "magnetic_forces" not in config["data"]["target_names"]
     ):
         raise ValueError(
