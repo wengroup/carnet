@@ -13,6 +13,7 @@ from torch_geometric.data.data import BaseData
 
 from carnet.data.data import Config
 from carnet.data.transform import ConsecutiveAtomType
+from carnet.module.radial import ChebyshevBasis
 
 
 class BaseDataset(InMemoryDataset):
@@ -231,6 +232,33 @@ class DatasetIP(BaseDataset):
         energies = [config.y["energy"].item() for config in self]
 
         return linear_fit_atomic_energy(atomic_numbers, energies)
+
+    def get_linear_fit_atomic_energy_magnetic(
+        self, degree: int, m_cut: float
+    ) -> Tensor:
+        """Fit one-body magnetic energy E_{0,z}(|m|) via Chebyshev linear regression.
+
+        Handles both non-collinear (magmom shape (Na, 3), magnitude = 2-norm) and
+        collinear (magmom shape (Na,), magnitude = abs) datasets automatically.
+
+        Args:
+            degree: Max Chebyshev polynomial degree.
+            m_cut: Magnitude cutoff for Chebyshev normalization ([0, m_cut]).
+
+        Returns:
+            W: Tensor of shape (max_Z+1, degree+1).
+        """
+        atomic_numbers, magmom_magnitudes, energies = [], [], []
+        for config in self:
+            atomic_numbers.append(config["atomic_number"].tolist())
+            m = config.y["magmom"]
+            # 1D: collinear scalar moment → use abs; 2D: 3-vector → use 2-norm
+            magmom_magnitudes.append(m.abs() if m.ndim == 1 else m.norm(dim=-1))
+            energies.append(config.y["energy"].item())
+
+        return linear_fit_atomic_energy_magnetic(
+            atomic_numbers, magmom_magnitudes, energies, degree, m_cut
+        )
 
     def get_root_mean_square_force(self) -> Tensor:
         """Get the root-mean-square force.
@@ -508,6 +536,65 @@ def linear_fit_atomic_energy(
         atomic_energy[z] = e
 
     return atomic_energy
+
+
+def linear_fit_atomic_energy_magnetic(
+    atomic_number: list[list[int]],
+    magmom_magnitude: list[Tensor],
+    energy: list[float],
+    degree: int,
+    m_cut: float,
+) -> Tensor:
+    """Fit the one-body magnetic energy E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|).
+
+    Uses ChebyshevBasis (normalized over [0, m_cut]) to compute per-atom features,
+    accumulates them per species per configuration, then solves the linear system
+    via torch.linalg.lstsq.
+
+    Args:
+        atomic_number: Per-config lists of atomic numbers.
+        magmom_magnitude: Per-config 1D tensors of ||m_i|| for each atom.
+        energy: Total energy per configuration.
+        degree: Max Chebyshev polynomial degree; number of basis functions = degree+1.
+        m_cut: Magnitude cutoff for Chebyshev normalization (r_min=0, r_cut=m_cut).
+
+    Returns:
+        W: Tensor of shape (max_Z+1, degree+1).
+           W[z, n] is the coefficient for species z and basis function T_n.
+    """
+    basis = ChebyshevBasis(degree=degree, r_min=0.0, r_cut=m_cut)
+
+    atomic_number_set = set().union(*(set(am) for am in atomic_number))
+    idx_to_z = {i: z for i, z in enumerate(sorted(atomic_number_set))}
+    z_to_idx = {v: k for k, v in idx_to_z.items()}
+    n_species = len(atomic_number_set)
+    n_basis = degree + 1
+
+    # Feature matrix X: shape (n_configs, n_species * n_basis)
+    # Column layout: [species0·T0, species0·T1, ..., species1·T0, ...]
+    # X[c, s*n_basis + n] = Σ_{i: z_i=z_s} T_n(|m_i|) for config c
+    X = []
+    with torch.no_grad():
+        for am_list, mags in zip(atomic_number, magmom_magnitude):
+            cheb = basis(mags.float())  # (Na, n_basis)
+            species_idx = torch.tensor([z_to_idx[z] for z in am_list], dtype=torch.long)
+            row = torch.zeros(n_species, n_basis)
+            row.index_add_(0, species_idx, cheb)
+            X.append(row.view(-1))
+
+    X = torch.stack(X)  # (n_configs, n_species * n_basis)
+    y = torch.tensor(energy, dtype=torch.float32)
+
+    # Solve X @ w = y in least-squares sense (no intercept)
+    result = torch.linalg.lstsq(X, y)
+    coefs = result.solution.reshape(n_species, n_basis)
+
+    max_z = max(atomic_number_set)
+    W = torch.zeros(max_z + 1, n_basis)
+    for idx, coef_block in enumerate(coefs):
+        W[idx_to_z[idx]] = coef_block
+
+    return W
 
 
 def _get_tensor_shifts_and_scales(self, name):

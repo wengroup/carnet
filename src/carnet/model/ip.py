@@ -51,6 +51,7 @@ class InteratomicPotential(nn.Module):
         # output
         output_mlp_hidden_layers: list[int] | int = 2,
         atomic_energy_shift: Tensor = None,
+        atomic_energy_shift_mode: str = None,  # accepted but unused; only meaningful for InteratomicPotentialMagnetic/Collinear
         atomic_energy_scale: Tensor = None,
         element_bias: bool = True,
         # zbl
@@ -153,7 +154,7 @@ class InteratomicPotential(nn.Module):
         # but other arguments like `atom_type` are not. So we perform the truncation
         # here to ensure the correct size in the readout.
         atomic_number_orig = atomic_number
-        atom_type, num_atoms, atomic_number, batch = _lammps_postprocess(
+        atom_type, num_atoms, atomic_number, batch, _ = _lammps_postprocess(
             lammps_class, lammps_natoms, atom_type, num_atoms, atomic_number, batch
         )
 
@@ -226,6 +227,7 @@ class InteratomicPotentialMagnetic(nn.Module):
         # output
         output_mlp_hidden_layers: list[int] | int = 2,
         atomic_energy_shift: Tensor = None,
+        atomic_energy_shift_mode: str = None,
         atomic_energy_scale: Tensor = None,
         element_bias: bool = True,
         # zbl
@@ -238,6 +240,11 @@ class InteratomicPotentialMagnetic(nn.Module):
             m_radial_basis_degree: Polynomial degree for the magmom radial basis.
             m_radial_basis_type: Basis type for the magmom radial basis.
             m_radial_mlp_hidden_layers: Hidden-layer sizes for the magmom radial MLPs.
+            atomic_energy_shift: Shift tensor; shape depends on ``atomic_energy_shift_mode``.
+            atomic_energy_shift_mode: Controls how ``atomic_energy_shift`` is applied.
+                None: no shift. "element": shape ``(max_Z+1,)`` constant per-element offset via
+                StructureScalar. "magnetic": shape ``(max_Z+1, degree+1)`` Chebyshev expansion
+                E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|) via OneBodyMagneticEnergy.
             For all other args, see :class:`InteratomicPotential`.
         """
         super().__init__()
@@ -279,7 +286,10 @@ class InteratomicPotentialMagnetic(nn.Module):
             atomic_shift=atomic_energy_shift,
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
+            atomic_energy_shift_mode=atomic_energy_shift_mode,
+            m_cut=m_cut,
         )
+
         if use_zbl:
             self.zbl = ZBLEnergy(trainable=zbl_trainable)
         else:
@@ -330,12 +340,23 @@ class InteratomicPotentialMagnetic(nn.Module):
         # but other arguments like `atom_type` are not. So we perform the truncation
         # here to ensure the correct size in the readout.
         atomic_number_orig = atomic_number
-        atom_type, num_atoms, atomic_number, batch = _lammps_postprocess(
-            lammps_class, lammps_natoms, atom_type, num_atoms, atomic_number, batch
+        atom_type, num_atoms, atomic_number, batch, magmom = _lammps_postprocess(
+            lammps_class,
+            lammps_natoms,
+            atom_type,
+            num_atoms,
+            atomic_number,
+            batch,
+            magmom=magmom,
         )
 
         energy, e_atom = self.readout(
-            all_scalar_feats, atom_type, atomic_number, num_atoms, batch
+            all_scalar_feats,
+            atom_type,
+            atomic_number,
+            num_atoms,
+            batch,
+            magmom_magnitude=magmom.norm(dim=-1),
         )
 
         if self.zbl is not None:
@@ -400,6 +421,7 @@ class InteratomicPotentialCollinear(nn.Module):
         # output
         output_mlp_hidden_layers: list[int] | int = 2,
         atomic_energy_shift: Tensor = None,
+        atomic_energy_shift_mode: str = "element",
         atomic_energy_scale: Tensor = None,
         element_bias: bool = True,
         # zbl
@@ -412,6 +434,12 @@ class InteratomicPotentialCollinear(nn.Module):
             m_max: Maximum magnetic moment value for the Chebyshev basis.
             m_radial_basis_degree: Polynomial degree for the magnetic basis.
             m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLP.
+            atomic_energy_shift: Shift tensor; shape depends on ``atomic_energy_shift_mode``.
+            atomic_energy_shift_mode: Controls how ``atomic_energy_shift`` is applied.
+                None: no shift. "element": shape ``(max_Z+1,)`` constant per-element offset via
+                StructureScalar. "magnetic": shape ``(max_Z+1, degree+1)`` Chebyshev expansion
+                E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|) via OneBodyMagneticEnergy using
+                ``m_max`` as the cutoff.
             For all other args, see :class:`InteratomicPotential`.
         """
         super().__init__()
@@ -451,7 +479,10 @@ class InteratomicPotentialCollinear(nn.Module):
             atomic_shift=atomic_energy_shift,
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
+            atomic_energy_shift_mode=atomic_energy_shift_mode,
+            m_cut=m_max,
         )
+
         if use_zbl:
             self.zbl = ZBLEnergy(trainable=zbl_trainable)
         else:
@@ -463,7 +494,7 @@ class InteratomicPotentialCollinear(nn.Module):
         edge_idx: Tensor,
         atom_type: Tensor,
         num_atoms: Tensor,
-        magmom: Optional[Tensor] = None,
+        magmom: Tensor,
         atomic_number: Tensor = None,
         batch: Tensor = None,
         lammps_natoms: Tuple[int, int] = (0, 0),
@@ -475,8 +506,7 @@ class InteratomicPotentialCollinear(nn.Module):
             edge_idx: Edge index tensor. Shape (2, n_edges).
             atom_type: Atom type of each atom. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
-            magmom: Scalar magnetic moment per atom. Shape (n_atoms,). Optional;
-                if None the magnetic gating is skipped (pure geometric model).
+            magmom: Scalar magnetic moment per atom. Shape (n_atoms,).
             atomic_number: Atomic number of each atom. Shape (n_atoms,).
             batch: Configuration index of each atom. Shape (n_atoms,).
             lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
@@ -499,12 +529,23 @@ class InteratomicPotentialCollinear(nn.Module):
         )
 
         atomic_number_orig = atomic_number
-        atom_type, num_atoms, atomic_number, batch = _lammps_postprocess(
-            lammps_class, lammps_natoms, atom_type, num_atoms, atomic_number, batch
+        atom_type, num_atoms, atomic_number, batch, magmom = _lammps_postprocess(
+            lammps_class,
+            lammps_natoms,
+            atom_type,
+            num_atoms,
+            atomic_number,
+            batch,
+            magmom=magmom,
         )
 
         energy, e_atom = self.readout(
-            all_scalar_feats, atom_type, atomic_number, num_atoms, batch
+            all_scalar_feats,
+            atom_type,
+            atomic_number,
+            num_atoms,
+            batch,
+            magmom_magnitude=magmom.abs(),  # scalar moments → abs; not norm(dim=-1) which would collapse to a scalar
         )
 
         if self.zbl is not None:
@@ -524,7 +565,13 @@ class InteratomicPotentialCollinear(nn.Module):
 
 
 def _lammps_postprocess(
-    lammps_class, lammps_natoms, atom_type, num_atoms, atomic_number, batch
+    lammps_class,
+    lammps_natoms,
+    atom_type,
+    num_atoms,
+    atomic_number,
+    batch,
+    magmom=None,
 ):
     """Truncate tensors to local atoms when running under LAMMPS."""
     if lammps_class is not None:
@@ -537,4 +584,6 @@ def _lammps_postprocess(
             atomic_number = atomic_number[:n_real]
         if batch is not None:
             batch = batch[:n_real]
-    return atom_type, num_atoms, atomic_number, batch
+        if magmom is not None:
+            magmom = magmom[:n_real]
+    return atom_type, num_atoms, atomic_number, batch, magmom

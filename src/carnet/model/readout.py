@@ -6,6 +6,7 @@ from torch import Tensor, nn
 from carnet.module.linear import LinearMap
 from carnet.module.mlp import MLP
 from carnet.module.normalize import LayerNorm
+from carnet.module.radial import ChebyshevBasis
 from carnet.module.scatter import scatter
 from carnet.utils import BufferDict
 
@@ -34,7 +35,11 @@ class StructureScalar(nn.Module):
             layer sizes of the MLP. If an integer, it is interpreted as the number of
             hidden layers, and the hidden layer sizes are set to in_features.
         num_atom_types: Number of atomic types.
-        atomic_shift: Shift of the output. See `atomic_scale`.
+        atomic_shift: Shift of the output. When ``atomic_energy_shift_mode`` is None or
+            "element", this is a 1D tensor of per-element energy offsets indexed by
+            atomic number. When ``atomic_energy_shift_mode`` is "magnetic", this is the
+            W matrix of shape ``(max_Z+1, degree+1)`` passed to
+            :class:`OneBodyMagneticEnergy`. If None, no shift is applied.
         atomic_scale: Scale of the output. The atomic shift and scale are used to
             transform the output. The final output for each atomic configuration is
             computed as y = x*scale + shift, where x result of the above four steps.
@@ -44,6 +49,12 @@ class StructureScalar(nn.Module):
             If a tensor of shape (n_atom_types,) is provided for `atomic_shift` and
                 `atomic_scale`, then it is applied to each atom type separately.
         element_bias: If True, a separate learnable bias is added for each atomic type.
+        atomic_energy_shift_mode: Controls how ``atomic_shift`` is applied. None or
+            "element": constant per-element offset. "magnetic": Chebyshev expansion
+            E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|) via :class:`OneBodyMagneticEnergy`;
+            ``m_cut`` must also be provided.
+        m_cut: Magnitude cutoff for the Chebyshev basis; required when
+            ``atomic_energy_shift_mode`` is "magnetic".
     """
 
     def __init__(
@@ -55,6 +66,8 @@ class StructureScalar(nn.Module):
         atomic_shift: Tensor = None,
         atomic_scale: Tensor = None,
         element_bias: bool = True,
+        atomic_energy_shift_mode: str = None,
+        m_cut: float = None,
     ):
         super().__init__()
         self.num_layers = num_layers
@@ -75,8 +88,15 @@ class StructureScalar(nn.Module):
             MLP(in_features, 1, hidden_features, out_activation=False)
         )
 
-        self.register_buffer("atomic_shift", atomic_shift)
         self.register_buffer("atomic_scale", atomic_scale)
+
+        if atomic_energy_shift_mode == "magnetic":
+            # W is stored inside one_body_magnetic; no separate atomic_shift buffer.
+            self.register_buffer("atomic_shift", None)
+            self.one_body_magnetic = OneBodyMagneticEnergy(W=atomic_shift, m_cut=m_cut)
+        else:
+            self.register_buffer("atomic_shift", atomic_shift)
+            self.register_module("one_body_magnetic", None)
 
         # Register a separate bias for each atomic type
         if element_bias:
@@ -91,6 +111,7 @@ class StructureScalar(nn.Module):
         atomic_number: Tensor,
         num_atoms: Tensor,
         batch: Tensor = None,
+        magmom_magnitude: Tensor = None,
     ) -> tuple[Tensor, Tensor]:
         """
         Args:
@@ -106,6 +127,8 @@ class StructureScalar(nn.Module):
                 Shape (n_config,)
             batch: Tensor of shape (n_atoms,) that identifies the configuration each
                 atom belongs to. If None, it is inferred from `num_atoms`.
+            magmom_magnitude: Per-atom magnetic moment magnitude. Shape (n_atoms,).
+                Required when ``atomic_energy_shift_mode`` is "magnetic".
 
         Returns:
             v: Total energy of each configuration. Shape (n_config,).
@@ -127,7 +150,9 @@ class StructureScalar(nn.Module):
             else:
                 v_atom *= self.atomic_scale[atomic_number]
 
-        if self.atomic_shift is not None:
+        if self.one_body_magnetic is not None:
+            v_atom += self.one_body_magnetic(magmom_magnitude, atomic_number)
+        elif self.atomic_shift is not None:
             if self.atomic_shift.ndim == 0:
                 v_atom += self.atomic_shift
             else:
@@ -143,6 +168,40 @@ class StructureScalar(nn.Module):
         v = scatter(v_atom, batch, reduce="sum", dim=0, dim_size=num_atoms.shape[0])
 
         return v, v_atom
+
+
+class OneBodyMagneticEnergy(nn.Module):
+    """One-body magnetic energy as a function of magnetic moment magnitude.
+
+    Computes E_{0,z_i}(|m_i|) = Σ_n W[z_i, n] · T_n(|m_i|), where T_n are
+    Chebyshev polynomials normalized over [0, m_cut].
+
+    W is a frozen (non-trainable) buffer set from the result of
+    linear_fit_atomic_energy_magnetic() before training.
+
+    Args:
+        W: Fitted coefficient tensor of shape (max_Z+1, degree+1).
+           W[z, n] is the weight for species z and basis function T_n.
+        m_cut: Magnitude cutoff for Chebyshev normalization (r_min=0, r_cut=m_cut).
+    """
+
+    def __init__(self, W: Tensor, m_cut: float):
+        super().__init__()
+        self.register_buffer("W", W)
+        degree = W.shape[1] - 1
+        self.basis = ChebyshevBasis(degree=degree, r_min=0.0, r_cut=m_cut)
+
+    def forward(self, magmom_magnitude: Tensor, atomic_number: Tensor) -> Tensor:
+        """
+        Args:
+            magmom_magnitude: Per-atom magnetic moment magnitude ||m_i||. Shape (n_atoms,).
+            atomic_number: Atomic number of each atom. Shape (n_atoms,).
+
+        Returns:
+            Per-atom one-body energy. Shape (n_atoms,).
+        """
+        T = self.basis(magmom_magnitude)  # (n_atoms, degree+1)
+        return (self.W[atomic_number] * T).sum(-1)
 
 
 class AtomicTensor(nn.Module):

@@ -68,9 +68,13 @@ model:
   # atomic energy shift and scale
   # Final energy = scale*e + shift + element_bias (if element_bias is True)
   # if `null`, not used
-  # if `auto`, automatically determined from dataset
+  # atomic_energy_shift options:
+  #   "auto_element": fit a constant offset per element (element-count regression).
+  #   "auto_magmom":  fit E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|) via Chebyshev regression
+  #                   using m_cut as the magnitude cutoff and m_radial_basis_degree as the degree.
+  #   null:           no shift applied.
   atomic_energy_scale: auto
-  atomic_energy_shift: auto
+  atomic_energy_shift: auto_element
   element_bias: false
 
   # radial (position)
