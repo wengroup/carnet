@@ -35,11 +35,9 @@ class StructureScalar(nn.Module):
             layer sizes of the MLP. If an integer, it is interpreted as the number of
             hidden layers, and the hidden layer sizes are set to in_features.
         num_atom_types: Number of atomic types.
-        atomic_shift: Shift of the output. When ``atomic_energy_shift_mode`` is None or
-            "element", this is a 1D tensor of per-element energy offsets indexed by
-            atomic number. When ``atomic_energy_shift_mode`` is "magnetic", this is the
-            W matrix of shape ``(max_Z+1, degree+1)`` passed to
-            :class:`OneBodyMagneticEnergy`. If None, no shift is applied.
+        atomic_shift: Shift of the output. Shape ``(max_Z+1,)`` for a constant
+            per-element offset; shape ``(max_Z+1, degree+1)`` for a Chebyshev expansion
+            used when ``atomic_energy_shift_mode`` is "magnetic". If None, no shift.
         atomic_scale: Scale of the output. The atomic shift and scale are used to
             transform the output. The final output for each atomic configuration is
             computed as y = x*scale + shift, where x result of the above four steps.
@@ -49,10 +47,10 @@ class StructureScalar(nn.Module):
             If a tensor of shape (n_atom_types,) is provided for `atomic_shift` and
                 `atomic_scale`, then it is applied to each atom type separately.
         element_bias: If True, a separate learnable bias is added for each atomic type.
-        atomic_energy_shift_mode: Controls how ``atomic_shift`` is applied. None or
-            "element": constant per-element offset. "magnetic": Chebyshev expansion
-            E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|) via :class:`OneBodyMagneticEnergy`;
-            ``m_cut`` must also be provided.
+        atomic_energy_shift_mode: "magnetic" to apply ``atomic_shift`` as a Chebyshev
+            expansion via :class:`OneBodyMagneticEnergy`; any other value applies it as
+            a constant per-element offset. Computed internally by the training script —
+            not a user-facing config key.
         m_cut: Magnitude cutoff for the Chebyshev basis; required when
             ``atomic_energy_shift_mode`` is "magnetic".
     """
@@ -91,9 +89,21 @@ class StructureScalar(nn.Module):
         self.register_buffer("atomic_scale", atomic_scale)
 
         if atomic_energy_shift_mode == "magnetic":
+            if atomic_shift is not None and atomic_shift.ndim != 2:
+                raise ValueError(
+                    f"`atomic_shift` must be a 2D tensor of shape (max_Z+1, degree+1) "
+                    f"when `atomic_energy_shift_mode` is 'magnetic'; got shape {atomic_shift.shape}"
+                )
             # W is stored inside one_body_magnetic; no separate atomic_shift buffer.
             self.register_buffer("atomic_shift", None)
-            self.one_body_magnetic = OneBodyMagneticEnergy(W=atomic_shift, m_cut=m_cut)
+            self.register_module(
+                "one_body_magnetic",
+                (
+                    OneBodyMagneticEnergy(W=atomic_shift, m_cut=m_cut)
+                    if atomic_shift is not None
+                    else None
+                ),
+            )
         else:
             self.register_buffer("atomic_shift", atomic_shift)
             self.register_module("one_body_magnetic", None)

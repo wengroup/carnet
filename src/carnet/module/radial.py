@@ -134,7 +134,9 @@ class ChebyshevBasis(nn.Module):
         # Note: Should not use torch.special.chebyshev_polynomial_t, because it does
         # NOT support gradient calculation (upto torch v-2.8.1).
 
-        T = [torch.ones_like(x), x]  # T0 and T1
+        T = [torch.ones_like(x)]  # T0
+        if self.degree >= 1:
+            T.append(x)  # T1
         for i in range(2, self.degree + 1):
             T.append(2.0 * x * T[i - 1] - T[i - 2])
 

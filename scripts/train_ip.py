@@ -12,12 +12,18 @@ from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetIP
 from carnet.data.transform import ConsecutiveAtomType
-from carnet.model.ip import (InteratomicPotential,
-                             InteratomicPotentialCollinear,
-                             InteratomicPotentialMagnetic)
+from carnet.model.ip import (
+    InteratomicPotential,
+    InteratomicPotentialCollinear,
+    InteratomicPotentialMagnetic,
+)
 from carnet.model.pl.pl_ip import InteratomicPotentialLitModule
-from carnet.model.pl.utils import (get_args, get_git_commit, instantiate_class,
-                                   load_model)
+from carnet.model.pl.utils import (
+    get_args,
+    get_git_commit,
+    instantiate_class,
+    load_model,
+)
 from carnet.utils import timer
 
 
@@ -114,31 +120,29 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
             )
 
     # Atomic energy shift values
-    # None: to not use any shift;
-    # "auto_element": fit a constant offset per element (element-count regression).
-    # "auto_magmom":  fit E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|) via Chebyshev regression
-    #                 using m_radial_basis_degree as the degree and m_cut (or m_max
-    #                 for collinear models) as the magnitude cutoff.
+    # None: no shift applied.
+    # "auto": fit from data via Chebyshev regression
+    #         E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_cut), n = 0…degree, where
+    #         degree = atomic_energy_shift_basis_degree (default 0).
+    #         degree=0 reduces to a per-element constant (element-count egression).
+    #         For non-magnetic models without m_cut, degree is forced to 0 automatically.
     # path to file: read atomic energy from file
     # float/int: fixed value applied uniformly
     shift_raw = config["model"].pop("atomic_energy_shift", None)
     if shift_raw is None:
         shift = None
-        atomic_energy_shift_mode = None
     elif isinstance(shift_raw, (float, int)):
         shift = torch.tensor(shift_raw)
-        atomic_energy_shift_mode = "element"
     elif isinstance(shift_raw, str):
-        if shift_raw.lower() == "auto_element":
-            shift = dataset.get_linear_fit_atomic_energy()
-            atomic_energy_shift_mode = "element"
-        elif shift_raw.lower() == "auto_magmom":
-            # For InteratomicPotentialMagnetic: m_cut is the magnitude cutoff.
-            # For InteratomicPotentialCollinear: m_max is the magnitude cutoff.
+        if shift_raw.lower() == "auto":
             m_cut = config["model"].get("m_cut") or config["model"].get("m_max")
-            degree = config["model"].get("m_radial_basis_degree")
-            shift = dataset.get_linear_fit_atomic_energy_magnetic(degree, m_cut)
-            atomic_energy_shift_mode = "magnetic"
+            if m_cut is not None:
+                # Magnetic/collinear model: Chebyshev expansion of degree `degree`
+                degree = config["model"].pop("atomic_energy_shift_basis_degree", 0)
+                shift = dataset.get_linear_fit_atomic_energy_magnetic(degree, m_cut)
+            else:
+                # Non-magnetic model: no moment data; element-count regression (degree=0)
+                shift = dataset.get_linear_fit_atomic_energy()
         else:
             # Read atomic energy from file; set to zero for atomic numbers not present
             if Path(shift_raw).is_file():
@@ -147,15 +151,14 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
                 shift = torch.zeros(max_atomic_number + 1)
                 for _, row in df.iterrows():
                     shift[row["atomic_number"]] = row["energy"]
-                atomic_energy_shift_mode = "element"
             else:
                 raise ValueError(
                     f"File providing energy of individual atoms does not exist: {shift_raw}"
                 )
     else:
         raise ValueError(
-            "`atomic_energy_shift` should be either a float/int, 'auto_element', "
-            "'auto_magmom', or a path to a file providing atomic energies."
+            "`atomic_energy_shift` should be either a float/int, 'auto', "
+            "or a path to a file providing atomic energies."
         )
 
     scale = config["model"].pop("atomic_energy_scale", None)
@@ -192,16 +195,12 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
     config["model"]["num_atom_types"] = num_atom_types
     config["model"]["r_cut"] = r_cut
     config["model"]["atomic_energy_shift"] = shift
-    config["model"]["atomic_energy_shift_mode"] = atomic_energy_shift_mode
     config["model"]["atomic_energy_scale"] = scale
     config["model"]["num_average_neigh"] = num_average_neigh
 
     print(f"Updated model configs - `num_atom_types`: {num_atom_types}")
     print(f"Updated model configs - `r_cut`: {r_cut}")
     print(f"Updated model configs - `atomic_energy_shift`: {shift}")
-    print(
-        f"Updated model configs - `atomic_energy_shift_mode`: {atomic_energy_shift_mode}"
-    )
     print(f"Updated model configs - `atomic_energy_scale`: {scale}")
     print(f"Updated model configs - `num_average_neigh`: {num_average_neigh}")
 

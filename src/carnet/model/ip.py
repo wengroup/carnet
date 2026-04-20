@@ -51,7 +51,6 @@ class InteratomicPotential(nn.Module):
         # output
         output_mlp_hidden_layers: list[int] | int = 2,
         atomic_energy_shift: Tensor = None,
-        atomic_energy_shift_mode: str = None,  # accepted but unused; only meaningful for InteratomicPotentialMagnetic/Collinear
         atomic_energy_scale: Tensor = None,
         element_bias: bool = True,
         # zbl
@@ -227,7 +226,6 @@ class InteratomicPotentialMagnetic(nn.Module):
         # output
         output_mlp_hidden_layers: list[int] | int = 2,
         atomic_energy_shift: Tensor = None,
-        atomic_energy_shift_mode: str = None,
         atomic_energy_scale: Tensor = None,
         element_bias: bool = True,
         # zbl
@@ -240,11 +238,10 @@ class InteratomicPotentialMagnetic(nn.Module):
             m_radial_basis_degree: Polynomial degree for the magmom radial basis.
             m_radial_basis_type: Basis type for the magmom radial basis.
             m_radial_mlp_hidden_layers: Hidden-layer sizes for the magmom radial MLPs.
-            atomic_energy_shift: Shift tensor; shape depends on ``atomic_energy_shift_mode``.
-            atomic_energy_shift_mode: Controls how ``atomic_energy_shift`` is applied.
-                None: no shift. "element": shape ``(max_Z+1,)`` constant per-element offset via
-                StructureScalar. "magnetic": shape ``(max_Z+1, degree+1)`` Chebyshev expansion
-                E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|) via OneBodyMagneticEnergy.
+            atomic_energy_shift: Pre-fitted shift tensor. Shape ``(max_Z+1,)`` for a
+                constant per-element offset; shape ``(max_Z+1, degree+1)`` for a
+                Chebyshev expansion E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_cut)
+                via :class:`~carnet.model.readout.OneBodyMagneticEnergy`.
             For all other args, see :class:`InteratomicPotential`.
         """
         super().__init__()
@@ -286,7 +283,7 @@ class InteratomicPotentialMagnetic(nn.Module):
             atomic_shift=atomic_energy_shift,
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
-            atomic_energy_shift_mode=atomic_energy_shift_mode,
+            atomic_energy_shift_mode="magnetic",
             m_cut=m_cut,
         )
 
@@ -421,7 +418,6 @@ class InteratomicPotentialCollinear(nn.Module):
         # output
         output_mlp_hidden_layers: list[int] | int = 2,
         atomic_energy_shift: Tensor = None,
-        atomic_energy_shift_mode: str = "element",
         atomic_energy_scale: Tensor = None,
         element_bias: bool = True,
         # zbl
@@ -434,12 +430,10 @@ class InteratomicPotentialCollinear(nn.Module):
             m_max: Maximum magnetic moment value for the Chebyshev basis.
             m_radial_basis_degree: Polynomial degree for the magnetic basis.
             m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLP.
-            atomic_energy_shift: Shift tensor; shape depends on ``atomic_energy_shift_mode``.
-            atomic_energy_shift_mode: Controls how ``atomic_energy_shift`` is applied.
-                None: no shift. "element": shape ``(max_Z+1,)`` constant per-element offset via
-                StructureScalar. "magnetic": shape ``(max_Z+1, degree+1)`` Chebyshev expansion
-                E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|) via OneBodyMagneticEnergy using
-                ``m_max`` as the cutoff.
+            atomic_energy_shift: Pre-fitted shift tensor. Shape ``(max_Z+1,)`` for a
+                constant per-element offset; shape ``(max_Z+1, degree+1)`` for a
+                Chebyshev expansion E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_max)
+                via :class:`~carnet.model.readout.OneBodyMagneticEnergy`.
             For all other args, see :class:`InteratomicPotential`.
         """
         super().__init__()
@@ -479,7 +473,7 @@ class InteratomicPotentialCollinear(nn.Module):
             atomic_shift=atomic_energy_shift,
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
-            atomic_energy_shift_mode=atomic_energy_shift_mode,
+            atomic_energy_shift_mode="magnetic",
             m_cut=m_max,
         )
 
