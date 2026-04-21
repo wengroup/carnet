@@ -53,6 +53,8 @@ class StructureScalar(nn.Module):
             not a user-facing config key.
         m_cut: Magnitude cutoff for the Chebyshev basis; required when
             ``atomic_energy_shift_mode`` is "magnetic".
+        m_one_body_degree: Chebyshev degree passed to :class:`OneBodyMagneticEnergy`;
+            only used when ``atomic_energy_shift_mode`` is "magnetic".
     """
 
     def __init__(
@@ -66,6 +68,7 @@ class StructureScalar(nn.Module):
         element_bias: bool = True,
         atomic_energy_shift_mode: str = None,
         m_cut: float = None,
+        m_one_body_degree: int = 0,
     ):
         super().__init__()
         self.num_layers = num_layers
@@ -89,21 +92,17 @@ class StructureScalar(nn.Module):
         self.register_buffer("atomic_scale", atomic_scale)
 
         if atomic_energy_shift_mode == "magnetic":
-            if atomic_shift is not None and atomic_shift.ndim != 2:
-                raise ValueError(
-                    f"`atomic_shift` must be a 2D tensor of shape (max_Z+1, degree+1) "
-                    f"when `atomic_energy_shift_mode` is 'magnetic'; got shape {atomic_shift.shape}"
-                )
             # W is stored inside one_body_magnetic; no separate atomic_shift buffer.
             self.register_buffer("atomic_shift", None)
-            self.register_module(
-                "one_body_magnetic",
-                (
-                    OneBodyMagneticEnergy(W=atomic_shift, m_cut=m_cut)
-                    if atomic_shift is not None
-                    else None
-                ),
-            )
+            if atomic_shift is not None:
+                self.register_module(
+                    "one_body_magnetic",
+                    OneBodyMagneticEnergy(
+                        degree=m_one_body_degree, m_cut=m_cut, W=atomic_shift
+                    ),
+                )
+            else:
+                self.register_module("one_body_magnetic", None)
         else:
             self.register_buffer("atomic_shift", atomic_shift)
             self.register_module("one_body_magnetic", None)
@@ -190,15 +189,21 @@ class OneBodyMagneticEnergy(nn.Module):
     linear_fit_atomic_energy_magnetic() before training.
 
     Args:
-        W: Fitted coefficient tensor of shape (max_Z+1, degree+1).
-           W[z, n] is the weight for species z and basis function T_n.
+        degree: Maximum Chebyshev polynomial degree. The basis has ``degree+1``
+            functions T_0 … T_degree. Controls the :class:`ChebyshevBasis`.
         m_cut: Magnitude cutoff for Chebyshev normalization (r_min=0, r_cut=m_cut).
+        W: Fitted coefficient tensor of shape ``(max_Z+1, degree+1)``.
+           W[z, n] is the weight for species z and basis function T_n.
     """
 
-    def __init__(self, W: Tensor, m_cut: float):
+    def __init__(self, degree: int, m_cut: float, W: Tensor):
         super().__init__()
+        if W.ndim != 2 or W.shape[1] != degree + 1:
+            raise ValueError(
+                f"`W` must be a 2D tensor with shape[1] == degree+1 == {degree + 1}; "
+                f"got shape {W.shape}"
+            )
         self.register_buffer("W", W)
-        degree = W.shape[1] - 1
         self.basis = ChebyshevBasis(degree=degree, r_min=0.0, r_cut=m_cut)
 
     def forward(self, magmom_magnitude: Tensor, atomic_number: Tensor) -> Tensor:

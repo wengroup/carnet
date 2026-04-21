@@ -138,7 +138,7 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
             m_cut = config["model"].get("m_cut") or config["model"].get("m_max")
             if m_cut is not None:
                 # Magnetic/collinear model: Chebyshev expansion of degree `degree`
-                degree = config["model"].pop("atomic_energy_shift_basis_degree", 0)
+                degree = config["model"].get("atomic_energy_shift_basis_degree", 0)
                 shift = dataset.get_linear_fit_atomic_energy_magnetic(degree, m_cut)
             else:
                 # Non-magnetic model: no moment data; element-count regression (degree=0)
@@ -153,7 +153,7 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
                     shift[row["atomic_number"]] = row["energy"]
             else:
                 raise ValueError(
-                    f"File providing energy of individual atoms does not exist: {shift_raw}"
+                    f"File providing atomic energy does not exist: {shift_raw}"
                 )
     else:
         raise ValueError(

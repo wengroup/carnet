@@ -55,6 +55,7 @@ def test_InteratomicPotentialMagnetic_shift_degree0(batched_config_info):
     model = InteratomicPotentialMagnetic(
         **_make_magnetic_model_kwargs(num_atom_types),
         atomic_energy_shift=W,
+        atomic_energy_shift_basis_degree=0,
     )
     magmom = torch.rand(n_atoms, 3)
     energy, e_atom = model(
@@ -75,6 +76,7 @@ def test_InteratomicPotentialMagnetic_shift_degree2(batched_config_info):
     model = InteratomicPotentialMagnetic(
         **_make_magnetic_model_kwargs(num_atom_types),
         atomic_energy_shift=W,
+        atomic_energy_shift_basis_degree=2,
     )
     magmom = torch.rand(n_atoms, 3)
     energy, e_atom = model(
@@ -146,6 +148,7 @@ def test_InteratomicPotentialCollinear_shift_degree0(batched_config_info):
     model = InteratomicPotentialCollinear(
         **_make_collinear_model_kwargs(num_atom_types),
         atomic_energy_shift=W,
+        atomic_energy_shift_basis_degree=0,
     )
     magmom = torch.rand(n_atoms) * 4 - 2
     energy, e_atom = model(
@@ -176,6 +179,7 @@ def test_InteratomicPotentialCollinear_abs_not_norm(batched_config_info):
     model = InteratomicPotentialCollinear(
         **_make_collinear_model_kwargs(num_atom_types),
         atomic_energy_shift=W,
+        atomic_energy_shift_basis_degree=1,
     )
     # Zero MLP weights so e_atom comes purely from the shift
     for p in model.parameters():

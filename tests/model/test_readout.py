@@ -16,11 +16,17 @@ from carnet.model.readout import (
 def test_OneBodyMagneticEnergy_output_shape():
     """Forward returns per-atom scalar, shape (n_atoms,)."""
     W = torch.zeros(10, 3)  # degree=2, max_Z=9
-    module = OneBodyMagneticEnergy(W=W, m_cut=4.0)
+    module = OneBodyMagneticEnergy(degree=2, m_cut=4.0, W=W)
     magmom_magnitude = torch.tensor([0.5, 1.0, 2.0, 3.0])
     atomic_number = torch.tensor([1, 1, 8, 8])
     out = module(magmom_magnitude, atomic_number)
     assert out.shape == (4,)
+
+
+def test_OneBodyMagneticEnergy_wrong_W_shape_raises():
+    """W with wrong shape[1] must raise ValueError."""
+    with pytest.raises(ValueError, match="degree\\+1"):
+        OneBodyMagneticEnergy(degree=2, m_cut=4.0, W=torch.zeros(10, 5))  # 5 != 3
 
 
 def test_OneBodyMagneticEnergy_degree0_constant_shift():
@@ -30,7 +36,7 @@ def test_OneBodyMagneticEnergy_degree0_constant_shift():
     W = torch.zeros(10, 1)
     W[1, 0] = e_H
     W[8, 0] = e_O
-    module = OneBodyMagneticEnergy(W=W, m_cut=4.0)
+    module = OneBodyMagneticEnergy(degree=0, m_cut=4.0, W=W)
 
     atomic_number = torch.tensor([1, 1, 8, 8])
     expected = torch.tensor([e_H, e_H, e_O, e_O])
@@ -45,7 +51,7 @@ def test_OneBodyMagneticEnergy_degree2_magnitude_sensitive():
     """degree=2: output changes when magmom magnitude changes (m-dependent terms)."""
     W = torch.zeros(10, 3)
     W[1, 1] = 1.0  # non-zero T1 coefficient for species 1
-    module = OneBodyMagneticEnergy(W=W, m_cut=4.0)
+    module = OneBodyMagneticEnergy(degree=2, m_cut=4.0, W=W)
 
     atomic_number = torch.tensor([1, 1])
     mags_low = torch.tensor([0.0, 0.0])
@@ -63,8 +69,8 @@ def test_OneBodyMagneticEnergy_degree2_magnitude_sensitive():
 
 
 def test_StructureScalar_magnetic_shift_registers_one_body():
-    """When mode='magnetic' and shift is 2D, one_body_magnetic is created."""
-    W = torch.zeros(10, 3)
+    """When mode='magnetic' and shift is 2D, one_body_magnetic is created with W."""
+    W = torch.zeros(10, 3)  # degree=2 → shape[1]=3
     module = StructureScalar(
         num_layers=1,
         in_features=4,
@@ -74,13 +80,16 @@ def test_StructureScalar_magnetic_shift_registers_one_body():
         atomic_energy_shift_mode="magnetic",
         atomic_shift=W,
         m_cut=4.0,
+        m_one_body_degree=2,
     )
     assert module.one_body_magnetic is not None
+    assert module.one_body_magnetic.W is not None
     assert module.atomic_shift is None  # W stored inside one_body_magnetic
 
 
 def test_StructureScalar_magnetic_shift_none():
-    """When mode='magnetic' and shift is None, one_body_magnetic is None."""
+    """When mode='magnetic' and shift is None, one_body_magnetic is not created
+    (no shift is applied) and atomic_shift buffer is also None."""
     module = StructureScalar(
         num_layers=1,
         in_features=4,
@@ -90,14 +99,15 @@ def test_StructureScalar_magnetic_shift_none():
         atomic_energy_shift_mode="magnetic",
         atomic_shift=None,
         m_cut=4.0,
+        m_one_body_degree=0,
     )
     assert module.one_body_magnetic is None
     assert module.atomic_shift is None
 
 
-def test_StructureScalar_magnetic_shift_1d_raises():
-    """mode='magnetic' with a 1D shift tensor must raise ValueError."""
-    with pytest.raises(ValueError, match="2D tensor"):
+def test_StructureScalar_magnetic_shift_wrong_degree_raises():
+    """W.shape[1] must equal degree+1; mismatch raises ValueError."""
+    with pytest.raises(ValueError, match="degree\\+1"):
         StructureScalar(
             num_layers=1,
             in_features=4,
@@ -105,8 +115,11 @@ def test_StructureScalar_magnetic_shift_1d_raises():
             num_atom_types=2,
             element_bias=False,
             atomic_energy_shift_mode="magnetic",
-            atomic_shift=torch.zeros(10),  # 1D — wrong
+            atomic_shift=torch.zeros(
+                10, 3
+            ),  # degree+1=3, but one_body_degree=0 → expects shape[1]=1
             m_cut=4.0,
+            m_one_body_degree=0,
         )
 
 
@@ -133,6 +146,7 @@ def test_StructureScalar_magnetic_forward_shape(batched_config_info):
         atomic_energy_shift_mode="magnetic",
         atomic_shift=W,
         m_cut=4.0,
+        m_one_body_degree=2,
     )
     v, v_atom = module(
         atom_feats,

@@ -227,6 +227,7 @@ class InteratomicPotentialMagnetic(nn.Module):
         output_mlp_hidden_layers: list[int] | int = 2,
         atomic_energy_shift: Tensor = None,
         atomic_energy_scale: Tensor = None,
+        atomic_energy_shift_basis_degree: int = 0,
         element_bias: bool = True,
         # zbl
         use_zbl: bool = False,
@@ -238,10 +239,14 @@ class InteratomicPotentialMagnetic(nn.Module):
             m_radial_basis_degree: Polynomial degree for the magmom radial basis.
             m_radial_basis_type: Basis type for the magmom radial basis.
             m_radial_mlp_hidden_layers: Hidden-layer sizes for the magmom radial MLPs.
-            atomic_energy_shift: Pre-fitted shift tensor. Shape ``(max_Z+1,)`` for a
-                constant per-element offset; shape ``(max_Z+1, degree+1)`` for a
-                Chebyshev expansion E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_cut)
-                via :class:`~carnet.model.readout.OneBodyMagneticEnergy`.
+            atomic_energy_shift: Pre-fitted coefficient tensor of shape
+                ``(max_Z+1, atomic_energy_shift_basis_degree+1)`` for a Chebyshev
+                expansion E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_cut) via
+                :class:`~carnet.model.readout.OneBodyMagneticEnergy`.
+                If ``None``, no shift is applied.
+            atomic_energy_shift_basis_degree: Chebyshev degree for the one-body energy
+                expansion. Must match ``atomic_energy_shift.shape[1] - 1`` when
+                ``atomic_energy_shift`` is provided.
             For all other args, see :class:`InteratomicPotential`.
         """
         super().__init__()
@@ -285,6 +290,7 @@ class InteratomicPotentialMagnetic(nn.Module):
             element_bias=element_bias,
             atomic_energy_shift_mode="magnetic",
             m_cut=m_cut,
+            m_one_body_degree=atomic_energy_shift_basis_degree,
         )
 
         if use_zbl:
@@ -419,6 +425,7 @@ class InteratomicPotentialCollinear(nn.Module):
         output_mlp_hidden_layers: list[int] | int = 2,
         atomic_energy_shift: Tensor = None,
         atomic_energy_scale: Tensor = None,
+        atomic_energy_shift_basis_degree: int = 0,
         element_bias: bool = True,
         # zbl
         use_zbl: bool = False,
@@ -430,10 +437,14 @@ class InteratomicPotentialCollinear(nn.Module):
             m_max: Maximum magnetic moment value for the Chebyshev basis.
             m_radial_basis_degree: Polynomial degree for the magnetic basis.
             m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLP.
-            atomic_energy_shift: Pre-fitted shift tensor. Shape ``(max_Z+1,)`` for a
-                constant per-element offset; shape ``(max_Z+1, degree+1)`` for a
-                Chebyshev expansion E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_max)
-                via :class:`~carnet.model.readout.OneBodyMagneticEnergy`.
+            atomic_energy_shift: Pre-fitted coefficient tensor of shape
+                ``(max_Z+1, atomic_energy_shift_basis_degree+1)`` for a Chebyshev
+                expansion E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_max) via
+                :class:`~carnet.model.readout.OneBodyMagneticEnergy`.
+                If ``None``, no shift is applied.
+            atomic_energy_shift_basis_degree: Chebyshev degree for the one-body energy
+                expansion. Must match ``atomic_energy_shift.shape[1] - 1`` when
+                ``atomic_energy_shift`` is provided.
             For all other args, see :class:`InteratomicPotential`.
         """
         super().__init__()
@@ -475,6 +486,7 @@ class InteratomicPotentialCollinear(nn.Module):
             element_bias=element_bias,
             atomic_energy_shift_mode="magnetic",
             m_cut=m_max,
+            m_one_body_degree=atomic_energy_shift_basis_degree,
         )
 
         if use_zbl:
