@@ -494,7 +494,7 @@ class InteratomicPotentialLitModule(LightningModule):
         # atom contributes to the MAE.
         # If we want to have a per-structure MAE, we should compute the MAE for each
         # structure separately, and then average over the structures.
-        if self.need_stress:
+        if self.need_forces:
             self.forces_metric[f"metrics_{mode}"](f_pred, f_ref)
             metrics[f"{mode}/{self.metrics_type}_f"] = self.forces_metric[
                 f"metrics" f"_{mode}"
