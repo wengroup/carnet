@@ -129,6 +129,7 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
     # path to file: read atomic energy from file
     # float/int: fixed value applied uniformly
     shift_raw = config["model"].pop("atomic_energy_shift", None)
+    fitted_energies = None  # per-config fitted energies from the linear fit (if "auto")
     if shift_raw is None:
         shift = None
     elif isinstance(shift_raw, (float, int)):
@@ -139,10 +140,12 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
             if m_cut is not None:
                 # Magnetic/collinear model: Chebyshev expansion of degree `degree`
                 degree = config["model"].get("atomic_energy_shift_basis_degree", 0)
-                shift = dataset.get_linear_fit_atomic_energy_magnetic(degree, m_cut)
+                shift, fitted_energies = dataset.get_linear_fit_atomic_energy_magnetic(
+                    degree, m_cut
+                )
             else:
                 # Non-magnetic model: no moment data; element-count regression (degree=0)
-                shift = dataset.get_linear_fit_atomic_energy()
+                shift, fitted_energies = dataset.get_linear_fit_atomic_energy()
         else:
             # Read atomic energy from file; set to zero for atomic numbers not present
             if Path(shift_raw).is_file():
@@ -166,7 +169,19 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
         pass
     elif isinstance(scale, str):
         if scale.lower() == "auto":
-            scale = dataset.get_root_mean_square_force()
+            if "forces" in config["data"].get("target_names", []):
+                scale = dataset.get_root_mean_square_force()
+            else:
+                # No forces in dataset: use std of per-atom residual energies.
+                # fitted_energies is only available when shift is "auto"; for
+                # file/scalar shifts the user must set scale explicitly.
+                if fitted_energies is None:
+                    raise ValueError(
+                        "`atomic_energy_scale: auto` without forces requires "
+                        "`atomic_energy_shift: auto` so that fitted energies are "
+                        "available to compute residuals."
+                    )
+                scale = dataset.get_std_residual_atomic_energy(fitted_energies)
         else:
             raise ValueError(
                 f"`atomic_energy_scale` should be either `None` or `'auto'`; got {scale}"

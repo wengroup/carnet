@@ -225,9 +225,15 @@ class DatasetIP(BaseDataset):
         """
         return _get_mean_atomic_energy(self)
 
-    def get_linear_fit_atomic_energy(self) -> Tensor:
-        """Get the atomic energy per element by linear fitting."""
+    def get_linear_fit_atomic_energy(self) -> tuple[Tensor, Tensor]:
+        """Get the atomic energy per element by linear fitting.
 
+        Returns:
+            atomic_energy: Tensor of shape (max_Z+1,). atomic_energy[Z] is the fitted
+                energy for element Z.
+            fitted_energies: Fitted total energy for each configuration.
+                Shape (n_configs,).
+        """
         atomic_numbers = [config["atomic_number"].tolist() for config in self]
         energies = [config.y["energy"].item() for config in self]
 
@@ -235,7 +241,7 @@ class DatasetIP(BaseDataset):
 
     def get_linear_fit_atomic_energy_magnetic(
         self, degree: int, m_cut: float
-    ) -> Tensor:
+    ) -> tuple[Tensor, Tensor]:
         """Fit one-body magnetic energy E_{0,z}(|m|) via Chebyshev linear regression.
 
         Handles both non-collinear (magmom shape (Na, 3), magnitude = 2-norm) and
@@ -247,6 +253,8 @@ class DatasetIP(BaseDataset):
 
         Returns:
             W: Tensor of shape (max_Z+1, degree+1).
+            fitted_energies: Fitted total energy for each configuration.
+                Shape (n_configs,).
         """
         atomic_numbers, magmom_magnitudes, energies = [], [], []
         for config in self:
@@ -259,6 +267,24 @@ class DatasetIP(BaseDataset):
         return linear_fit_atomic_energy_magnetic(
             atomic_numbers, magmom_magnitudes, energies, degree, m_cut
         )
+
+    def get_std_residual_atomic_energy(self, fitted_energies: Tensor) -> Tensor:
+        """Get the std of per-atom residual energies after subtracting the fitted energy.
+
+        Uses the full fitted energy (not just a per-element constant) so that the
+        residuals are correct for both non-magnetic and magnetic models. std is used
+        rather than RMS because the least-squares fit does not guarantee zero-mean
+        per-atom residuals when configuration sizes vary.
+
+        Args:
+            fitted_energies: Fitted total energy for each configuration, as returned
+                by :meth:`get_linear_fit_atomic_energy` or
+                :meth:`get_linear_fit_atomic_energy_magnetic`. Shape (n_configs,).
+
+        Returns:
+            Scalar tensor with the std of residual per-atom energies.
+        """
+        return _get_std_residual_atomic_energy(self, fitted_energies)
 
     def get_root_mean_square_force(self) -> Tensor:
         """Get the root-mean-square force.
@@ -477,6 +503,26 @@ def _get_mean_atomic_energy(self) -> Tensor:
     return torch.tensor(energies).mean()
 
 
+def _get_std_residual_atomic_energy(self, fitted_energies: Tensor) -> Tensor:
+    """Compute the std of per-atom residual energies after subtracting the fitted energy.
+
+    Args:
+        self: A dataset whose items expose ``y["energy"]`` and ``pos``.
+        fitted_energies: Fitted total energy for each configuration, as returned by
+            :func:`linear_fit_atomic_energy` or
+            :func:`linear_fit_atomic_energy_magnetic`. Shape (n_configs,).
+
+    Returns:
+        Scalar tensor with the std of residual per-atom energies.
+    """
+    residuals = []
+    for i, config in enumerate(self):
+        n_atoms = len(config["pos"])
+        residuals.append((config.y["energy"] - fitted_energies[i]) / n_atoms)
+
+    return torch.stack(residuals).std()
+
+
 def _get_root_mean_square_force(self) -> Tensor:
     """Compute the root-mean-square force across the dataset.
 
@@ -499,7 +545,7 @@ def _get_root_mean_square_force(self) -> Tensor:
 
 def linear_fit_atomic_energy(
     atomic_number: list[list[int]], energy: list[float]
-) -> Tensor:
+) -> tuple[Tensor, Tensor]:
     """
     Perform a linear fit to get the atomic energy per element.
 
@@ -508,9 +554,10 @@ def linear_fit_atomic_energy(
         energy: total energy for each configuration.
 
     Returns:
-        Atomic energy per element. The shape is (N+1,), where N max atomic number in the
-        dataset. The 0-th element is unused. As such, atomic_energy[Z] gives the atomic
-        energy for element with atomic number Z.
+        atomic_energy: Atomic energy per element. The shape is (N+1,), where N is the
+            max atomic number in the dataset. The 0-th element is unused. As such,
+            atomic_energy[Z] gives the atomic energy for element with atomic number Z.
+        fitted_energies: Fitted total energy for each configuration. Shape (n_configs,).
     """
     # Get unique atomic numbers and create mapping between atomic number and index
     atomic_number_set = set().union(*(set(am) for am in atomic_number))
@@ -525,6 +572,8 @@ def linear_fit_atomic_energy(
         x = np.bincount(indices, minlength=len(atomic_number_set))
         X.append(x)
 
+    X = np.array(X)
+
     # Fit X*a = y to get atomic energy, intercept should not be used
     model = LinearRegression(fit_intercept=False)
     model.fit(X, energy)
@@ -535,7 +584,9 @@ def linear_fit_atomic_energy(
         z = idx_to_atomic_number[i]
         atomic_energy[z] = e
 
-    return atomic_energy
+    fitted_energies = torch.tensor(model.predict(X), dtype=torch.get_default_dtype())
+
+    return atomic_energy, fitted_energies
 
 
 def linear_fit_atomic_energy_magnetic(
@@ -544,7 +595,7 @@ def linear_fit_atomic_energy_magnetic(
     energy: list[float],
     degree: int,
     m_cut: float,
-) -> Tensor:
+) -> tuple[Tensor, Tensor]:
     """Fit the one-body magnetic energy E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|).
 
     Uses ChebyshevBasis (normalized over [0, m_cut]) to compute per-atom features,
@@ -561,6 +612,7 @@ def linear_fit_atomic_energy_magnetic(
     Returns:
         W: Tensor of shape (max_Z+1, degree+1).
            W[z, n] is the coefficient for species z and basis function T_n.
+        fitted_energies: Fitted total energy for each configuration. Shape (n_configs,).
     """
     basis = ChebyshevBasis(degree=degree, r_min=0.0, r_cut=m_cut)
 
@@ -594,7 +646,9 @@ def linear_fit_atomic_energy_magnetic(
     for idx, coef_block in enumerate(coefs):
         W[idx_to_z[idx]] = coef_block
 
-    return W
+    fitted_energies = (X @ result.solution).to(torch.get_default_dtype())
+
+    return W, fitted_energies
 
 
 def _get_tensor_shifts_and_scales(self, name):
