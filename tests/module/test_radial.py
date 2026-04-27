@@ -1,0 +1,74 @@
+import pytest
+import torch
+
+from carnet.module.radial import ChebyshevBasis
+
+# ChebyshevBasis maps r ∈ [r_min, r_cut] → x ∈ [0, 1] via
+#   x = (r - r_min) / (r_cut - r_min)
+# then applies the Chebyshev recurrence: T0=1, T1=x, T_{n+1}=2x*T_n - T_{n-1}.
+
+
+def test_chebyshev_degree0_shape():
+    basis = ChebyshevBasis(degree=0, r_min=0.0, r_cut=4.0)
+    r = torch.linspace(0, 4, 5)
+    out = basis(r)
+    assert out.shape == (5, 1)
+
+
+def test_chebyshev_degree0_all_ones():
+    """degree=0 → only T0=1 everywhere."""
+    basis = ChebyshevBasis(degree=0, r_min=0.0, r_cut=4.0)
+    r = torch.linspace(0, 4, 10)
+    out = basis(r)
+    assert torch.allclose(out, torch.ones(10, 1))
+
+
+def test_chebyshev_degree1_shape():
+    basis = ChebyshevBasis(degree=1, r_min=0.0, r_cut=4.0)
+    out = basis(torch.linspace(0, 4, 7))
+    assert out.shape == (7, 2)
+
+
+def test_chebyshev_degree2_shape():
+    basis = ChebyshevBasis(degree=2, r_min=0.0, r_cut=4.0)
+    out = basis(torch.linspace(0, 4, 7))
+    assert out.shape == (7, 3)
+
+
+def test_chebyshev_boundary_values():
+    """Verify T values at r_min and r_cut (x=0 and x=1)."""
+    basis = ChebyshevBasis(degree=2, r_min=0.0, r_cut=4.0)
+
+    # x=0 → T0=1, T1=0, T2=2*0²-1 = -1
+    out_min = basis(torch.tensor([0.0]))
+    assert torch.allclose(out_min, torch.tensor([[1.0, 0.0, -1.0]]))
+
+    # x=1 → T0=1, T1=1, T2=2*1²-1 = 1
+    out_cut = basis(torch.tensor([4.0]))
+    assert torch.allclose(out_cut, torch.tensor([[1.0, 1.0, 1.0]]))
+
+
+def test_chebyshev_midpoint():
+    """x=0.5 → T0=1, T1=0.5, T2=2*(0.5)²-1=-0.5."""
+    basis = ChebyshevBasis(degree=2, r_min=0.0, r_cut=2.0)
+    out = basis(torch.tensor([1.0]))  # r=1.0 → x=0.5
+    assert torch.allclose(out, torch.tensor([[1.0, 0.5, -0.5]]))
+
+
+def test_chebyshev_t0_always_one():
+    """First column is always 1 for any degree."""
+    for degree in range(4):
+        basis = ChebyshevBasis(degree=degree, r_min=0.0, r_cut=5.0)
+        r = torch.rand(20) * 5
+        out = basis(r)
+        assert torch.allclose(
+            out[:, 0], torch.ones(20)
+        ), f"T0 not 1 for degree={degree}"
+
+
+@pytest.mark.parametrize("degree", [0, 1, 2, 3, 5])
+def test_chebyshev_output_columns(degree):
+    basis = ChebyshevBasis(degree=degree, r_min=0.0, r_cut=5.0)
+    r = torch.rand(8) * 5
+    out = basis(r)
+    assert out.shape == (8, degree + 1)
