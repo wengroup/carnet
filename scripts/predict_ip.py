@@ -9,7 +9,7 @@ from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetIP
 from carnet.data.transform import ConsecutiveAtomType
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import InteratomicPotentialMagnetic
 from carnet.model.pl.pl_ip import InteratomicPotentialLitModule
 from carnet.model.pl.utils import load_model
 
@@ -26,7 +26,7 @@ def get_dataloader(
 
     dataset = DatasetIP(
         filename=filename,
-        target_names=["energy", "forces"],
+        target_names=["energy", "magmom"],
         r_cut=r_cut,
         transform=ConsecutiveAtomType(atomic_number),
         log=False,
@@ -39,9 +39,9 @@ def get_dataloader(
 
 def predict(
     filename: Path, checkpoint: Path, map_location: str = "cpu", batch_size: int = 20
-) -> tuple[Tensor, Tensor]:
+) -> Tensor:
     """
-    Predict energy and forces.
+    Predict energy.
 
     Args:
         filename: Path to the file containing the structures to make predictions.
@@ -50,7 +50,6 @@ def predict(
 
     Returns:
         energy: shape (N,), energy of each configuration
-        forces: shape (Na, 3), forces on atoms in all N configurations
     """
 
     d = torch.load(checkpoint, map_location=map_location, weights_only=True)
@@ -64,21 +63,22 @@ def predict(
     )
 
     model = load_model(
-        InteratomicPotentialLitModule, InteratomicPotential, checkpoint, map_location
+        InteratomicPotentialLitModule,
+        InteratomicPotentialMagnetic,
+        checkpoint,
+        map_location,
     )
 
     energy = []
-    forces = []
     for batch in tqdm.tqdm(loader):
-        batch.pos.requires_grad_(True)
+        batch.pos.requires_grad_(False)
 
         batch = batch.to(model.device)
-        e_pred, f_pred = model.forward_ema(batch)
+        e_pred, _, _, _ = model.forward_ema(batch)
 
         energy.append(e_pred.detach())
-        forces.append(f_pred.detach())
 
-    return torch.cat(energy), torch.cat(forces)
+    return torch.cat(energy)
 
 
 def get_references(filename: Path) -> tuple[Tensor, Tensor]:
@@ -86,13 +86,11 @@ def get_references(filename: Path) -> tuple[Tensor, Tensor]:
     # Get references
     df = pd.read_json(filename)
     e_ref = df["energy"].to_list()
-    f_ref = df["forces"].to_list()
     e_ref = torch.tensor(e_ref)
-    f_ref = torch.cat([torch.tensor(x) for x in f_ref])
 
     n_atoms = torch.tensor(df["coords"].apply(len).to_list())
 
-    return e_ref, f_ref, n_atoms
+    return e_ref, n_atoms
 
 
 def plot_hist(data, x_label, title: str, filename=None):
@@ -111,10 +109,38 @@ def plot_hist(data, x_label, title: str, filename=None):
     fig.savefig(filename, bbox_inches="tight")
 
 
+def plot_parity(x, y, filename: str = "parity.pdf"):
+    """Plot parity distribution."""
+    fig, ax = plt.subplots()
+    """Create a parity plot of the data and save it to a file."""
+    fig, ax = plt.subplots()
+    ax.plot(x, y)
+    ax.set_xlabel("x")
+    ax.set_ylabel("y")
+
+    # plot y = x
+    x_min = min(x)
+    x_max = max(x)
+    ax.plot([x_min, x_max], [x_min, x_max], "k--")
+
+    # Compute R^2 and add to figure
+    from scipy import stats
+
+    slope, intercept, r_value, p_value, std_err = stats.linregress(x, y)
+    r_squared = r_value**2  # R² = Pearson correlation squared
+    print(f"$R^2$: {r_squared:.4f}")
+
+    # Add R^2 to figure
+    ax.text(0.05, 0.95, f"$R^2$: {r_squared:.4f}", transform=ax.transAxes)
+
+    fig.savefig(filename, bbox_inches="tight")
+
+
 if __name__ == "__main__":
 
     filename = (
-        "/Users/mjwen/Packages/camp_analysis/dataset/nequip_LiPS/train_100_LiPS.json"
+        # "/Users/mjwen/Packages/camp_analysis/dataset/nequip_LiPS/train_100_LiPS.json"
+        "/Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json"
     )
 
     # To generate an example checkpoint, run `train_ip.py` first
@@ -124,28 +150,27 @@ if __name__ == "__main__":
     device = "cpu"  # e.g. cpu, cuda
 
     # Get references and predictions
-    e_ref, f_ref, n_atoms = get_references(filename)
+    e_ref, n_atoms = get_references(filename)
     e_ref = e_ref.to(device)
-    f_ref = f_ref.to(device)
     n_atoms = n_atoms.to(device)
 
-    e_pred, f_pred = predict(filename, checkpoint, map_location=device, batch_size=20)
+    e_pred = predict(filename, checkpoint, map_location=device, batch_size=20)
 
     # Overall metrics
     e_mae = torch.mean(torch.abs(e_ref - e_pred))
     e_mae_per_atom = torch.mean(torch.abs(e_ref - e_pred) / n_atoms)
-    f_mae = torch.mean(torch.abs(f_ref - f_pred))
+    # f_mae = torch.mean(torch.abs(f_ref - f_pred))
     print(f"MAE of energy: {e_mae:.4e}")
     print(f"MAE of energy/atom: {e_mae_per_atom:.4e}")
-    print(f"MAE of forces: {f_mae:.4e}")
 
     e_rmse = torch.sqrt(torch.mean((e_ref - e_pred) ** 2))
     e_rmse_per_atom = torch.sqrt(torch.mean((e_ref / n_atoms - e_pred / n_atoms) ** 2))
-    f_rmse = torch.sqrt(torch.mean((f_ref - f_pred) ** 2))
     print(f"RMSE of energy: {e_rmse:.4e}")
     print(f"RMSE of energy/atom: {e_rmse_per_atom:.4e}")
-    print(f"RMSE of forces: {f_rmse:.4e}")
 
     # Distribution of energy errors
-    # e_diff = e_pred - e_ref
-    # plot_hist(e_diff.detach().numpy(), "E_pred - E_ref", "energy_diff")
+    e_diff = e_pred - e_ref
+    plot_hist(e_diff.numpy(), "E_pred - E_ref", "energy_diff")
+
+    # Plot parity e_pred vs e_ref
+    plot_parity(e_ref.numpy(), e_pred.numpy(), filename="parity.pdf")
