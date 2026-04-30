@@ -24,6 +24,15 @@ data:
     - magmom
     - magnetic_forces
 
+#  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/matpes_n20.json
+#  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/matpes_n20.json
+#  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/matpes_n20.json
+#  target_names:
+#    - energy
+#    - forces
+#    - stress
+#    - magmom
+
 #  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
 #  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
 #  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
