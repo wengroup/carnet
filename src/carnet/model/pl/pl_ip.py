@@ -24,12 +24,9 @@ from torchmetrics import MeanAbsoluteError, MeanSquaredError
 from carnet.data.data import get_edge_vec_batch
 from carnet.model.force_stress import apply_strain
 
-from ..force_stress import (
-    compute_forces,
-    compute_forces_magnetic_forces,
-    compute_forces_stress,
-    compute_forces_stress_magnetic_forces,
-)
+from ..force_stress import (compute_forces, compute_forces_magnetic_forces,
+                            compute_forces_stress,
+                            compute_forces_stress_magnetic_forces)
 
 
 class InteratomicPotentialLitModule(LightningModule):
@@ -143,7 +140,8 @@ class InteratomicPotentialLitModule(LightningModule):
 
         # requires_grad to enable force computation
         pos = batch.pos
-        pos.requires_grad_(True)
+        if self.need_forces or self.need_stress:
+            pos.requires_grad_(True)
 
         cell = batch.cell if hasattr(batch, "cell") else None
         if cell is not None:
