@@ -127,6 +127,28 @@ class _TensorProductBase(nn.Module):
             H_combined.append(H_combined_l3)
         self.H_combined = BufferList(H_combined)
 
+        # Z2 sector-sum indicator S_z2[d, e, f] = 1 if (e XOR f) == d else 0,
+        # encoding the Z2 multiplication table (e=even=0, o=odd=1):
+        #
+        #     e * e -> e   (0 XOR 0 = 0)
+        #     e * o -> o   (0 XOR 1 = 1)
+        #     o * e -> o   (1 XOR 0 = 1)
+        #     o * o -> e   (1 XOR 1 = 0)
+        #
+        # As 2x2 slices indexed by d (output sector):
+        #     S_z2[d=0] = [[1, 0], [0, 1]]   (identity:  ee + oo -> e)
+        #     S_z2[d=1] = [[0, 1], [1, 0]]   (swap:      eo + oe -> o)
+        #
+        # Used by Nz=2 forwards to fold the sector summation directly into the
+        # einsum (out[d] = sum_{e XOR f == d} z_ef[e,f]), avoiding the
+        # (..., 2, 2, F, 3^l3) intermediate `z_ef` and the explicit stack/sum.
+        self.register_buffer(
+            "S_z2",
+            torch.tensor(
+                [[[1.0, 0.0], [0.0, 1.0]], [[0.0, 1.0], [1.0, 0.0]]]
+            ),  # (2, 2, 2)
+        )
+
     @classmethod
     def _get_H_tensor_and_rule(cls) -> dict:
         """Load the pre-computed H tensors."""
@@ -194,21 +216,23 @@ class TensorProduct(_TensorProductBase):
                     z_l3 = torch.einsum("abc, ...Fb, ...Fc -> ...Fa", H[0], x0, y0)
                 z.append(z_l3.unsqueeze(-3))  # (..., 1, F, 3^l3)
             else:
-                # Nz == 2: W_ef[e,f,p,F] stored as (4*Np,F), zero-copy view to (2,2,Np,F).
+                # Nz == 2
+
+                # W_ef[e,f,p,F] stored as (4*Np,F), zero-copy view to (2,2,Np,F).
+                # The Z2 sector-sum indicator self.S_z2[d,e,f] folds the sector
+                # summation (out[d] = ee+oo for d=0, eo+oe for d=1) into the einsum
+                #
+                # W_ef: (2, 2, Np, F)
                 Np = H.shape[0]
-                W_ef = (
-                    self.kernels[idx].get_weights().view(2, 2, Np, -1)
-                )  # (2, 2, Np, F)
-                z_ef = torch.einsum(
-                    "pabc, efpF, ...eFb, ...fFc -> ...efFa", H, W_ef, x, y
-                )  # (..., 2, 2, F, 3^l3)
+                W_ef = self.kernels[idx].get_weights().view(2, 2, Np, -1)
                 z.append(
-                    torch.stack(
-                        [
-                            z_ef[..., 0, 0, :, :] + z_ef[..., 1, 1, :, :],  # d=0: ee+oo
-                            z_ef[..., 0, 1, :, :] + z_ef[..., 1, 0, :, :],  # d=1: eo+oe
-                        ],
-                        dim=-3,
+                    torch.einsum(
+                        "def, pabc, efpF, ...eFb, ...fFc -> ...dFa",
+                        self.S_z2,
+                        H,
+                        W_ef,
+                        x,
+                        y,
                     )
                 )  # (..., 2, F, 3^l3)
 
@@ -326,18 +350,18 @@ class TensorProductWeighted2(_TensorProductBase):
             Np = H.shape[0]
             W_l3 = R[..., self._l3_path_slices[idx], :]  # (..., Np, F)
             W_ef_k = self.kernels[idx].get_weights().view(2, 2, Np, -1)  # (2, 2, Np, F)
-            # Fuse radial and kernel weights for all (e, f) sector pairs.
-            W_ef = W_l3.unsqueeze(-3).unsqueeze(-3) * W_ef_k  # (..., 2, 2, Np, F)
-            z_ef = torch.einsum(
-                "pabc, ...efpF, ...eFb, ...fc -> ...efFa", H, W_ef, x, y
-            )  # (..., 2, 2, F, 3^l3)
+
+            # Pass W_l3 and W_ef_k as separate operands and fold the Z2 sector summation
+            # via self.S_z2 into the einsum: avoids materializing intermediate tensors
             z.append(
-                torch.stack(
-                    [
-                        z_ef[..., 0, 0, :, :] + z_ef[..., 1, 1, :, :],  # d=0: ee+oo
-                        z_ef[..., 0, 1, :, :] + z_ef[..., 1, 0, :, :],  # d=1: eo+oe
-                    ],
-                    dim=-3,
+                torch.einsum(
+                    "def, pabc, ...pF, efpF, ...eFb, ...fc -> ...dFa",
+                    self.S_z2,
+                    H,
+                    W_l3,
+                    W_ef_k,
+                    x,
+                    y,
                 )
             )  # (..., 2, F, 3^l3)
         return torch.cat(z, dim=-1)
