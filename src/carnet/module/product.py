@@ -15,12 +15,15 @@ with a single `torch.einsum` call without materializing intermediate tensors
 with an explicit path dimension, significantly reducing operational overhead
 and peak memory usage.
 
-Three classes are provided:
+Four classes are provided:
 - `TensorProduct`: standard (hyper-moment) tensor product, no radial weights.
 - `TensorProductWeighted1`: radially-weighted TP, y has Nz=1 (no even/odd split); x can
   have any Nz (1 for none-mode, 2 for time_reversal position TP).
 - `TensorProductWeighted2`: radially-weighted TP, both x and y have Nz=2 (used
   for parity mode and time_reversal magmom products).
+- `TensorProductWeighted3`: radially-weighted TP, x has Nz=1; y can have any Nz.
+  Symmetric counterpart of TensorProductWeighted1 (used for time_reversal first-layer
+  per-edge magmom product where x is time-even and y carries Nz=2).
 
 All classes implement the Z2 sector algebra for the Z2 symmetry sector dimension
 (Nz):
@@ -257,13 +260,13 @@ class TensorProductWeighted1(_TensorProductBase):
             Shape (..., Nz, F, T3).
         """
         z = []
+        y0 = y[..., 0, :]  # (..., T2)
         for idx, l3 in enumerate(self.L3):
             H = self.H_combined[idx]  # (Np, 3^l3, T1, T2)
             W_l3 = R[..., self._l3_path_slices[idx], :]  # (..., Np, F)
             kernel = self.kernels[idx]
             if kernel is not None:
                 W_l3 = W_l3 * kernel.get_weights()
-            y0 = y[..., 0, :]  # (..., T2)
             z.append(
                 torch.einsum("pabc, ...pF, ...eFb, ...c -> ...eFa", H, W_l3, x, y0)
             )  # (..., Nz, F, 3^l3)
@@ -338,3 +341,64 @@ class TensorProductWeighted2(_TensorProductBase):
                 )
             )  # (..., 2, F, 3^l3)
         return torch.cat(z, dim=-1)
+
+
+class TensorProductWeighted3(_TensorProductBase):
+    r"""
+    Radially-weighted TP: x has Nz=1; y can have any Nz.
+
+    Symmetric counterpart of TensorProductWeighted1 (which fixes y to Nz=1 and
+    allows x to have any Nz). Used in AtomicMomentMagneticFirst for the per-edge
+    magmom product, where x (position TP output) is always time-even (Nz=1) and
+    y (magmom polyadics) carries Nz=2.
+
+    Since x has no even/odd split (e=0 only), d = e XOR f = f, so each output
+    sector equals the corresponding y-sector directly — no Z2 cross-sector
+    summation is needed. The einsum handles any Nz of y naturally via the f index.
+
+    x: (..., 1, F, T1)  y: (..., Nz, T2)  R: (..., P, F)
+    """
+
+    def __init__(
+        self,
+        F: int,
+        L1: int,
+        L2: int,
+        L3: int | list[int] | None,
+        normalize: str = "unity",
+        path_mode: str = "full",
+        path_polar_only: bool = False,
+        level: int = None,
+    ):
+        super().__init__(F, L1, L2, L3, normalize, path_mode, path_polar_only, level)
+        self.kernels = nn.ModuleList()
+        self._l3_path_slices = []
+        path_offset = 0
+        for l3 in self.L3:
+            Np = len(self.paths[l3])
+            self.kernels.append(None if Np == 1 else LinearCombination(Np, F))
+            self._l3_path_slices.append(slice(path_offset, path_offset + Np))
+            path_offset += Np
+
+    def forward(self, x: Tensor, y: Tensor, R: Tensor) -> Tensor:
+        r"""
+        Args:
+            x: Shape (..., 1, F, T1). Nz=1 (no even/odd split).
+            y: Shape (..., Nz, T2). Any Nz (1 or 2).
+            R: Shape (..., P, F).
+
+        Returns:
+            Shape (..., Nz, F, T3).
+        """
+        z = []
+        x0 = x[..., 0, :, :]  # (..., F, T1)
+        for idx, l3 in enumerate(self.L3):
+            H = self.H_combined[idx]  # (Np, 3^l3, T1, T2)
+            W_l3 = R[..., self._l3_path_slices[idx], :]  # (..., Np, F)
+            kernel = self.kernels[idx]
+            if kernel is not None:
+                W_l3 = W_l3 * kernel.get_weights()
+            z.append(
+                torch.einsum("pabc, ...pF, ...Fb, ...fc -> ...fFa", H, W_l3, x0, y)
+            )  # (..., Nz, F, 3^l3)
+        return torch.cat(z, dim=-1)  # (..., Nz, F, T3)

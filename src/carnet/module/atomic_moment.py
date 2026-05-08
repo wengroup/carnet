@@ -9,9 +9,13 @@ from carnet.core.unit_vector import Polyadics
 from carnet.utils import smooth_normalize
 
 from .mlp import MLP
-from .product import TensorProductWeighted1, TensorProductWeighted2
+from .product import (
+    TensorProductWeighted1,
+    TensorProductWeighted2,
+    TensorProductWeighted3,
+)
 from .scatter import scatter
-from .utils import check_rank, get_paths
+from .utils import check_rank
 
 
 class AtomicMoment(nn.Module):
@@ -170,8 +174,8 @@ class AtomicMomentMagneticFirst(nn.Module):
         [(scalar_j ⊗ Pos_poly) ⊗ Mag_j_poly] ⊗ Mag_i_poly
 
     The position product runs per-edge using only the time-even sector (sector 0)
-    of the scalar features.  The result is zero-padded to Nz=2 before the
-    per-edge magmom product.
+    of the scalar features (Nz=1), and the per-edge magmom product uses
+    TensorProductWeighted3 to avoid wasted zero-sector computation.
 
     Args:
         F: Channel dimension.
@@ -241,8 +245,11 @@ class AtomicMomentMagneticFirst(nn.Module):
         )
 
         # tp_mag_edge: applied per-edge after position product, before scatter.
+        # Uses _TPMagmomEdge (TensorProductWeighted3) since the position TP output
+        # has Nz=1 (time-even only); this avoids zero-sector computation and halves
+        # einsum cost compared to TensorProductWeighted2.
         L_pos_out = max(self.tp_pos.L3) if self.tp_pos.L3 else 0
-        self.tp_mag_edge = _TPMagmom(
+        self.tp_mag_edge = _TPMagmomEdge(
             F=F,
             L_in=L_pos_out,
             L_mag=L_mag,
@@ -318,12 +325,9 @@ class AtomicMomentMagneticFirst(nn.Module):
             x_pos[j_idx], polyadics, R_pos
         )  # (n_edges, 1, F, T_pos_out)
 
-        # Step 2: pad to Nz=2 (odd sector zeroed) and apply magmom product per-edge.
-        edge_feats_2 = torch.cat([edge_feats, torch.zeros_like(edge_feats)], dim=-3)
-        # edge_feats_2: (n_edges, 2, F, T_pos_out)
-        R = self.tp_mag_edge.compute_R(magmom_radial)  # (Na, n_paths, F)
-        edge_feats_2 = self.tp_mag_edge(edge_feats_2, magmom_poly[j_idx], R=R[j_idx])
+        # Step 2: per-edge magmom product; edge_feats (Nz=1) × magmom_poly (Nz=2) → Nz=2.
         # edge_feats_2: (n_edges, 2, F, T3)
+        edge_feats_2 = self.tp_mag_edge(edge_feats, magmom_poly, magmom_radial, j_idx)
 
         # Step 3: scatter
         M = (
@@ -652,11 +656,7 @@ class _TPMagmom(nn.Module):
     """Per-atom tensor product of features with magmom-direction polyadics,
     weighted by a radial basis from the magmom magnitude.
 
-    Used in time_reversal mode for:
-    - step 1: x_j ⊗ magmom_j_poly (per-edge, index by j before calling)
-    - step 3: h_i ⊗ magmom_i_poly (per-atom, after aggregation)
-
-    No aggregation/scatter — purely local (per-atom or per-edge) operation.
+    No aggregation/scatter — purely local per-atom operation.
 
     Args:
         F: Channel dimension.
@@ -708,23 +708,11 @@ class _TPMagmom(nn.Module):
         )
         self.n_paths = n_paths
 
-    def compute_R(self, magmom_radial: Tensor) -> Tensor:
-        """Compute radial weights from magmom magnitude basis.
-
-        Args:
-            magmom_radial: Shape (N, radial_output_dim).
-
-        Returns:
-            Shape (N, n_paths, F).
-        """
-        return self.radial_mlp(magmom_radial).view(-1, self.n_paths, self.F)
-
     def forward(
         self,
         feats: Tensor,
         magmom_poly: Tensor,
-        magmom_radial: Optional[Tensor] = None,
-        R: Optional[Tensor] = None,
+        magmom_radial: Tensor,
     ) -> Tensor:
         """
         Args:
@@ -732,14 +720,85 @@ class _TPMagmom(nn.Module):
             magmom_poly: Even/odd-split polyadics of the magmom direction.
                 Shape (N, 2, T_mag).
             magmom_radial: Radial basis from magmom magnitude. Shape (N, radial_output_dim).
-                Either this or R must be provided.
-            R: Precomputed radial weights. Shape (N, n_paths, F). If provided,
-                magmom_radial is ignored. Pass precomputed R when the same
-                magmom_radial is indexed multiple times (e.g. magmom_radial[j_idx]).
 
         Returns:
             Shape (N, 2, F, T_out).
         """
-        if R is None:
-            R = self.compute_R(magmom_radial)
+        R = self.radial_mlp(magmom_radial).view(-1, self.n_paths, self.F)
         return self.tp(feats, magmom_poly, R)
+
+
+class _TPMagmomEdge(nn.Module):
+    """Per-edge magmom TP for the first magnetic layer (AtomicMomentMagneticFirst).
+
+    Like _TPMagmom but uses TensorProductWeighted3, which expects x with Nz=1
+    (time-even sector only). This avoids zero-sector computation and halves
+    einsum cost compared to TensorProductWeighted2. Accepts j_idx to index
+    neighbour magmom tensors internally.
+
+    Args:
+        F: Channel dimension.
+        L_in: Max rank of input features (x, Nz=1).
+        L_mag: Max rank of magmom polyadics (y, Nz=2).
+        L_out: Max rank of output features.
+        radial_output_dim: Size of the precomputed magmom radial basis.
+        radial_mlp_hidden_layers: Hidden layers of the radial MLP.
+        tp_path_mode: Path selection mode.
+        tp_path_polar_only: Restrict paths to polar-only coupling.
+        level: Level for tp_path_mode="level".
+    """
+
+    def __init__(
+        self,
+        F: int,
+        L_in: int,
+        L_mag: int,
+        L_out: int,
+        radial_output_dim: int,
+        radial_mlp_hidden_layers: list[int] | int = 2,
+        tp_path_mode: str = "lite",
+        tp_path_polar_only: bool = False,
+        level: int = None,
+    ):
+        super().__init__()
+        self.F = F
+        self.tp = TensorProductWeighted3(
+            F,
+            L_in,
+            L_mag,
+            L_out,
+            normalize="unity",
+            path_mode=tp_path_mode,
+            path_polar_only=tp_path_polar_only,
+            level=level,
+        )
+        n_paths = sum(len(v) for v in self.tp.paths.values())
+        if isinstance(radial_mlp_hidden_layers, int):
+            radial_mlp_hidden_layers = [F] * radial_mlp_hidden_layers
+        self.radial_mlp = MLP(
+            in_features=radial_output_dim,
+            out_features=F * n_paths,
+            hidden_features=radial_mlp_hidden_layers,
+            out_activation=False,
+        )
+        self.n_paths = n_paths
+
+    def forward(
+        self,
+        feats: Tensor,
+        magmom_poly: Tensor,
+        magmom_radial: Tensor,
+        j_idx: Tensor,
+    ) -> Tensor:
+        """
+        Args:
+            feats: Shape (N, 1, F, T_in). Only the even sector (Nz=1).
+            magmom_poly: Shape (Na, 2, T_mag). Indexed by j_idx internally.
+            magmom_radial: Shape (Na, radial_output_dim). Indexed by j_idx internally.
+            j_idx: Neighbour indices. Shape (N,).
+
+        Returns:
+            Shape (N, 2, F, T_out).
+        """
+        R = self.radial_mlp(magmom_radial).view(-1, self.n_paths, self.F)
+        return self.tp(feats, magmom_poly[j_idx], R[j_idx])
