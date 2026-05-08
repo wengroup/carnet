@@ -321,9 +321,8 @@ class AtomicMomentMagneticFirst(nn.Module):
         # Step 2: pad to Nz=2 (odd sector zeroed) and apply magmom product per-edge.
         edge_feats_2 = torch.cat([edge_feats, torch.zeros_like(edge_feats)], dim=-3)
         # edge_feats_2: (n_edges, 2, F, T_pos_out)
-        edge_feats_2 = self.tp_mag_edge(
-            edge_feats_2, magmom_poly[j_idx], magmom_radial[j_idx]
-        )
+        R = self.tp_mag_edge.compute_R(magmom_radial)  # (Na, n_paths, F)
+        edge_feats_2 = self.tp_mag_edge(edge_feats_2, magmom_poly[j_idx], R=R[j_idx])
         # edge_feats_2: (n_edges, 2, F, T3)
 
         # Step 3: scatter
@@ -709,8 +708,23 @@ class _TPMagmom(nn.Module):
         )
         self.n_paths = n_paths
 
+    def compute_R(self, magmom_radial: Tensor) -> Tensor:
+        """Compute radial weights from magmom magnitude basis.
+
+        Args:
+            magmom_radial: Shape (N, radial_output_dim).
+
+        Returns:
+            Shape (N, n_paths, F).
+        """
+        return self.radial_mlp(magmom_radial).view(-1, self.n_paths, self.F)
+
     def forward(
-        self, feats: Tensor, magmom_poly: Tensor, magmom_radial: Tensor
+        self,
+        feats: Tensor,
+        magmom_poly: Tensor,
+        magmom_radial: Optional[Tensor] = None,
+        R: Optional[Tensor] = None,
     ) -> Tensor:
         """
         Args:
@@ -718,9 +732,14 @@ class _TPMagmom(nn.Module):
             magmom_poly: Even/odd-split polyadics of the magmom direction.
                 Shape (N, 2, T_mag).
             magmom_radial: Radial basis from magmom magnitude. Shape (N, radial_output_dim).
+                Either this or R must be provided.
+            R: Precomputed radial weights. Shape (N, n_paths, F). If provided,
+                magmom_radial is ignored. Pass precomputed R when the same
+                magmom_radial is indexed multiple times (e.g. magmom_radial[j_idx]).
 
         Returns:
             Shape (N, 2, F, T_out).
         """
-        R = self.radial_mlp(magmom_radial).view(-1, self.n_paths, self.F)
+        if R is None:
+            R = self.compute_R(magmom_radial)
         return self.tp(feats, magmom_poly, R)
