@@ -136,8 +136,7 @@ class Backbone(BackboneBase):
         )
         self.z2_sym_mode = z2_sym_mode
 
-        # Position polyadics: Nz=1 for "none" (no even/odd split), Nz=2 for "parity".
-        self.polyadics_module = Polyadics(max_L, Nz=Nz, normalize="unity")
+        self.polyadics_module = Polyadics(max_L, normalize="unity")
 
         # First layer has scalar-only input (L1=0); last layer targets max_out_L.
         self.layers = nn.ModuleList()
@@ -303,10 +302,10 @@ class BackboneMagnetic(BackboneBase):
         else:
             self.magmom_scale = None
 
-        # Position polyadics are time-even (no even/odd split needed for TR).
-        self.polyadics_module = Polyadics(max_L, Nz=1, normalize="unity")
-        # Magmom polyadics: even/odd split (rank-l → sector l%2), so Nz=2.
-        self.magmom_polyadics_module = Polyadics(max_L, Nz=2, normalize="unity")
+        # Position polyadics are time-even (no even/odd split)
+        self.polyadics_module = Polyadics(max_L, normalize="unity")
+        # Magmom polyadics have even/odd split
+        self.magmom_polyadics_module = Polyadics(max_L, normalize="unity")
 
         if m_radial_basis_type != "chebyshev":
             raise ValueError(
@@ -504,7 +503,7 @@ class BackboneCollinear(BackboneBase):
             radial_basis_type=radial_basis_type,
         )
 
-        self.polyadics_module = Polyadics(max_L, Nz=1, normalize="unity")
+        self.polyadics_module = Polyadics(max_L, normalize="unity")
 
         self.magnetic_module = MagneticCollinearBasis(
             num_atom_types=num_atom_types,

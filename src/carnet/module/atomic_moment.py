@@ -68,11 +68,10 @@ class AtomicMoment(nn.Module):
         self.tp_path_mode = tp_path_mode
         self.level = level
 
-        # Polyadics: Nz=1 returns (..., 1, T); Nz=2 returns even/odd-split (..., 2, T).
-        self.polyadics_module = Polyadics(L2, Nz=Nz, normalize="unity")
+        self.polyadics_module = Polyadics(L2, normalize="unity")
 
-        # Tensor product: Nz=1 → Weighted1 (none mode), Nz=2 → Weighted2 (parity mode,
-        # both x and y have Nz=2 sectors).
+        # Tensor product: Nz=1 → Weighted1 (none mode), Nz=2 → Weighted2 (parity mode).
+        # In both, y is the dense polyadic (..., T) — TP handles any Z2 routing internally.
         TPWeighted = TensorProductWeighted1 if Nz == 1 else TensorProductWeighted2
         self.tp = TPWeighted(
             F,
@@ -123,7 +122,7 @@ class AtomicMoment(nn.Module):
                 of features, and T1 = (3**(L1+1)-1)//2 is the tensor dim.
             radial_basis: Precomputed shared radial basis. Shape (n_edges, radial_output_dim).
             polyadics: Optional precomputed polyadics of unit vectors.
-                Shape (n_edges, Nz, T2). If None, they are computed in this module.
+                Shape (n_edges, T2). If None, they are computed in this module.
 
         Returns:
             Updated atom feats. Shape (Na, Nz, F, T3), where T3 is the number of tensor
@@ -151,7 +150,7 @@ class AtomicMoment(nn.Module):
 
         # Tensor product of the features of center atoms and neighbor atoms.
         # atom_feats[j_idx]: (n_edges, Nz, F, T1)
-        # polyadics:         (n_edges, Nz, T2)
+        # polyadics:         (n_edges, T2)        — dense, no Nz axis
         # R_all:             (n_edges, n_paths, F)
         # product:           (n_edges, Nz, F, T3)
         product = self.tp(atom_feats[j_idx], polyadics, R_all)
@@ -215,10 +214,10 @@ class AtomicMomentMagneticFirst(nn.Module):
         self.F = F
         L_mag = L2
 
-        # Position polyadics are time-even (no even/odd split), so Nz=1.
-        self.polyadics_module = Polyadics(L2, Nz=1, normalize="unity")
-        # Magmom polyadics have even/odd split, so Nz=2.
-        self.magmom_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
+        # Position polyadics are time-even (no even/odd split)
+        self.polyadics_module = Polyadics(L2, normalize="unity")
+        # Magmom polyadics have even/odd split
+        self.magmom_polyadics_module = Polyadics(L2, normalize="unity")
 
         if isinstance(radial_mlp_hidden_layers, int):
             _hidden = [F] * radial_mlp_hidden_layers
@@ -297,9 +296,9 @@ class AtomicMomentMagneticFirst(nn.Module):
             atom_type: Atom types. Shape (Na,). Unused; kept for API consistency.
             atom_feats: Shape (Na, 2, F, T1), where T1 = (3^(L1+1)-1)//2.
             radial_basis: Precomputed position radial basis. Shape (n_edges, radial_output_dim).
-            polyadics: Position polyadics (time-even). Shape (n_edges, 1, T2), or None.
+            polyadics: Position polyadics. Shape (n_edges, T2), or None.
             magmom_radial: Radial basis from magmom magnitude. Shape (Na, m_radial_output_dim).
-            magmom_poly: Even/odd-split magmom polyadics. Shape (Na, 2, T_mag), or None.
+            magmom_poly: Magmom polyadics. Shape (Na, T_mag), or None.
             magmom: Raw 3D magmom vectors. Shape (Na, 3). Required if magmom_poly is None.
 
         Returns:
@@ -325,7 +324,8 @@ class AtomicMomentMagneticFirst(nn.Module):
             x_pos[j_idx], polyadics, R_pos
         )  # (n_edges, 1, F, T_pos_out)
 
-        # Step 2: per-edge magmom product; edge_feats (Nz=1) × magmom_poly (Nz=2) → Nz=2.
+        # Step 2: per-edge magmom product; edge_feats (Nz=1) × magmom_poly (dense)
+        # → Nz=2. _TPMagmomEdge handles per-path l2-parity routing internally.
         # edge_feats_2: (n_edges, 2, F, T3)
         edge_feats_2 = self.tp_mag_edge(edge_feats, magmom_poly, magmom_radial, j_idx)
 
@@ -384,10 +384,10 @@ class AtomicMomentMagnetic(nn.Module):
         self.F = F
         L_mag = L2
 
-        # Position polyadics are time-even (no even/odd split), so Nz=1.
-        self.polyadics_module = Polyadics(L2, Nz=1, normalize="unity")
-        # Magmom polyadics have even/odd split, so Nz=2.
-        self.magmom_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
+        # Position polyadics are time-even (no even/odd split)
+        self.polyadics_module = Polyadics(L2, normalize="unity")
+        # Magmom polyadics have even/odd split
+        self.magmom_polyadics_module = Polyadics(L2, normalize="unity")
 
         if isinstance(radial_mlp_hidden_layers, int):
             _hidden = [F] * radial_mlp_hidden_layers
@@ -463,9 +463,9 @@ class AtomicMomentMagnetic(nn.Module):
             atom_type: Atom types. Shape (Na,). Unused; kept for API consistency.
             atom_feats: Shape (Na, 2, F, T1), where T1 = (3^(L1+1)-1)//2.
             radial_basis: Precomputed position radial basis. Shape (n_edges, radial_output_dim).
-            polyadics: Position polyadics (time-even). Shape (n_edges, 1, T2), or None.
+            polyadics: Position polyadics. Shape (n_edges, T2), or None.
             magmom_radial: Radial basis from magmom magnitude. Shape (Na, m_radial_output_dim).
-            magmom_poly: Even/odd-split magmom polyadics. Shape (Na, 2, T_mag), or None.
+            magmom_poly: Magmom polyadics. Shape (Na, T_mag), or None.
             magmom: Raw 3D magmom vectors. Shape (Na, 3). Required if magmom_poly is None.
 
         Returns:
@@ -555,8 +555,8 @@ class AtomicMomentCollinear(nn.Module):
         self.tp_path_mode = tp_path_mode
         self.level = level
 
-        # Nz=1: no Z2 sectors for collinear mode
-        self.polyadics_module = Polyadics(L2, Nz=1, normalize="unity")
+        # Polyadics returns dense (..., T); collinear mode has no Z2 sectors.
+        self.polyadics_module = Polyadics(L2, normalize="unity")
 
         self.tp = TensorProductWeighted1(
             F,
@@ -685,7 +685,8 @@ class _TPMagmom(nn.Module):
         super().__init__()
         self.F = F
 
-        # Magmom polyadics have Nz=2 (even/odd-split), same as x → Weighted2.
+        # x is the Nz=2 atom feature; y is the dense magmom polyadic. Weighted2
+        # routes per path via S_dep based on each path's l2-parity.
         self.tp = TensorProductWeighted2(
             F,
             L_in,

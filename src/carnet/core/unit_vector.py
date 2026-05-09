@@ -19,24 +19,17 @@ class Polyadics(nn.Module):
     This module caches the transformation matrices H as a single block-diagonal
     buffer for efficiency.
 
+    The output is a dense polyadic tensor of shape ``(..., T)`` where
+    ``T = (3^(L+1) - 1) / 2``.
+
     Args:
         L: Maximum rank of polyadics to compute.
-        Nz: Z2 sector count.
-
-            - ``Nz=1`` (default): no even/odd split; all ranks packed into a
-              single sector, shape ``(..., 1, T)``.
-            - ``Nz=2``: even/odd split; rank-*l* components go to sector
-              ``l % 2`` (even ranks → sector 0, odd ranks → sector 1),
-              shape ``(..., 2, T)``.  Used for z2_sym_mode="parity" position
-              polyadics and time_reversal magmom polyadics.
-
         normalize: Normalisation convention for H tensors ("unity" or "none").
     """
 
-    def __init__(self, L: int, Nz: int = 1, normalize: str = "unity"):
+    def __init__(self, L: int, normalize: str = "unity"):
         super().__init__()
         self.L = L
-        self.Nz = Nz
         self.normalize = normalize
 
         H_dict = self._get_H_unit_vector(normalize)
@@ -54,17 +47,6 @@ class Polyadics(nn.Module):
 
         self.register_buffer("H_total", torch.block_diag(*Hs))
 
-        if Nz == 2:
-            # Precompute binary sector mask for even/odd-split polyadics.
-            # sector_mask[s, t] = 1.0 if position t belongs to sector s (s = rank % 2).
-            T = (3 ** (L + 1) - 1) // 2
-            sector_mask = torch.zeros(2, T)
-            t = 0
-            for l in range(L + 1):
-                sector_mask[l % 2, t : t + 3**l] = 1.0
-                t += 3**l
-            self.register_buffer("sector_mask", sector_mask)  # (2, T)
-
     def forward(self, a: Tensor) -> Tensor:
         """
         Compute polyadics of rank 0 to L from unit vectors.
@@ -73,11 +55,9 @@ class Polyadics(nn.Module):
             a: Unit vector(s). Shape (..., 3).
 
         Returns:
-            Polyadics. Shape (..., Nz, T), where T = (3**(L+1)-1)/2.
-
-            - ``Nz=1``: all ranks in one sector, shape ``(..., 1, T)``.
-            - ``Nz=2``: even/odd split; even-rank (l=0,2,…) in sector 0,
-              odd-rank (l=1,3,…) in sector 1, shape ``(..., 2, T)``.
+            Dense polyadic tensor. Shape ``(..., T)`` where
+            ``T = (3**(L+1) - 1) / 2``. All ranks 0..L are concatenated along
+            the last axis.
         """
         batch_dims = a.shape[:-1]
 
@@ -100,12 +80,7 @@ class Polyadics(nn.Module):
 
         # Concatenate all polyadics and perform a single matrix multiplication.
         a_all = torch.cat(a_flats, dim=-1)
-        poly = a_all @ self.H_total  # (..., T)
-
-        if self.Nz == 1:
-            return poly.unsqueeze(-2)  # (..., 1, T)
-        else:
-            return poly.unsqueeze(-2) * self.sector_mask  # (..., 2, T)
+        return a_all @ self.H_total  # (..., T)
 
     @classmethod
     def _get_H_unit_vector(cls, normalize: str) -> dict[int, dict[str, any]]:

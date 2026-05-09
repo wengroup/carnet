@@ -78,8 +78,7 @@ def test_TensorProductWeighted1(NT0, NT1, NT2, NT3):
     # 1. Nz = 1: compare with reference implementations
     x_old = base.repeat(B, F, 1)  # (B, F, T)
     x = x_old.unsqueeze(-3)  # (B, 1, F, T)
-    y_old = base.repeat(B, 1)  # (B, T)
-    y = y_old[:, None, :]  # (B, 1, T)
+    y = base.repeat(B, 1)  # (B, T)
 
     tp = TensorProductWeighted1(F, L, L, L)
     tp1 = TensorProduct1(F, L, L, L, for_atomic_moment=True)
@@ -94,13 +93,13 @@ def test_TensorProductWeighted1(NT0, NT1, NT2, NT3):
     R = torch.randn(B, num_paths, F)
 
     z = tp(x, y, R)
-    z1 = tp1(x_old, y_old, R=R)
-    z2 = tp2(x_old, y_old, R=R)
+    z1 = tp1(x_old, y, R=R)
+    z2 = tp2(x_old, y, R=R)
 
     assert torch.allclose(z.squeeze(-3), z1, atol=1e-6)
     assert torch.allclose(z.squeeze(-3), z2, atol=1e-6)
 
-    # 2. x with Nz=2, y with Nz=1 (d = e XOR 0 = e)
+    # 2. x with Nz=2, y dense (d = e XOR 0 = e)
     x_even = x
     x_odd = x * 0.5
     x_full = torch.cat([x_even, x_odd], dim=-3)
@@ -124,28 +123,29 @@ def test_TensorProductWeighted2(NT0, NT1, NT2, NT3):
     x_even = x_old.unsqueeze(-3)
     x_odd = (x_old * 0.5).unsqueeze(-3)
 
-    y_old = base.repeat(B, 1)
-    y_even = y_old.unsqueeze(-2)
-    y_odd = (y_old * 0.3).unsqueeze(-2)
+    y = base.repeat(B, 1)  # (B, T)
 
     tp_nd2 = TensorProductWeighted2(F, L, L, L)
     num_paths = sum(len(v) for v in tp_nd2.paths.values())
     R = torch.randn(B, num_paths, F)
 
-    # --- Odd sector must be zero when x_odd=0 and y_odd=0 (0x0=0, 1x1=0) ---
-    x_noodd = torch.cat([x_even, torch.zeros_like(x_odd)], dim=-3)
-    y_noodd = torch.cat([y_even, torch.zeros_like(y_odd)], dim=-2)
-    z = tp_nd2(x_noodd, y_noodd, R)
-    assert torch.allclose(z[:, 1], torch.zeros_like(z[:, 1]), atol=1e-6)
-
-    # --- Even sector must be zero when x_even=0 and y_odd=0 ---
-    x_noeven = torch.cat([torch.zeros_like(x_even), x_odd], dim=-3)
-    z2 = tp_nd2(x_noeven, y_noodd, R)
-    assert torch.allclose(z2[:, 0], torch.zeros_like(z2[:, 0]), atol=1e-6)
-
     # --- Output shape and non-zero check for generic input ---
     x_full = torch.cat([x_even, x_odd], dim=-3)
-    y_full = torch.cat([y_even, y_odd], dim=-2)
-    z_full = tp_nd2(x_full, y_full, R)
+    z_full = tp_nd2(x_full, y, R)
     assert z_full.shape == (B, 2, F, (3 ** (L + 1) - 1) // 2)
     assert z_full.abs().max() > 0
+
+    # --- Sector logic: when x_odd = 0 and y has only rank-even content (so
+    # only l2-even paths contribute), output sector d = e XOR 0 = e.
+    # With x_odd = 0, output sector 1 must be zero.
+    # Construct y with only rank-even slices nonzero (rank-0, 2 here).
+    rank_even_mask = torch.zeros(y.shape[-1], dtype=y.dtype)
+    t = 0
+    for l in range(L + 1):
+        if l % 2 == 0:
+            rank_even_mask[t : t + 3**l] = 1.0
+        t += 3**l
+    y_even_only = y * rank_even_mask
+    x_noodd = torch.cat([x_even, torch.zeros_like(x_odd)], dim=-3)
+    z = tp_nd2(x_noodd, y_even_only, R)
+    assert torch.allclose(z[:, 1], torch.zeros_like(z[:, 1]), atol=1e-6)

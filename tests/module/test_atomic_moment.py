@@ -69,7 +69,7 @@ def test_AtomicMomentMagneticFirst(config_info):
 
     # Magmom
     magmom = torch.randn(Na, 3)
-    magmom_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
+    magmom_polyadics_module = Polyadics(L2, normalize="unity")
     magmom_poly = magmom_polyadics_module(smooth_normalize(magmom))
 
     radial_mag = RadialBasis(8, 5.0, basis_type="bessel")
@@ -116,7 +116,7 @@ def test_AtomicMomentMagnetic(config_info):
 
     # Magmom
     magmom = torch.randn(Na, 3)
-    magmom_polyadics_module = Polyadics(L2, Nz=2, normalize="unity")
+    magmom_polyadics_module = Polyadics(L2, normalize="unity")
     magmom_poly = magmom_polyadics_module(smooth_normalize(magmom))
 
     radial_mag = RadialBasis(8, 5.0, basis_type="bessel")
