@@ -109,6 +109,22 @@ def compute_forces_stress_single_config(
     return forces, stress
 
 
+def compute_magnetic_forces(
+    energy: Tensor, magmom: Tensor, training: bool = False
+) -> Tensor:
+    """Compute magnetic forces from the energy gradient with respect to magmoms.
+
+    Args:
+        energy: shape (n_configs,) total energy.
+        magmom: shape (n_atoms, 3) magnetic moment vectors.
+        training: whether the model is in training mode.
+
+    Returns:
+        magnetic_forces: shape (n_atoms, 3).
+    """
+    return -torch.autograd.grad(energy.sum(), magmom, create_graph=training)[0]
+
+
 def compute_forces_magnetic_forces(
     energy: Tensor, coords: Tensor, magmom: Tensor, training: bool = False
 ) -> tuple[Tensor, Tensor]:
@@ -156,6 +172,39 @@ def compute_forces_stress_magnetic_forces(
     )
     forces = -grad[0]
     volume = torch.linalg.det(cell).abs().view(-1, 1, 1)
+    stress = grad[1] / volume
+    magnetic_forces = -grad[2]
+    return forces, stress, magnetic_forces
+
+
+def compute_forces_stress_magnetic_forces_single_config(
+    energy: Tensor,
+    coords: Tensor,
+    magmom: Tensor,
+    cell: Tensor,
+    strain: Tensor,
+    training: bool = False,
+) -> tuple[Tensor, Tensor, Tensor]:
+    """Compute forces, stress, and magnetic forces for a single configuration.
+
+    Args:
+        energy: shape (n_configs,) total energy.
+        coords: shape (n_atoms, 3) atomic coordinates.
+        magmom: shape (n_atoms, 3) magnetic moment vectors.
+        cell: shape (3, 3) unit cell.
+        strain: shape (3, 3) strain tensor.
+        training: whether the model is in training mode.
+
+    Returns:
+        forces: shape (n_atoms, 3).
+        stress: shape (3, 3).
+        magnetic_forces: shape (n_atoms, 3).
+    """
+    grad = torch.autograd.grad(
+        [energy.sum()], [coords, strain, magmom], create_graph=training
+    )
+    forces = -grad[0]
+    volume = torch.linalg.det(cell).abs()
     stress = grad[1] / volume
     magnetic_forces = -grad[2]
     return forces, stress, magnetic_forces
