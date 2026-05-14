@@ -5,6 +5,9 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "carnet"
 requires-python = ">=3.10"
+authors = [{name = "Mingjian Wen", email = "wenxx151@gmail.com"}]
+description = "Cartesian Natural Tensor Networks"
+readme = "README.md"
 dynamic = ["version"]
 dependencies = [
     "numpy",
@@ -28,9 +31,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = [
-    "pytest",
-]
+test = ["pytest"]
 dev = ["pre-commit>=2.19.0"]
 
 [tool.versioningit.vcs]
@@ -39,25 +40,21 @@ default-tag = "0.0.1"
 
 [tool.ruff]
 src = ["src", "tests"]
+line-length = 88
+
+[tool.ruff.lint]
 select = [
     "E",   # pycodestyle
     "F",   # pyflakes
-    "I"    # isort
+    "I"    # import sorting
 ]
-fixable = ['I']
 ignore = ["E501"]
 
-[tool.ruff.per-file-ignores]
+[tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
 
-# This duplicates the functionlity of ruff but it is nicer to have it for pycharm usage:
-# ruff will move cursor to the bottom, while isort will not.
-# Add src_paths so that import of current package will be placed at the bottom.
-[tool.isort]
-src_paths = ["src", "tests"]
-
-[tool.black]
-line-length = 88
+[tool.ruff.format]
+docstring-code-format = true
 
 [tool.mypy]
 ignore_missing_imports = true
