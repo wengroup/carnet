@@ -417,7 +417,6 @@ def main(config: dict, model_class):
 
 
 if __name__ == "__main__":
-
     # model_class = InteratomicPotential
     # config_file = Path(__file__).parent / "configs" / "config_ip.yaml"
 

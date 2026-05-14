@@ -137,7 +137,6 @@ def plot_parity(x, y, filename: str = "parity.pdf"):
 
 
 if __name__ == "__main__":
-
     filename = (
         # "/Users/mjwen/Packages/camp_analysis/dataset/nequip_LiPS/train_100_LiPS.json"
         "/Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json"
