@@ -61,9 +61,9 @@ def test_chebyshev_t0_always_one():
         basis = ChebyshevBasis(degree=degree, r_min=0.0, r_cut=5.0)
         r = torch.rand(20) * 5
         out = basis(r)
-        assert torch.allclose(
-            out[:, 0], torch.ones(20)
-        ), f"T0 not 1 for degree={degree}"
+        assert torch.allclose(out[:, 0], torch.ones(20)), (
+            f"T0 not 1 for degree={degree}"
+        )
 
 
 @pytest.mark.parametrize("degree", [0, 1, 2, 3, 5])

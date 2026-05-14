@@ -128,9 +128,9 @@ class AtomicMoment(nn.Module):
             Updated atom feats. Shape (Na, Nz, F, T3), where T3 is the number of tensor
             components determined by L3.
         """
-        assert (
-            atom_feats.shape[-1] == (3 ** (self.L1 + 1) - 1) // 2
-        ), "Invalid atom feats shape."
+        assert atom_feats.shape[-1] == (3 ** (self.L1 + 1) - 1) // 2, (
+            "Invalid atom feats shape."
+        )
 
         # Indices of center atoms (i) and neighbor atoms (j); (n_edges,)
         i_idx = edge_idx[0]
@@ -207,9 +207,9 @@ class AtomicMomentMagneticFirst(nn.Module):
         tp_path_polar_only: bool = False,
         level: int = None,
     ):
-        assert (
-            L1 == 0
-        ), f"AtomicMomentMagneticFirst is only for the first layer (L1=0), got L1={L1}"
+        assert L1 == 0, (
+            f"AtomicMomentMagneticFirst is only for the first layer (L1=0), got L1={L1}"
+        )
         super().__init__()
         self.F = F
         L_mag = L2
@@ -615,9 +615,9 @@ class AtomicMomentCollinear(nn.Module):
         Returns:
             Updated atom feats. Shape (Na, 1, F, T3).
         """
-        assert (
-            atom_feats.shape[-1] == (3 ** (self.L1 + 1) - 1) // 2
-        ), "Invalid atom feats shape."
+        assert atom_feats.shape[-1] == (3 ** (self.L1 + 1) - 1) // 2, (
+            "Invalid atom feats shape."
+        )
 
         i_idx = edge_idx[0]
         j_idx = edge_idx[1]

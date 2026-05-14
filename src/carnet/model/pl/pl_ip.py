@@ -24,9 +24,12 @@ from torchmetrics import MeanAbsoluteError, MeanSquaredError
 from carnet.data.data import get_edge_vec_batch
 from carnet.model.force_stress import apply_strain
 
-from ..force_stress import (compute_forces, compute_forces_magnetic_forces,
-                            compute_forces_stress,
-                            compute_forces_stress_magnetic_forces)
+from ..force_stress import (
+    compute_forces,
+    compute_forces_magnetic_forces,
+    compute_forces_stress,
+    compute_forces_stress_magnetic_forces,
+)
 
 
 class InteratomicPotentialLitModule(LightningModule):
@@ -264,7 +267,6 @@ class InteratomicPotentialLitModule(LightningModule):
 
     def _val_test_step(self, batch, batch_idx, mode: str):
         with torch.enable_grad():
-
             e_ref = batch.y["energy"]
             f_ref = batch.y.get("forces", None)
             s_ref = batch.y.get("stress", None)
@@ -495,7 +497,7 @@ class InteratomicPotentialLitModule(LightningModule):
         if self.need_forces:
             self.forces_metric[f"metrics_{mode}"](f_pred, f_ref)
             metrics[f"{mode}/{self.metrics_type}_f"] = self.forces_metric[
-                f"metrics" f"_{mode}"
+                f"metrics_{mode}"
             ]
 
         if self.need_stress:

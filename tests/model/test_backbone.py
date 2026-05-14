@@ -53,12 +53,12 @@ class TestBackbone:
             # change the shape to (num_atoms, F, 3, 3, ...)
             sliced = sliced.reshape(total_num_atoms, F, *(3,) * l3)
 
-            assert is_symmetric(
-                sliced, start_dim=2, atol=1e-6
-            ), f"l={l3} is not symmetric"
-            assert is_traceless(
-                sliced, start_dim=2, atol=1e-5
-            ), f"l={l3} is not traceless"
+            assert is_symmetric(sliced, start_dim=2, atol=1e-6), (
+                f"l={l3} is not symmetric"
+            )
+            assert is_traceless(sliced, start_dim=2, atol=1e-5), (
+                f"l={l3} is not traceless"
+            )
 
         # Check other return modes
         out = module(
@@ -182,13 +182,13 @@ class TestBackbone:
             out_inv = module(-edge_vector, edge_idx, atom_type, num_atoms)[0]
 
         # Even sector (sector 0) must be invariant under inversion.
-        assert torch.allclose(
-            out[:, 0], out_inv[:, 0], atol=1e-5
-        ), "Even sector changed under spatial inversion"
+        assert torch.allclose(out[:, 0], out_inv[:, 0], atol=1e-5), (
+            "Even sector changed under spatial inversion"
+        )
         # Odd sector (sector 1) must negate under inversion.
-        assert torch.allclose(
-            out[:, 1], -out_inv[:, 1], atol=1e-5
-        ), "Odd sector did not negate under spatial inversion"
+        assert torch.allclose(out[:, 1], -out_inv[:, 1], atol=1e-5), (
+            "Odd sector did not negate under spatial inversion"
+        )
 
 
 class TestBackboneMagnetic:
@@ -331,10 +331,10 @@ class TestBackboneMagnetic:
             out_tr = module(edge_vector, edge_idx, atom_type, num_atoms, -magmom)[0]
 
         # Time-even sector (sector 0) must be invariant under TR.
-        assert torch.allclose(
-            out[:, 0], out_tr[:, 0], atol=1e-5
-        ), "Time-even sector changed under time reversal"
+        assert torch.allclose(out[:, 0], out_tr[:, 0], atol=1e-5), (
+            "Time-even sector changed under time reversal"
+        )
         # Time-odd sector (sector 1) must negate under TR.
-        assert torch.allclose(
-            out[:, 1], -out_tr[:, 1], atol=1e-5
-        ), "Time-odd sector did not negate under time reversal"
+        assert torch.allclose(out[:, 1], -out_tr[:, 1], atol=1e-5), (
+            "Time-odd sector did not negate under time reversal"
+        )
