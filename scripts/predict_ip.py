@@ -114,7 +114,7 @@ def plot_parity(x, y, filename: str = "parity.pdf"):
     fig, ax = plt.subplots()
     """Create a parity plot of the data and save it to a file."""
     fig, ax = plt.subplots()
-    ax.plot(x, y)
+    ax.plot(x, y, ".")
     ax.set_xlabel("x")
     ax.set_ylabel("y")
 

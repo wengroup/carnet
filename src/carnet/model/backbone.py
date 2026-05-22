@@ -123,7 +123,6 @@ class Backbone(BackboneBase):
         residual_weight_mode: str = "full",
         residual: bool = True,
     ):
-        Nz = 2 if z2_sym_mode == "parity" else 1
         super().__init__(
             F=F,
             max_L=max_L,

@@ -48,7 +48,7 @@ select = [
     "F",   # pyflakes
     "I"    # import sorting
 ]
-ignore = ["E501"]
+ignore = ["E501", "E741", "E731"]
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401"]
