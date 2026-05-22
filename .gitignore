@@ -128,10 +128,19 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
+# Jupyterbook
+docs/exports
+
 # IDEs
 .idea/
 .vscode/
 .DS_Store
+
+
+# Agent
+.codegraph
+
+# Misc
 *.pt
 *lightning_logs
 git_commit.txt
