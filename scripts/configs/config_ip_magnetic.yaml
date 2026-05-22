@@ -3,7 +3,6 @@ default_dtype: float32
 restore_checkpoint: null # path to checkpoint to restore from; if `null`, train from scratch
 
 data:
-
   # Dataset must include:
   # - coords, atomic numbers, and cell (if periodic) for constructing the graph
   # - `energy` (scalar)
@@ -24,30 +23,29 @@ data:
     - magmom
     - magnetic_forces
 
-#  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/matpes_n20.json
-#  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/matpes_n20.json
-#  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/matpes_n20.json
-#  target_names:
-#    - energy
-#    - forces
-#    - stress
-#    - magmom
+  #  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/matpes_n20.json
+  #  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/matpes_n20.json
+  #  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/matpes_n20.json
+  #  target_names:
+  #    - energy
+  #    - forces
+  #    - stress
+  #    - magmom
 
-#  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
-#  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
-#  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
-#  target_names:
-#    - energy
-#    - forces
-#    - magmom
+  #  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
+  #  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
+  #  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_Fe/Fe_n20.json
+  #  target_names:
+  #    - energy
+  #    - forces
+  #    - magmom
 
-#  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json
-#  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json
-#  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json
-#  target_names:
-#    - energy
-#    - magmom
-
+  #  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json
+  #  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json
+  #  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json
+  #  target_names:
+  #    - energy
+  #    - magmom
 
   r_cut: 5.0
   train_batch_size: 4
@@ -81,7 +79,7 @@ model:
   #   `null` disables the shift.
   atomic_energy_scale: auto
   atomic_energy_shift: auto
-  atomic_energy_shift_basis_degree: 0  # Chebyshev degree for one-body energy
+  atomic_energy_shift_basis_degree: 0 # Chebyshev degree for one-body energy
   element_bias: false
 
   # radial (position)

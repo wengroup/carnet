@@ -13,8 +13,6 @@ from torch_geometric.loader.dataloader import DataLoader
 from carnet.data.dataset import DatasetIP
 from carnet.data.transform import ConsecutiveAtomType
 from carnet.model.ip import (
-    InteratomicPotential,
-    InteratomicPotentialCollinear,
     InteratomicPotentialMagnetic,
 )
 from carnet.model.pl.pl_ip import InteratomicPotentialLitModule
@@ -296,7 +294,7 @@ def main(config: dict, model_class):
 
     # Load data
     config = update_data_configs(config)
-    with timer(f"loading data"):
+    with timer("loading data"):
         train_loader, val_loader, test_loader = get_dataloaders(**config["data"])
 
     # Update model
