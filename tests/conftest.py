@@ -121,9 +121,15 @@ def get_NT(rank: int):
     return symmetrize_and_remove_trace(t)
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def config_info():
-    """Create an atomic configuration with 4 atoms and 2 atom types."""
+    """Create an atomic configuration with 4 atoms and 2 atom types.
+
+    Function-scoped (not session): ``coords`` tracks gradients and ``edge_vector``
+    carries autograd history back to it, so each test must get a fresh graph.
+    A shared instance would let one test's backward free the graph that a later
+    force-computing test still needs ("backward through the graph a second time").
+    """
     # 4 atoms
     atom_types = torch.tensor([0, 1, 1, 1])
     coords = torch.zeros(4, 3)
@@ -147,9 +153,13 @@ def config_info():
     return coords, atom_types, edge_vector, edge_idx, num_atoms, num_atom_types
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture
 def batched_config_info(config_info):
-    """Create a batched of two atomic configurations."""
+    """Create a batched of two atomic configurations.
+
+    Function-scoped for the same reason as :func:`config_info`: the batched
+    ``edge_vector`` retains autograd history to ``coords``.
+    """
     coords, atom_types, edge_vector, edge_idx, num_atoms, num_atom_types = config_info
 
     coords = torch.vstack([coords, coords])
