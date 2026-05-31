@@ -31,6 +31,29 @@ ruff format src/ tests/
 mypy src/
 ```
 
+## Branch scope: `universal_z2_sym`
+
+On this branch we only care about **interatomic potentials**. When making
+changes, touch only the IP code path and its configs:
+
+- Code: `src/carnet/model/ip.py`, `src/carnet/model/backbone.py`,
+  `src/carnet/module/layer.py`, `src/carnet/module/linear.py`, plus the
+  shared modules they pull in.
+- Scripts: `scripts/train_ip.py`, `scripts/predict_ip.py`,
+  `scripts/finetune_ip.py`.
+- Configs: `scripts/configs/config_ip.yaml`, `config_ip_collinear.yaml`,
+  `config_ip_magnetic.yaml`, `config_ip_finetune.yaml`.
+
+Do **not** modify the materials-property prediction code or configs on this
+branch — that means leave alone the atomic/structure tensor models
+(`tensor_model.py`, `multitask_model.py`, `train_atomic_tensor*.py`,
+`train_structure_tensor*.py`, `train_multitask.py`) and the property
+configs (`config_dipole_moment_tensor.yaml`, `config_polarizability_tensor.yaml`,
+`config_elastic_tensor.yaml`, `config_shielding_tensor.yaml`,
+`config_multitask.yaml`). Edit those only when a breaking change to a
+shared module would otherwise leave them broken — make the smallest fix
+needed to keep the test suite green, nothing more.
+
 ## Architecture Overview
 
 CarNet implements **Cartesian Natural Tensor Networks** for atomistic ML. "Natural tensors" are Cartesian tensors that are fully symmetric and traceless — they form an irreducible representation of SO(3) without requiring spherical harmonics.
@@ -69,7 +92,7 @@ The `natt` library (`github.com/mjwen/natt`) provides `get_H_numerical_even` / `
 | `LayerBase` / `Layer` / `LayerMagnetic` / `LayerCollinear` | One interaction layer = pre-AM linear mix → AtomicMoment → channel linear → HyperMoment → residual |
 | `RadialBasis` | Distance → Bessel/Chebyshev basis with envelope damping |
 | `Polyadics` | Unit-vector outer products: r̂ ⊗ r̂ ⊗ … (even/odd split for Z2 modes) |
-| `SlicedLinearMap` / `SlicedLinearMap2` / `SlicedLinearMap3` | Rank-aware channel mixing (independent per-rank weights); `Map2` is atom-type-conditioned ("full"), `Map3` is factorized |
+| `SlicedLinearMap` / `SlicedLinearMap2` / `SlicedLinearMap3` / `SlicedLinearMap4` | Rank-aware channel mixing (independent per-rank weights). Backs the four species-conditioning modes: `Map` → `species_none` (shared `W_FF'`), `Map2` → `species_full` (one `W_FF'z` per species), `Map3` → `species_scale` (`s_F'z * W_FF' * s_Fz`), `Map4` → `species_lowrank_<n>` (`W_FF' + U_F'nz * V_nFz`, LoRA-init). See `Layer.atomic_moment_weight_mode` / `residual_weight_mode`. |
 | `TensorProductWeighted1` / `TensorProductWeighted2` | TP + per-path radial weights for Nz=1 / Nz=2 |
 
 ### Models (`src/carnet/model/`)

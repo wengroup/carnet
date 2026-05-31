@@ -13,7 +13,74 @@ from .atomic_moment import (
     AtomicMomentMagneticFirst,
 )
 from .hyper_moment import HyperMoment
-from .linear import SlicedLinearMap, SlicedLinearMap2, SlicedLinearMap3
+from .linear import (
+    SlicedLinearMap,
+    SlicedLinearMap2,
+    SlicedLinearMap3,
+    SlicedLinearMap4,
+)
+
+
+def _parse_weight_mode(mode: str) -> tuple[str, int | None]:
+    """Parse a species-conditioned weight-mode string.
+
+    Args:
+        mode: One of ``"species_none"``, ``"species_scale"``, ``"species_full"``,
+            or ``"species_lowrank_<n>"`` (e.g. ``"species_lowrank_4"``).
+
+    Returns:
+        Tuple ``(kind, rank)`` where ``kind`` is one of ``"species_none"``,
+        ``"species_scale"``, ``"species_full"``, ``"species_lowrank"``, and
+        ``rank`` is the integer rank for ``"species_lowrank_<n>"`` or ``None``
+        otherwise.
+
+    Raises:
+        ValueError: If ``mode`` is not a recognized string.
+    """
+    if mode in ("species_none", "species_scale", "species_full"):
+        return mode, None
+    if mode.startswith("species_lowrank_"):
+        suffix = mode.removeprefix("species_lowrank_")
+        # `isdigit` rejects empty, signs, and PEP 515 underscores (e.g.
+        # `species_lowrank_4_5` would otherwise silently parse as rank=45).
+        if not suffix.isdigit():
+            raise ValueError(
+                f"Invalid low-rank mode '{mode}'; expected "
+                f"'species_lowrank_<n>' with positive integer <n>."
+            )
+        rank = int(suffix)
+        if rank <= 0:
+            raise ValueError(f"Invalid low-rank mode '{mode}'; rank must be positive.")
+
+        return "species_lowrank", rank
+    raise ValueError(
+        f"Weight mode must be 'species_none', 'species_scale', 'species_full', "
+        f"or 'species_lowrank_<n>'. Got {mode!r}."
+    )
+
+
+def _build_weight_module(
+    mode: str,
+    F: int,
+    slice_sizes: list[int],
+    num_atom_types: int,
+):
+    """Construct the sliced linear-map module for a given weight mode."""
+    kind, rank = _parse_weight_mode(mode)
+    if kind == "species_none":
+        return SlicedLinearMap(F, F, slice_sizes, bias=True)
+    if kind == "species_full":
+        return SlicedLinearMap2(
+            F, F, slice_sizes, num_atom_types=num_atom_types, bias=True
+        )
+    if kind == "species_scale":
+        return SlicedLinearMap3(
+            F, F, slice_sizes, num_atom_types=num_atom_types, bias=True
+        )
+    # kind == "species_lowrank" — _parse_weight_mode covers all valid kinds.
+    return SlicedLinearMap4(
+        F, F, slice_sizes, num_atom_types=num_atom_types, rank=rank, bias=True
+    )
 
 
 class LayerBase(nn.Module):
@@ -49,8 +116,8 @@ class LayerBase(nn.Module):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "full",
-        residual_weight_mode: str = "full",
+        atomic_moment_weight_mode: str = "species_scale",
+        residual_weight_mode: str = "species_scale",
         residual: bool = True,
         layer_index: int = None,
         Nz: int = 1,
@@ -74,8 +141,20 @@ class LayerBase(nn.Module):
             use_linear_channel_input: Mix input features across channels before AM.
             use_linear_channel_hyper: Mix hyper-moment features across channels.
             use_linear_channel_residual: Mix residual features across channels.
-            atomic_moment_weight_mode: "independent", "full", or "factorized".
-            residual_weight_mode: "independent", "full", or "factorized".
+            atomic_moment_weight_mode: How the species-conditioned weight is
+                parameterized (``z`` denotes atomic species). One of:
+                ``"species_none"`` (``W_FF'z = W_FF'``; shared, see
+                :class:`~carnet.module.linear.LinearMap`),
+                ``"species_scale"`` (``W_FF'z = s_F'z * W_FF' * s_Fz``; shared
+                weight with per-species input/output channel scaling, see
+                :class:`~carnet.module.linear.LinearMap3`),
+                ``"species_lowrank_<n>"`` (``W_FF'z = W_FF' + U_F'nz * V_nFz``;
+                shared weight plus a per-species rank-``n`` correction,
+                e.g. ``"species_lowrank_4"``, see
+                :class:`~carnet.module.linear.LinearMap4`),
+                or ``"species_full"`` (``W_FF'z``; separate dense weight per
+                species, see :class:`~carnet.module.linear.LinearMap2`).
+            residual_weight_mode: Same options as ``atomic_moment_weight_mode``.
             residual: Whether to add a residual (skip) connection.
             layer_index: Index of this layer (used by subclasses to select first-layer AM class).
             Nz: Z2 sector count. 1 for z2_sym_mode="none", 2 for "parity"/"time_reversal".
@@ -108,31 +187,12 @@ class LayerBase(nn.Module):
         else:
             self.register_buffer("linear_channel_input", None)
 
-        if atomic_moment_weight_mode == "full":
-            self.linear_channel_atomic = SlicedLinearMap2(
-                F,
-                F,
-                [3**l for l in range(L3 + 1)],
-                num_atom_types=num_atom_types,
-                bias=True,
-            )
-        elif atomic_moment_weight_mode == "factorized":
-            self.linear_channel_atomic = SlicedLinearMap3(
-                F,
-                F,
-                [3**l for l in range(L3 + 1)],
-                num_atom_types=num_atom_types,
-                bias=True,
-            )
-        elif atomic_moment_weight_mode == "independent":
-            self.linear_channel_atomic = SlicedLinearMap(
-                F, F, [3**l for l in range(L3 + 1)], bias=True
-            )
-        else:
-            raise ValueError(
-                f"atomic_moment_weight_mode must be 'independent', 'full', or 'factorized'. "
-                f"Got {atomic_moment_weight_mode!r}."
-            )
+        self.linear_channel_atomic = _build_weight_module(
+            atomic_moment_weight_mode,
+            F=F,
+            slice_sizes=[3**l for l in range(L3 + 1)],
+            num_atom_types=num_atom_types,
+        )
 
         self.hyper_moment = HyperMoment(
             F=F,
@@ -156,31 +216,12 @@ class LayerBase(nn.Module):
             min_L = min(self.max_out_L, self.L1)
             self.residual_size = (3 ** (min_L + 1) - 1) // 2
             if use_linear_channel_residual:
-                if residual_weight_mode == "full":
-                    self.linear_channel_residual = SlicedLinearMap2(
-                        F,
-                        F,
-                        [3**l for l in range(min_L + 1)],
-                        num_atom_types=num_atom_types,
-                        bias=True,
-                    )
-                elif residual_weight_mode == "factorized":
-                    self.linear_channel_residual = SlicedLinearMap3(
-                        F,
-                        F,
-                        [3**l for l in range(min_L + 1)],
-                        num_atom_types=num_atom_types,
-                        bias=True,
-                    )
-                elif residual_weight_mode == "independent":
-                    self.linear_channel_residual = SlicedLinearMap(
-                        F, F, [3**l for l in range(min_L + 1)], bias=True
-                    )
-                else:
-                    raise ValueError(
-                        f"residual_weight_mode must be 'independent', 'full', or 'factorized'. "
-                        f"Got {residual_weight_mode!r}."
-                    )
+                self.linear_channel_residual = _build_weight_module(
+                    residual_weight_mode,
+                    F=F,
+                    slice_sizes=[3**l for l in range(min_L + 1)],
+                    num_atom_types=num_atom_types,
+                )
             else:
                 self.register_buffer("linear_channel_residual", None)
         else:
@@ -217,7 +258,7 @@ class LayerBase(nn.Module):
         am = truncate_ghosts(am, n_real)
         atom_type = truncate_ghosts(atom_type, n_real)
 
-        if self.atomic_moment_weight_mode == "independent":
+        if self.atomic_moment_weight_mode == "species_none":
             am = self.linear_channel_atomic(am)
         else:
             am = self.linear_channel_atomic(am, atom_type)
@@ -231,7 +272,7 @@ class LayerBase(nn.Module):
             feats_skip = atom_feats_orig[..., : self.residual_size]
             feats_skip = truncate_ghosts(feats_skip, n_real)
             if self.linear_channel_residual is not None:
-                if self.residual_weight_mode == "independent":
+                if self.residual_weight_mode == "species_none":
                     feats_skip = self.linear_channel_residual(feats_skip)
                 else:
                     feats_skip = self.linear_channel_residual(feats_skip, atom_type)
@@ -266,8 +307,8 @@ class Layer(LayerBase):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "full",
-        residual_weight_mode: str = "full",
+        atomic_moment_weight_mode: str = "species_scale",
+        residual_weight_mode: str = "species_scale",
         residual: bool = True,
         layer_index: int = None,
         z2_sym_mode: str = "none",
@@ -379,8 +420,8 @@ class LayerMagnetic(LayerBase):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "full",
-        residual_weight_mode: str = "full",
+        atomic_moment_weight_mode: str = "species_scale",
+        residual_weight_mode: str = "species_scale",
         residual: bool = True,
         layer_index: int = None,
     ):
@@ -504,8 +545,8 @@ class LayerCollinear(LayerBase):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "full",
-        residual_weight_mode: str = "full",
+        atomic_moment_weight_mode: str = "species_scale",
+        residual_weight_mode: str = "species_scale",
         residual: bool = True,
         layer_index: int = None,
     ):

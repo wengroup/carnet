@@ -119,8 +119,8 @@ class Backbone(BackboneBase):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "full",
-        residual_weight_mode: str = "full",
+        atomic_moment_weight_mode: str = "species_scale",
+        residual_weight_mode: str = "species_scale",
         residual: bool = True,
     ):
         super().__init__(
@@ -269,8 +269,8 @@ class BackboneMagnetic(BackboneBase):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "full",
-        residual_weight_mode: str = "full",
+        atomic_moment_weight_mode: str = "species_scale",
+        residual_weight_mode: str = "species_scale",
         residual: bool = True,
     ):
         super().__init__(
@@ -488,8 +488,8 @@ class BackboneCollinear(BackboneBase):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "full",
-        residual_weight_mode: str = "full",
+        atomic_moment_weight_mode: str = "species_scale",
+        residual_weight_mode: str = "species_scale",
         residual: bool = True,
     ):
         super().__init__(

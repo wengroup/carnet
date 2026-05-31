@@ -113,15 +113,25 @@ model:
   residual: true
   use_linear_channel_residual: true # this is ignored if `residual` is `false`
 
-  # How the weight is represented in eq. 6. Options are:
-  # `independent`: weight does not depend on atomic species
-  # `full`: a single weight W_FF'z is used, where z is atomic species
-  # `factorized`: weight is factored as W_FF'z = W_FF'*Wz
-  atomic_moment_weight_mode: independent # independent, full, factorized
+  # How the weight is represented in eq. 6. Options are (z denotes atomic species):
+  # `species_none`: W_FF'z = W_FF'; a single shared weight used for all species
+  # `species_scale`: W_FF'z = s_F'z * W_FF' * s_Fz; shared weight with
+  #     per-species input (s_Fz) and output (s_F'z) channel scaling
+  # `species_lowrank_<n>`: W_FF'z = W_FF' + U_F'nz * V_nFz; shared weight plus
+  #     a per-species rank-<n> correction (e.g. `species_lowrank_4`)
+  # `species_full`: W_FF'z; a separate dense weight per species
+  #
+  # Migration from older configs:
+  #     previous name   ->  new name
+  #     `independent`   ->  `species_none`
+  #     `full`          ->  `species_full`
+  #     `factorized`    ->  removed (use `species_scale` or `species_lowrank_<n>`)
+  # `species_scale` and `species_lowrank_<n>` are new and have no prior name.
+  atomic_moment_weight_mode: species_none # species_none, species_scale, species_lowrank_<n>, species_full
 
   # How the weight is represented in eq. 8. Options are the same as above.
   # This is used only when `residual` is true and `use_linear_channel_residual` is true
-  residual_weight_mode: factorized # independent, full, factorized
+  residual_weight_mode: species_scale # species_none, species_scale, species_lowrank_<n>, species_full
 
   # output
   output_mlp_hidden_layers: 2

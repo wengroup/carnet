@@ -35,8 +35,8 @@ class AtomicTensorModel(nn.Module):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "full",
-        residual_weight_mode: str = "full",
+        atomic_moment_weight_mode: str = "species_scale",
+        residual_weight_mode: str = "species_scale",
         residual: bool = True,
         # output
         output_mlp_hidden_layers: list[int] | int = 2,
@@ -185,8 +185,8 @@ class StructureTensorModel(nn.Module):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "full",
-        residual_weight_mode: str = "full",
+        atomic_moment_weight_mode: str = "species_scale",
+        residual_weight_mode: str = "species_scale",
         residual: bool = True,
         # output
         output_mlp_hidden_layers: list[int] | int = 2,
