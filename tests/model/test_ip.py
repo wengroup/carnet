@@ -101,6 +101,29 @@ def test_InteratomicPotentialMagnetic_forces(batched_config_info):
     assert forces.shape == (n_atoms, 3)
 
 
+def test_InteratomicPotentialMagnetic_per_species_m_cut(batched_config_info):
+    """A per-atomic-number m_cut tensor: forward + forces run without NaN."""
+    coords, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = (
+        batched_config_info
+    )
+    n_atoms = int(num_atoms.sum())
+    atomic_number = atom_type + 1  # Z in {1, 2}; max_Z = 2
+    magmom = torch.rand(n_atoms, 3)
+
+    kwargs = _make_magnetic_model_kwargs(num_atom_types)
+    kwargs["m_cut"] = torch.tensor([1.0, 2.0, 4.0])  # indexed by atomic number
+    model = InteratomicPotentialMagnetic(**kwargs)
+    energy, e_atom = model(
+        edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number=atomic_number
+    )
+    forces = compute_forces(energy, coords)
+
+    assert not energy.isnan().any()
+    assert e_atom.shape == (n_atoms,)
+    assert forces.shape == (n_atoms, 3)
+    assert not forces.isnan().any()
+
+
 # ---------------------------------------------------------------------------
 # InteratomicPotentialCollinear
 # ---------------------------------------------------------------------------
@@ -194,6 +217,25 @@ def test_InteratomicPotentialCollinear_abs_not_norm(batched_config_info):
     # With distinct |m| and a non-zero T1 coefficient, not all per-atom energies
     # should be equal. If abs() were replaced by norm() they'd all be equal (same scalar).
     assert not torch.allclose(e_atom, e_atom[0].expand_as(e_atom))
+
+
+def test_InteratomicPotentialCollinear_per_species_bounds(batched_config_info):
+    """Per-atomic-number m_min/m_max tensors: forward runs without NaN."""
+    _, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = batched_config_info
+    n_atoms = int(num_atoms.sum())
+    atomic_number = atom_type + 1  # Z in {1, 2}; max_Z = 2
+    magmom = torch.rand(n_atoms) * 4 - 2
+
+    kwargs = _make_collinear_model_kwargs(num_atom_types)
+    kwargs["m_min"] = torch.tensor([-1.0, -2.0, -4.0])  # indexed by atomic number
+    kwargs["m_max"] = torch.tensor([1.0, 2.0, 4.0])
+    model = InteratomicPotentialCollinear(**kwargs)
+    energy, e_atom = model(
+        edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number=atomic_number
+    )
+
+    assert not energy.isnan().any()
+    assert e_atom.shape == (n_atoms,)
 
 
 # ---------------------------------------------------------------------------

@@ -7,7 +7,7 @@ from torch import Tensor, nn
 
 from carnet.core.unit_vector import Polyadics
 from carnet.module.layer import Layer, LayerCollinear, LayerMagnetic
-from carnet.module.radial import MagneticCollinearBasis, RadialBasis
+from carnet.module.radial import ChebyshevBasis, MagneticCollinearBasis, RadialBasis
 
 
 class BackboneBase(nn.Module):
@@ -24,7 +24,7 @@ class BackboneBase(nn.Module):
         F: int,
         max_L: int,
         num_atom_types: int,
-        r_cut: float,
+        r_cut: Tensor,
         num_layers: int,
         max_out_L: int = None,
         radial_basis_degree: int = 8,
@@ -35,7 +35,7 @@ class BackboneBase(nn.Module):
             F: Channel dimension.
             max_L: Max rank of the feature tensor.
             num_atom_types: Number of atom types.
-            r_cut: Cutoff radius for the radial basis.
+            r_cut: 0-D cutoff tensor for the radial basis.
             num_layers: Number of interaction layers.
             max_out_L: Max rank for the output feature tensor in the last layer.
                 If None, set to max_L.
@@ -47,7 +47,7 @@ class BackboneBase(nn.Module):
         self.F = F
         self.max_L = max_L
         self.num_atom_types = num_atom_types
-        self.r_cut = r_cut
+        self.register_buffer("r_cut", r_cut)
         self.num_layers = num_layers
         self.max_out_L = max_L if max_out_L is None else max_out_L
 
@@ -99,7 +99,7 @@ class Backbone(BackboneBase):
         F: int,
         max_L: int,
         num_atom_types: int,
-        r_cut: float,
+        r_cut: Tensor,
         num_layers: int,
         num_average_neigh: float,
         # angular
@@ -232,9 +232,10 @@ class BackboneMagnetic(BackboneBase):
     polyadics.  Feature tensors carry Nz=2 sectors (time-even=0, time-odd=1).
 
     Args:
-        m_cut: Cutoff for the magnetic-moment magnitude radial basis.
-        m_radial_basis_degree: Polynomial degree for the magmom radial basis.
-        m_radial_basis_type: Basis type for the magmom radial basis.
+        m_cut: Cutoff for the magnetic-moment magnitude radial basis. A scalar
+            (shared by all species) or a per-species ``(max_Z+1,)`` tensor indexed by
+            atomic number.
+        m_radial_basis_degree: Polynomial degree for the magmom Chebyshev basis.
         m_radial_mlp_hidden_layers: Hidden-layer sizes for the magmom radial MLPs.
         For all other args, see :class:`BackboneBase`.
     """
@@ -244,10 +245,10 @@ class BackboneMagnetic(BackboneBase):
         F: int,
         max_L: int,
         num_atom_types: int,
-        r_cut: float,
+        r_cut: Tensor,
         num_layers: int,
         num_average_neigh: float,
-        m_cut: float,
+        m_cut: Tensor,
         # angular
         max_out_L: int = None,
         max_degree: int = 3,
@@ -257,7 +258,6 @@ class BackboneMagnetic(BackboneBase):
         radial_mlp_hidden_layers: list[int] | int = 2,
         # magnetic radial
         m_radial_basis_degree: int = 8,
-        m_radial_basis_type: str = "chebyshev",
         m_radial_mlp_hidden_layers: list[int] | int = 2,
         magmom_polyadics_mode: str = "separate",
         magmom_scale: Tensor = None,
@@ -306,18 +306,12 @@ class BackboneMagnetic(BackboneBase):
         # Magmom polyadics have even/odd split
         self.magmom_polyadics_module = Polyadics(max_L, normalize="unity")
 
-        if m_radial_basis_type != "chebyshev":
-            raise ValueError(
-                f"m_radial_basis_type must be 'chebyshev', got {m_radial_basis_type!r}. "
-                "Sinc-based bases (e.g. 'bessel') have a 0/0 singularity in their gradient "
-                "at r=0 that produces NaN in the mixed derivative d2e/(dm dw) during training."
-            )
-
-        self.magmom_radial_module = RadialBasis(
-            m_radial_basis_degree,
-            m_cut,
-            envelope=None,
-            basis_type=m_radial_basis_type,
+        # Chebyshev is the only viable basis for the magmom magnitude radial encoder:
+        # sinc-based bases (Bessel) have a 0/0 singularity in their gradient at r=0
+        # that produces NaN in the mixed derivative d²E/(dm·dw) during training, since
+        # ‖m‖=0 is a regular working point for non-magnetic atoms.
+        self.magmom_radial_module = ChebyshevBasis(
+            degree=m_radial_basis_degree, r_max=m_cut
         )
 
         # First layer has scalar-only input (L1=0); last layer targets max_out_L.
@@ -359,6 +353,7 @@ class BackboneMagnetic(BackboneBase):
         atom_type: Tensor,
         num_atoms: Tensor,
         magmom: Tensor,
+        atomic_number: Tensor,
         return_all: bool = False,
         scalar_only: bool = False,
         lammps_natoms: Tuple[int, int] = (0, 0),
@@ -371,6 +366,8 @@ class BackboneMagnetic(BackboneBase):
             atom_type: Atom types. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
             magmom: Per-atom magnetic moment vectors. Shape (n_atoms, 3). Required.
+            atomic_number: Atomic number of each atom. Shape (n_atoms,). Used to
+                select per-species magmom cutoffs and scales when configured.
             return_all: If True, return features from every layer; otherwise only
                 the last layer.
             scalar_only: If True, return only scalar (rank-0) features.
@@ -394,8 +391,9 @@ class BackboneMagnetic(BackboneBase):
         if self.magmom_polyadics_mode == "separate":
             # Normalize each magmom to a unit vector independently.
             # Cleanly separates direction (polyadics) from magnitude (radial basis),
-            # mirroring the position-vector treatment. Gradient is I/||m|| at m=0
-            # so training with near-zero moments may see large magnetic forces.
+            # mirroring the position-vector treatment.
+            # Gradient is I/||m|| at m=0, so training with near-zero moments may see
+            # large magnetic forces. Typically not good.
             magmom_poly = self.magmom_polyadics_module(
                 nn.functional.normalize(magmom, p=2, dim=-1)
             )
@@ -407,7 +405,7 @@ class BackboneMagnetic(BackboneBase):
             # Divide by per-species RMS; non-magnetic species are floored (see train_ip.py).
             # Gradient is I/magmom_scale[species] — constant per species, no singularity.
             magmom_poly = self.magmom_polyadics_module(
-                magmom / self.magmom_scale[atom_type].unsqueeze(-1)
+                magmom / self.magmom_scale[atomic_number].unsqueeze(-1)
             )
         else:
             raise ValueError(
@@ -416,7 +414,7 @@ class BackboneMagnetic(BackboneBase):
             )
 
         magmom_radial = self.magmom_radial_module(
-            torch.linalg.vector_norm(magmom, dim=-1)
+            torch.linalg.vector_norm(magmom, dim=-1), idx=atomic_number
         )
 
         output = []
@@ -452,8 +450,11 @@ class BackboneCollinear(BackboneBase):
     Feature tensors have Nz=1 (no Z2 sectors).
 
     Args:
-        m_min: Minimum magnetic moment value for the Chebyshev basis.
-        m_max: Maximum magnetic moment value for the Chebyshev basis.
+        m_min: Minimum magnetic moment value for the Chebyshev basis. A 0-D tensor
+            or a per-species ``(max_Z+1,)`` tensor indexed by atomic number. Defaults
+            to ``-4``.
+        m_max: Maximum magnetic moment value for the Chebyshev basis. 0-D or
+            per-species ``(max_Z+1,)`` tensor, like ``m_min``. Defaults to ``4``.
         m_radial_basis_degree: Polynomial degree for the magnetic basis.
         m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLP in
             each layer's AtomicMomentCollinear.
@@ -465,11 +466,11 @@ class BackboneCollinear(BackboneBase):
         F: int,
         max_L: int,
         num_atom_types: int,
-        r_cut: float,
+        r_cut: Tensor,
         num_layers: int,
         num_average_neigh: float,
-        m_min: float = -4,
-        m_max: float = 4,
+        m_min: Tensor,
+        m_max: Tensor,
         m_radial_basis_degree: int = 2,
         m_radial_mlp_hidden_layers: list[int] | int = 2,
         # angular
@@ -505,10 +506,10 @@ class BackboneCollinear(BackboneBase):
         self.polyadics_module = Polyadics(max_L, normalize="unity")
 
         self.magnetic_module = MagneticCollinearBasis(
-            num_atom_types=num_atom_types,
             radial_basis_degree=m_radial_basis_degree,
             m_min=m_min,
             m_max=m_max,
+            num_atom_types=num_atom_types,
         )
 
         self.layers = nn.ModuleList()
@@ -549,6 +550,7 @@ class BackboneCollinear(BackboneBase):
         atom_type: Tensor,
         num_atoms: Tensor,
         magmom: Tensor,
+        atomic_number: Tensor,
         return_all: bool = False,
         scalar_only: bool = False,
         lammps_natoms: Tuple[int, int] = (0, 0),
@@ -561,6 +563,8 @@ class BackboneCollinear(BackboneBase):
             atom_type: Atom types. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
             magmom: Per-atom scalar magnetic moments. Shape (n_atoms,).
+            atomic_number: Atomic number of each atom. Shape (n_atoms,). Selects
+                per-species magmom cutoffs when configured.
             return_all: If True, return features from every layer; otherwise only
                 the last layer.
             scalar_only: If True, return only scalar (rank-0) features.
@@ -577,7 +581,7 @@ class BackboneCollinear(BackboneBase):
         polyadics = self.polyadics_module(unit_vecs)
         radial_basis = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
 
-        magnetic_basis = self.magnetic_module(magmom, atom_type)
+        magnetic_basis = self.magnetic_module(magmom, atom_type, atomic_number)
 
         output = []
         for i, layer in enumerate(self.layers):

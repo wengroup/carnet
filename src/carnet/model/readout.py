@@ -52,7 +52,8 @@ class StructureScalar(nn.Module):
             a constant per-element offset. Computed internally by the training script —
             not a user-facing config key.
         m_cut: Magnitude cutoff for the Chebyshev basis; required when
-            ``atomic_energy_shift_mode`` is "magnetic".
+            ``atomic_energy_shift_mode`` is "magnetic". A 0-D tensor or a per-species
+            ``(max_Z+1,)`` tensor indexed by atomic number.
         m_one_body_degree: Chebyshev degree passed to :class:`OneBodyMagneticEnergy`;
             only used when ``atomic_energy_shift_mode`` is "magnetic".
     """
@@ -67,7 +68,7 @@ class StructureScalar(nn.Module):
         atomic_scale: Tensor = None,
         element_bias: bool = True,
         atomic_energy_shift_mode: str = None,
-        m_cut: float = None,
+        m_cut: Tensor | None = None,
         m_one_body_degree: int = 0,
     ):
         super().__init__()
@@ -191,12 +192,14 @@ class OneBodyMagneticEnergy(nn.Module):
     Args:
         degree: Maximum Chebyshev polynomial degree. The basis has ``degree+1``
             functions T_0 … T_degree. Controls the :class:`ChebyshevBasis`.
-        m_cut: Magnitude cutoff for Chebyshev normalization (r_min=0, r_cut=m_cut).
+        m_cut: Magnitude cutoff for Chebyshev normalization (r_min=0, r_max=m_cut).
+            A 0-D tensor (shared by all species) or a per-species ``(max_Z+1,)`` tensor
+            indexed by atomic number (aligned with ``W``).
         W: Fitted coefficient tensor of shape ``(max_Z+1, degree+1)``.
            W[z, n] is the weight for species z and basis function T_n.
     """
 
-    def __init__(self, degree: int, m_cut: float, W: Tensor):
+    def __init__(self, degree: int, m_cut: Tensor, W: Tensor):
         super().__init__()
         if W.ndim != 2 or W.shape[1] != degree + 1:
             raise ValueError(
@@ -204,18 +207,20 @@ class OneBodyMagneticEnergy(nn.Module):
                 f"got shape {W.shape}"
             )
         self.register_buffer("W", W)
-        self.basis = ChebyshevBasis(degree=degree, r_min=0.0, r_cut=m_cut)
+        self.basis = ChebyshevBasis(degree=degree, r_max=m_cut)
 
     def forward(self, magmom_magnitude: Tensor, atomic_number: Tensor) -> Tensor:
         """
         Args:
             magmom_magnitude: Per-atom magnetic moment magnitude ||m_i||. Shape (n_atoms,).
-            atomic_number: Atomic number of each atom. Shape (n_atoms,).
+            atomic_number: Atomic number of each atom. Shape (n_atoms,). Also selects
+                the per-species cutoff when ``m_cut`` is a per-species tensor.
 
         Returns:
             Per-atom one-body energy. Shape (n_atoms,).
         """
-        T = self.basis(magmom_magnitude)  # (n_atoms, degree+1)
+        T = self.basis(magmom_magnitude, idx=atomic_number)  # (n_atoms, degree+1)
+
         return (self.W[atomic_number] * T).sum(-1)
 
 

@@ -2,6 +2,7 @@
 
 from torch import Tensor, nn
 
+from ._cutoff import as_cutoff_tensor
 from .backbone import Backbone
 from .readout import AtomicTensor, StructureScalar, StructureTensor
 
@@ -47,6 +48,7 @@ class MultiTaskModel(nn.Module):
         use_layer_norm: bool = True,  # layer normalization for the output
     ):
         super().__init__()
+        r_cut = as_cutoff_tensor(r_cut, "r_cut")
 
         self.output_from_all_layers = output_from_all_layers
         if output_from_all_layers:

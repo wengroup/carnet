@@ -23,7 +23,7 @@ def test_AtomicMoment(config_info):
 
     # Need radial basis
     radial_basis_degree = 8
-    r_cut = 5.0
+    r_cut = torch.tensor(5.0)
     radial = RadialBasis(radial_basis_degree, r_cut, envelope=6)
 
     radial_basis = radial(
@@ -72,11 +72,11 @@ def test_AtomicMomentMagneticFirst(config_info):
     magmom_polyadics_module = Polyadics(L2, normalize="unity")
     magmom_poly = magmom_polyadics_module(smooth_normalize(magmom))
 
-    radial_mag = RadialBasis(8, 5.0, basis_type="bessel")
+    radial_mag = RadialBasis(8, torch.tensor(5.0), basis_type="bessel")
     magmom_radial = radial_mag(smooth_norm(magmom))
 
     # Position radial
-    radial_pos = RadialBasis(8, 5.0, basis_type="bessel")
+    radial_pos = RadialBasis(8, torch.tensor(5.0), basis_type="bessel")
     radial_basis = radial_pos(torch.linalg.vector_norm(edge_vector, dim=-1))
 
     am = AtomicMomentMagneticFirst(
@@ -119,11 +119,11 @@ def test_AtomicMomentMagnetic(config_info):
     magmom_polyadics_module = Polyadics(L2, normalize="unity")
     magmom_poly = magmom_polyadics_module(smooth_normalize(magmom))
 
-    radial_mag = RadialBasis(8, 5.0, basis_type="bessel")
+    radial_mag = RadialBasis(8, torch.tensor(5.0), basis_type="bessel")
     magmom_radial = radial_mag(smooth_norm(magmom))
 
     # Position radial
-    radial_pos = RadialBasis(8, 5.0, basis_type="bessel")
+    radial_pos = RadialBasis(8, torch.tensor(5.0), basis_type="bessel")
     radial_basis = radial_pos(torch.linalg.vector_norm(edge_vector, dim=-1))
 
     am = AtomicMomentMagnetic(
@@ -163,15 +163,15 @@ def test_AtomicMomentCollinear(config_info):
     # Scalar magnetic moments (collinear)
     magmom = torch.randn(Na)
     mag_basis_module = MagneticCollinearBasis(
-        num_atom_types=num_atom_types,
         radial_basis_degree=2,
-        m_min=-4,
-        m_max=4,
+        m_min=torch.tensor(-4.0),
+        m_max=torch.tensor(4.0),
+        num_atom_types=num_atom_types,
     )
     magnetic_basis = mag_basis_module(magmom, atom_type)
 
     # Position radial
-    radial_pos = RadialBasis(8, 5.0, basis_type="bessel")
+    radial_pos = RadialBasis(8, torch.tensor(5.0), basis_type="bessel")
     radial_basis = radial_pos(torch.linalg.vector_norm(edge_vector, dim=-1))
 
     am = AtomicMomentCollinear(

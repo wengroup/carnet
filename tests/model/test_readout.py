@@ -16,7 +16,7 @@ from carnet.model.readout import (
 def test_OneBodyMagneticEnergy_output_shape():
     """Forward returns per-atom scalar, shape (n_atoms,)."""
     W = torch.zeros(10, 3)  # degree=2, max_Z=9
-    module = OneBodyMagneticEnergy(degree=2, m_cut=4.0, W=W)
+    module = OneBodyMagneticEnergy(degree=2, m_cut=torch.tensor(4.0), W=W)
     magmom_magnitude = torch.tensor([0.5, 1.0, 2.0, 3.0])
     atomic_number = torch.tensor([1, 1, 8, 8])
     out = module(magmom_magnitude, atomic_number)
@@ -26,7 +26,9 @@ def test_OneBodyMagneticEnergy_output_shape():
 def test_OneBodyMagneticEnergy_wrong_W_shape_raises():
     """W with wrong shape[1] must raise ValueError."""
     with pytest.raises(ValueError, match="degree\\+1"):
-        OneBodyMagneticEnergy(degree=2, m_cut=4.0, W=torch.zeros(10, 5))  # 5 != 3
+        OneBodyMagneticEnergy(
+            degree=2, m_cut=torch.tensor(4.0), W=torch.zeros(10, 5)
+        )  # 5 != 3
 
 
 def test_OneBodyMagneticEnergy_degree0_constant_shift():
@@ -36,7 +38,7 @@ def test_OneBodyMagneticEnergy_degree0_constant_shift():
     W = torch.zeros(10, 1)
     W[1, 0] = e_H
     W[8, 0] = e_O
-    module = OneBodyMagneticEnergy(degree=0, m_cut=4.0, W=W)
+    module = OneBodyMagneticEnergy(degree=0, m_cut=torch.tensor(4.0), W=W)
 
     atomic_number = torch.tensor([1, 1, 8, 8])
     expected = torch.tensor([e_H, e_H, e_O, e_O])
@@ -51,7 +53,7 @@ def test_OneBodyMagneticEnergy_degree2_magnitude_sensitive():
     """degree=2: output changes when magmom magnitude changes (m-dependent terms)."""
     W = torch.zeros(10, 3)
     W[1, 1] = 1.0  # non-zero T1 coefficient for species 1
-    module = OneBodyMagneticEnergy(degree=2, m_cut=4.0, W=W)
+    module = OneBodyMagneticEnergy(degree=2, m_cut=torch.tensor(4.0), W=W)
 
     atomic_number = torch.tensor([1, 1])
     mags_low = torch.tensor([0.0, 0.0])
@@ -61,6 +63,21 @@ def test_OneBodyMagneticEnergy_degree2_magnitude_sensitive():
     out_high = module(mags_high, atomic_number)
     # T1 = x = m / m_cut, so different magnitudes → different outputs
     assert not torch.allclose(out_low, out_high)
+
+
+def test_OneBodyMagneticEnergy_per_species_m_cut():
+    """A per-atomic-number m_cut tensor normalizes each species by its own cutoff."""
+    W = torch.zeros(10, 2)  # degree=1
+    W[1, 1] = 1.0  # T1 coefficient for species 1
+    W[8, 1] = 1.0  # T1 coefficient for species 8
+    m_cut = torch.ones(10)
+    m_cut[1] = 2.0  # species 1 cutoff
+    m_cut[8] = 4.0  # species 8 cutoff
+    module = OneBodyMagneticEnergy(degree=1, m_cut=m_cut, W=W)
+
+    # magmom magnitude 2.0 for both: x = m/m_cut → 1.0 for species 1, 0.5 for species 8.
+    out = module(torch.tensor([2.0, 2.0]), torch.tensor([1, 8]))
+    assert torch.allclose(out, torch.tensor([1.0, 0.5]), atol=1e-6)
 
 
 # ---------------------------------------------------------------------------
@@ -79,7 +96,7 @@ def test_StructureScalar_magnetic_shift_registers_one_body():
         element_bias=False,
         atomic_energy_shift_mode="magnetic",
         atomic_shift=W,
-        m_cut=4.0,
+        m_cut=torch.tensor(4.0),
         m_one_body_degree=2,
     )
     assert module.one_body_magnetic is not None
@@ -98,7 +115,7 @@ def test_StructureScalar_magnetic_shift_none():
         element_bias=False,
         atomic_energy_shift_mode="magnetic",
         atomic_shift=None,
-        m_cut=4.0,
+        m_cut=torch.tensor(4.0),
         m_one_body_degree=0,
     )
     assert module.one_body_magnetic is None
@@ -118,7 +135,7 @@ def test_StructureScalar_magnetic_shift_wrong_degree_raises():
             atomic_shift=torch.zeros(
                 10, 3
             ),  # degree+1=3, but one_body_degree=0 → expects shape[1]=1
-            m_cut=4.0,
+            m_cut=torch.tensor(4.0),
             m_one_body_degree=0,
         )
 
@@ -145,7 +162,7 @@ def test_StructureScalar_magnetic_forward_shape(batched_config_info):
         element_bias=False,
         atomic_energy_shift_mode="magnetic",
         atomic_shift=W,
-        m_cut=4.0,
+        m_cut=torch.tensor(4.0),
         m_one_body_degree=2,
     )
     v, v_atom = module(
@@ -180,7 +197,7 @@ def test_StructureScalar_magnetic_shift_applied_correctly(batched_config_info):
         element_bias=False,
         atomic_energy_shift_mode="magnetic",
         atomic_shift=W,
-        m_cut=4.0,
+        m_cut=torch.tensor(4.0),
     )
     # Zero out the MLP so it contributes nothing
     for p in module.parameters():

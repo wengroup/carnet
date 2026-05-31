@@ -88,14 +88,21 @@ model:
   radial_basis_type: bessel
 
   # magmom radial basis
-  m_cut: 3.8 # magnitude cutoff for the magmom radial basis (cutoff for ||m||)
+  # m_cut: magnitude cutoff for the magmom radial basis (cutoff for ||m||).
+  # Four forms are accepted:
+  #   - a float            : one value shared by all species, e.g. `3.8`
+  #   - a dict             : per-species value keyed by element symbol or atomic number,
+  #                          e.g. {Fe: 3.8, Al: 0.5}
+  #   - `auto_global`      : one value computed from the data = 1.1 * max(||m||) + 0.1
+  #   - `auto_per_species` : per-species value = 1.1 * max(||m||) + 0.1 (max per species)
+  m_cut: auto_per_species
   m_radial_basis_degree: 8
   m_radial_mlp_hidden_layers: 2
   # magmom_polyadics_mode controls how magmom vectors are fed into the polyadics module:
   #   "separate"   : F.normalize(m) — unit vector; cleanly separates direction from magnitude
   #                  (mirrors position-vector treatment); large gradient at m≈0
   #   "by_dataset" : m / rms — divide by one global RMS scalar across all atoms/species
-  #   "by_species" : m / rms[species] — divide by per-species RMS (non-magnetic species
+  #   "by_species" : m / rms[Z] — divide by per-species RMS (non-magnetic species
   #                  are floored to avoid near-zero division)
   # magmom_scale is computed automatically from the training set for "by_dataset"/"by_species".
   magmom_polyadics_mode: by_dataset

@@ -20,7 +20,7 @@ def test_Layer(config_info):
 
     # Need radial basis
     radial_basis_degree = 8
-    r_cut = 5.0
+    r_cut = torch.tensor(5.0)
     radial = RadialBasis(radial_basis_degree, r_cut, envelope=6)
 
     radial_basis = radial(
@@ -73,11 +73,11 @@ def test_LayerMagnetic(config_info):
     magmom_polyadics_module = Polyadics(L2, normalize="unity")
     magmom_poly = magmom_polyadics_module(smooth_normalize(magmom))
 
-    radial_mag = RadialBasis(8, 5.0, basis_type="bessel")
+    radial_mag = RadialBasis(8, torch.tensor(5.0), basis_type="bessel")
     magmom_radial = radial_mag(smooth_norm(magmom))
 
     # Position radial
-    radial_pos = RadialBasis(8, 5.0, basis_type="bessel")
+    radial_pos = RadialBasis(8, torch.tensor(5.0), basis_type="bessel")
     radial_basis = radial_pos(torch.linalg.vector_norm(edge_vector, dim=-1))
 
     layer = LayerMagnetic(

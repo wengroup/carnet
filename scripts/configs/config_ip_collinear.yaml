@@ -44,8 +44,10 @@ model:
 
   # atomic energy shift and scale
   # Final energy = scale*e + shift + element_bias (if element_bias is True)
-  # atomic_energy_shift: `auto` fits E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_max)
-  #   with degree = atomic_energy_shift_basis_degree (0 = per-element constant only).
+  # atomic_energy_shift: `auto` fits E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_cut), where the
+  #   one-body magnitude cutoff is m_cut = max(|m_min|, |m_max|) (the shift depends on |m|,
+  #   so it spans the full magnitude range, not the signed m_max).
+  #   degree = atomic_energy_shift_basis_degree (0 = per-element constant only).
   #   `null` disables the shift.
   atomic_energy_scale: auto
   atomic_energy_shift: auto
@@ -57,9 +59,17 @@ model:
   radial_basis_degree: 8
   radial_basis_type: bessel
 
-  # collinear magnetic basis (scalar magnetic moments)
-  m_min: -2 # minimum magnetic moment value for Chebyshev normalization
-  m_max: 3.8 # maximum magnetic moment value for Chebyshev normalization
+  # collinear magnetic basis (scalar magnetic moments).
+  # m_min/m_max are the lower/upper bounds for Chebyshev normalization of the signed
+  # scalar moment. Each accepts four forms:
+  #   - a float            : one value shared by all species, e.g. m_max: 3.8
+  #   - a dict             : per-species value keyed by element symbol or atomic number,
+  #                          e.g. {Fe: 3.8, Al: 0.5}
+  #   - `auto_global`      : one value from the data; m_max = 1.1*max(m)+0.1,
+  #                          m_min = 1.1*min(m)-0.1 (over all atoms)
+  #   - `auto_per_species` : same formulas computed per species
+  m_min: auto_per_species
+  m_max: auto_per_species
   m_radial_basis_degree: 2 # number of Chebyshev basis functions = degree + 1
   m_radial_mlp_hidden_layers: 2
 

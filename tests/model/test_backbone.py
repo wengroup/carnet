@@ -26,7 +26,7 @@ class TestBackbone:
             F=F,
             max_L=max_L,
             num_atom_types=num_atom_types,
-            r_cut=5.0,
+            r_cut=torch.tensor(5.0),
             num_layers=num_layers,
             num_average_neigh=1.0,
             max_out_L=max_out_L,
@@ -120,7 +120,7 @@ class TestBackbone:
             F=F,
             max_L=max_L,
             num_atom_types=num_atom_types,
-            r_cut=5.0,
+            r_cut=torch.tensor(5.0),
             num_layers=num_layers,
             num_average_neigh=1.0,
             max_out_L=max_out_L,
@@ -168,7 +168,7 @@ class TestBackbone:
             F=F,
             max_L=max_L,
             num_atom_types=num_atom_types,
-            r_cut=5.0,
+            r_cut=torch.tensor(5.0),
             num_layers=num_layers,
             num_average_neigh=1.0,
             z2_sym_mode="parity",
@@ -214,29 +214,44 @@ class TestBackboneMagnetic:
             F=F,
             max_L=max_L,
             num_atom_types=num_atom_types,
-            r_cut=5.0,
+            r_cut=torch.tensor(5.0),
             num_layers=num_layers,
             num_average_neigh=1.0,
-            m_cut=3.0,
+            m_cut=torch.tensor(3.0),
             max_out_L=max_out_L,
         )
 
         torch.manual_seed(0)
         magmom = torch.randn(total_num_atoms, 3) * 0.5
+        atomic_number = atom_type + 1
 
         # return_all=False, scalar_only=False
-        out = module(edge_vector, edge_idx, atom_type, num_atoms, magmom)[0]
+        out = module(
+            edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number
+        )[0]
         assert out.shape == (total_num_atoms, 2, F, T_out)
 
         # scalar_only=True
         out = module(
-            edge_vector, edge_idx, atom_type, num_atoms, magmom, scalar_only=True
+            edge_vector,
+            edge_idx,
+            atom_type,
+            num_atoms,
+            magmom,
+            atomic_number,
+            scalar_only=True,
         )[0]
         assert out.shape == (total_num_atoms, 2, F, 1)
 
         # return_all=True
         out = module(
-            edge_vector, edge_idx, atom_type, num_atoms, magmom, return_all=True
+            edge_vector,
+            edge_idx,
+            atom_type,
+            num_atoms,
+            magmom,
+            atomic_number,
+            return_all=True,
         )
         assert len(out) == num_layers
         assert out[0].shape == (total_num_atoms, 2, F, T_out)
@@ -260,14 +275,17 @@ class TestBackboneMagnetic:
             F=4,
             max_L=2,
             num_atom_types=num_atom_types,
-            r_cut=5.0,
+            r_cut=torch.tensor(5.0),
             num_layers=2,
             num_average_neigh=1.0,
-            m_cut=3.0,
+            m_cut=torch.tensor(3.0),
         )
 
         magmom = torch.zeros(total_num_atoms, 3, requires_grad=True)
-        out = module(edge_vector.detach(), edge_idx, atom_type, num_atoms, magmom)[0]
+        atomic_number = atom_type + 1
+        out = module(
+            edge_vector.detach(), edge_idx, atom_type, num_atoms, magmom, atomic_number
+        )[0]
 
         assert not out.isnan().any(), "NaN in forward pass with zero magmom"
 
@@ -309,13 +327,13 @@ class TestBackboneMagnetic:
         F = 4
         max_L = 2
         num_layers = 2
-        m_cut = 3.0
+        m_cut = torch.tensor(3.0)
 
         module = BackboneMagnetic(
             F=F,
             max_L=max_L,
             num_atom_types=num_atom_types,
-            r_cut=5.0,
+            r_cut=torch.tensor(5.0),
             num_layers=num_layers,
             num_average_neigh=1.0,
             m_cut=m_cut,
@@ -325,10 +343,15 @@ class TestBackboneMagnetic:
         # Random magnetic moments — well within m_cut so they contribute.
         torch.manual_seed(42)
         magmom = torch.randn(total_num_atoms, 3) * 0.5
+        atomic_number = atom_type + 1
 
         with torch.no_grad():
-            out = module(edge_vector, edge_idx, atom_type, num_atoms, magmom)[0]
-            out_tr = module(edge_vector, edge_idx, atom_type, num_atoms, -magmom)[0]
+            out = module(
+                edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number
+            )[0]
+            out_tr = module(
+                edge_vector, edge_idx, atom_type, num_atoms, -magmom, atomic_number
+            )[0]
 
         # Time-even sector (sector 0) must be invariant under TR.
         assert torch.allclose(out[:, 0], out_tr[:, 0], atol=1e-5), (

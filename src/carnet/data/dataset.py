@@ -12,7 +12,6 @@ from torch_geometric.data import InMemoryDataset
 from torch_geometric.data.data import BaseData
 
 from carnet.data.data import Config
-from carnet.data.transform import ConsecutiveAtomType
 from carnet.module.radial import ChebyshevBasis
 
 
@@ -240,7 +239,7 @@ class DatasetIP(BaseDataset):
         return linear_fit_atomic_energy(atomic_numbers, energies)
 
     def get_linear_fit_atomic_energy_magnetic(
-        self, degree: int, m_cut: float
+        self, degree: int, m_cut: Tensor
     ) -> tuple[Tensor, Tensor]:
         """Fit one-body magnetic energy E_{0,z}(|m|) via Chebyshev linear regression.
 
@@ -249,7 +248,10 @@ class DatasetIP(BaseDataset):
 
         Args:
             degree: Max Chebyshev polynomial degree.
-            m_cut: Magnitude cutoff for Chebyshev normalization ([0, m_cut]).
+            m_cut: Magnitude cutoff for Chebyshev normalization ([0, m_cut]). A 0-D
+                tensor or a per-species ``(max_Z+1,)`` tensor indexed by atomic number;
+                per-species values keep the fit's normalization consistent with the
+                model's :class:`OneBodyMagneticEnergy`.
 
         Returns:
             W: Tensor of shape (max_Z+1, degree+1).
@@ -316,41 +318,101 @@ class DatasetIP(BaseDataset):
     ) -> Tensor:
         """Per-species RMS ||magmom||, with a floor to handle non-magnetic species.
 
-        Returns a tensor of shape ``(num_atom_types,)`` where element ``s`` is the
-        RMS ||magmom|| for species ``s``.  Species whose RMS falls below
+        Returns a tensor of shape ``(max(atomic_numbers)+1,)`` indexed by atomic number.
+        Species whose RMS falls below
         ``floor_fraction * global_rms`` are clamped to that floor, preventing
         near-zero division for non-magnetic species.
         Use this for ``magmom_polyadics_mode="by_species"``.
 
         Args:
-            atomic_numbers: Ordered list of unique atomic numbers, mapping
-                atom_type index → atomic number.
+            atomic_numbers: Ordered list of unique atomic numbers.
             floor_fraction: Minimum allowed per-species RMS as a fraction of the
                 global RMS.  Default 0.1.
 
         Returns:
-            Tensor of shape ``(len(atomic_numbers),)``.
+            Tensor of shape ``(max(atomic_numbers)+1,)``.
         """
-        num_types = len(atomic_numbers)
-        an_to_type = ConsecutiveAtomType(atomic_numbers)
+        max_z = max(atomic_numbers)
+        present_z = torch.tensor(atomic_numbers, dtype=torch.long)
 
-        sq_sum = torch.zeros(num_types)
-        counts = torch.zeros(num_types)
+        sq_sum = torch.zeros(max_z + 1)
+        counts = torch.zeros(max_z + 1)
         for config in self:
             magmom = config.y["magmom"]  # (Na, 3)
-            atom_type = an_to_type.mapping[config["atomic_number"]]  # (Na,) 0-indexed
             norms_sq = magmom.pow(2).sum(-1)  # (Na,)
-            sq_sum.scatter_add_(0, atom_type, norms_sq)
-            counts.scatter_add_(0, atom_type, torch.ones(len(atom_type)))
+            atomic_number = config["atomic_number"]
+            sq_sum.scatter_add_(0, atomic_number, norms_sq)
+            counts.scatter_add_(0, atomic_number, torch.ones(len(atomic_number)))
 
         counts.clamp_(min=1)
         rms_per_species = (sq_sum / counts).sqrt()
 
         # Global RMS weighted by counts (same formula as get_magmom_rms).
-        global_rms = (sq_sum.sum() / counts.sum()).sqrt()
+        global_rms = (sq_sum[present_z].sum() / counts[present_z].sum()).sqrt()
         rms_per_species.clamp_(min=global_rms * floor_fraction)
 
         return rms_per_species
+
+    def get_magmom_value_range(
+        self, atomic_numbers: list[int], fill_absent_with_global: bool = False
+    ) -> dict:
+        """Per-species and global min/max of the magnetic moment over the dataset.
+
+        Auto-detects the magmom layout from the data: collinear datasets store a 1-D
+        signed scalar moment per atom (range computed on the signed value), while
+        non-collinear datasets store a 3-vector per atom (range computed on the
+        magnitude ``‖m‖`` ≥ 0).
+
+        Used by the training script to resolve the ``auto_global`` /
+        ``auto_per_species`` magnetic-cutoff modes (e.g. upper cutoff
+        ``1.1 * max + 0.1``, lower cutoff ``1.1 * min − 0.1``).
+
+        Args:
+            atomic_numbers: Ordered list of unique atomic numbers.
+            fill_absent_with_global: If True, slots in the per-species tensors that
+                correspond to atomic numbers not present in the dataset are filled
+                with ``global_min`` / ``global_max`` instead of the ``-inf`` / ``+inf``
+                sentinels left by the scatter-reduce. Set this when the returned
+                tensors will be used downstream as model state (e.g. resolved into a
+                per-species cutoff buffer) and need to be finite everywhere — even at
+                slots that are never indexed at runtime. Defaults to False (honest
+                sentinels).
+
+        Returns:
+            Dict with:
+                - ``per_species_min`` / ``per_species_max``: tensors of shape
+                  ``(max(atomic_numbers)+1,)``, indexed by atomic number. Absent slots
+                  hold ``±inf`` (default) or the global value (when
+                  ``fill_absent_with_global=True``).
+                - ``global_min`` / ``global_max``: floats over all atoms.
+        """
+        max_z = max(atomic_numbers)
+        present_z = torch.tensor(atomic_numbers, dtype=torch.long)
+        per_species_min = torch.full((max_z + 1,), float("inf"))
+        per_species_max = torch.full((max_z + 1,), float("-inf"))
+        for config in self:
+            magmom = config.y["magmom"]
+            # collinear → signed scalar; non-collinear → magnitude ‖m‖
+            vals = magmom if magmom.ndim == 1 else magmom.norm(dim=-1)  # (Na,)
+            per_species_min.scatter_reduce_(
+                0, config["atomic_number"], vals, reduce="amin", include_self=True
+            )
+            per_species_max.scatter_reduce_(
+                0, config["atomic_number"], vals, reduce="amax", include_self=True
+            )
+
+        global_min = per_species_min[present_z].min().item()
+        global_max = per_species_max[present_z].max().item()
+        if fill_absent_with_global:
+            per_species_min[per_species_min.isinf()] = global_min
+            per_species_max[per_species_max.isinf()] = global_max
+
+        return {
+            "per_species_min": per_species_min,
+            "per_species_max": per_species_max,
+            "global_min": global_min,
+            "global_max": global_max,
+        }
 
 
 class DatasetTensor(BaseDataset):
@@ -593,7 +655,7 @@ def linear_fit_atomic_energy_magnetic(
     magmom_magnitude: list[Tensor],
     energy: list[float],
     degree: int,
-    m_cut: float,
+    m_cut: Tensor,
 ) -> tuple[Tensor, Tensor]:
     """Fit the one-body magnetic energy E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|).
 
@@ -606,14 +668,19 @@ def linear_fit_atomic_energy_magnetic(
         magmom_magnitude: Per-config 1D tensors of ||m_i|| for each atom.
         energy: Total energy per configuration.
         degree: Max Chebyshev polynomial degree; number of basis functions = degree+1.
-        m_cut: Magnitude cutoff for Chebyshev normalization (r_min=0, r_cut=m_cut).
+        m_cut: Magnitude cutoff for Chebyshev normalization (r_min=0, r_max=m_cut).
+            A 0-D tensor or a per-species ``(max_Z+1,)`` tensor indexed by atomic
+            number. Per-species values match the model's
+            :class:`~carnet.model.readout.OneBodyMagneticEnergy`.
 
     Returns:
         W: Tensor of shape (max_Z+1, degree+1).
            W[z, n] is the coefficient for species z and basis function T_n.
         fitted_energies: Fitted total energy for each configuration. Shape (n_configs,).
     """
-    basis = ChebyshevBasis(degree=degree, r_min=0.0, r_cut=m_cut)
+    basis = ChebyshevBasis(degree=degree, r_max=m_cut)
+    # Per-species cutoff is indexed by atomic number; pass each atom's Z as idx.
+    per_species_cutoff = m_cut.ndim > 0
 
     atomic_number_set = set().union(*(set(am) for am in atomic_number))
     idx_to_z = {i: z for i, z in enumerate(sorted(atomic_number_set))}
@@ -627,7 +694,10 @@ def linear_fit_atomic_energy_magnetic(
     X = []
     with torch.no_grad():
         for am_list, mags in zip(atomic_number, magmom_magnitude):
-            cheb = basis(mags.float())  # (Na, n_basis)
+            z_idx = (
+                torch.tensor(am_list, dtype=torch.long) if per_species_cutoff else None
+            )
+            cheb = basis(mags.float(), idx=z_idx)  # (Na, n_basis)
             species_idx = torch.tensor([z_to_idx[z] for z in am_list], dtype=torch.long)
             row = torch.zeros(n_species, n_basis)
             row.index_add_(0, species_idx, cheb)

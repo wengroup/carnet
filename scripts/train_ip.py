@@ -7,6 +7,7 @@ from pprint import pprint
 import lightning as L
 import pandas as pd
 import torch
+from ase.data import atomic_numbers as ASE_ATOMIC_NUMBERS
 from lightning import Trainer
 from torch_geometric.loader.dataloader import DataLoader
 
@@ -93,6 +94,82 @@ def update_data_configs(config: dict) -> dict:
     return config
 
 
+def resolve_magmom_cut(
+    value: float | dict | str,
+    bound: str,
+    stats: dict,
+    atomic_numbers: list[int],
+) -> torch.Tensor:
+    """Resolve a magnetic-cutoff config value into a tensor.
+
+    The shape of the returned tensor reflects whether the input is shared across
+    species or per-species — downstream code (``ChebyshevBasis``) dispatches on
+    that shape:
+
+      - ``float`` — one value shared by all species → returns a **0-D** tensor.
+      - ``"auto_global"`` — one value from the whole dataset
+        (``1.1 * max + 0.1`` upper, ``1.1 * min - 0.1`` lower) → returns **0-D**.
+      - ``dict`` — ``{element: value}``, keyed by element symbol (e.g. ``Fe``) or
+        atomic number → returns **1-D** of shape ``(max_Z+1,)`` indexed by atomic
+        number.
+      - ``"auto_per_species"`` — same auto formula computed per species → returns
+        **1-D** of shape ``(max_Z+1,)``.
+
+    Args:
+        value: The config value.
+        bound: ``"upper"`` (m_cut / m_max) or ``"lower"`` (m_min); selects the auto
+            formula and which dataset statistic to use.
+        stats: Output of :meth:`DatasetIP.get_magmom_value_range`.
+        atomic_numbers: Ordered unique atomic numbers (used only by the per-species
+            modes to size and validate the 1-D output).
+
+    Returns:
+        0-D tensor for shared modes, 1-D ``(max_Z+1,)`` tensor for per-species modes.
+        Slots for atomic numbers absent from the dataset are filled with a valid
+        fallback (they are never indexed at runtime).
+    """
+
+    def auto(x: float) -> float:
+        return 1.1 * x + 0.1 if bound == "upper" else 1.1 * x - 0.1
+
+    # Use exact types because bool is a subclass of int in Python.
+    if type(value) in (int, float):
+        return torch.tensor(float(value))
+    if value == "auto_global":
+        key = "global_max" if bound == "upper" else "global_min"
+        return torch.tensor(float(auto(stats[key])))
+
+    # Per-species modes: produce a (max_Z+1,) tensor indexed by atomic number.
+    max_z = max(atomic_numbers)
+    if isinstance(value, dict):
+        resolved = {
+            (ASE_ATOMIC_NUMBERS[k] if isinstance(k, str) else int(k)): float(v)
+            for k, v in value.items()
+        }
+        missing = [z for z in atomic_numbers if z not in resolved]
+        if missing:
+            raise ValueError(
+                f"Per-species magnetic cutoff dict is missing species {missing} "
+                f"(atomic numbers) present in the dataset."
+            )
+        out = torch.ones(max_z + 1)  # fallback for absent species (never indexed)
+        for z, v in resolved.items():
+            out[z] = v
+
+        return out
+    if value == "auto_per_species":
+        pkey = "per_species_max" if bound == "upper" else "per_species_min"
+        # Element-wise auto formula. get_magmom_value_range fills absent species'
+        # slots with the global value, so no inf-substitution is needed here.
+        per_species = stats[pkey]
+        return 1.1 * per_species + (0.1 if bound == "upper" else -0.1)
+
+    raise ValueError(
+        f"Magnetic cutoff must be a float, a dict, 'auto_global', or "
+        f"'auto_per_species'; got {value!r}"
+    )
+
+
 def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
     """Update the model configs in the config file.
 
@@ -109,13 +186,63 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
     # params already provided in the `data` section of the config file
     num_atom_types = len(config["data"]["atomic_number"])
     r_cut = config["data"]["r_cut"]
+    model_config = config["model"]
 
     for name in ["num_atom_types", "r_cut"]:
-        if name in config["model"]:
+        if name in model_config:
             raise ValueError(
                 f"Parameter {name} already provided in the `data` section of the "
                 "config file. Please remove it from the `model` section."
             )
+
+    # Magnetic-moment cutoffs: resolve the config (float / dict / "auto_global" /
+    # "auto_per_species") into per-atomic-number tensors. Done before the atomic-energy
+    # shift fit so the fit normalization uses the same per-species cutoff as the model.
+    #   - full magnetic model  → `m_cut`           (magnitude ‖m‖ ∈ [0, m_cut])
+    #   - collinear model      → `m_min` / `m_max` (signed moment ∈ [m_min, m_max])
+    atomic_numbers = config["data"]["atomic_number"]
+    # Magnitude cutoff passed to the one-body energy fit: m_cut for full magnetic,
+    # max(|m_min|, |m_max|) for collinear (the shift depends on |m|).
+    one_body_m_cut = None
+    is_magnetic = "m_cut" in model_config
+    is_collinear = "m_max" in model_config
+    if is_magnetic or is_collinear:
+        # Fill absent-species slots with the global value: the resolved cutoff lands
+        # in model buffers (state_dict, wandb logs, etc.) and should be finite even
+        # at slots that are never indexed at runtime.
+        stats = dataset.get_magmom_value_range(
+            atomic_numbers, fill_absent_with_global=True
+        )
+        if is_magnetic:
+            m_cut = resolve_magmom_cut(
+                model_config["m_cut"], "upper", stats, atomic_numbers
+            )
+            one_body_m_cut = m_cut
+            model_config["m_cut"] = m_cut
+            print(f"Updated model configs - `m_cut`: {m_cut}")
+        else:
+            m_min = resolve_magmom_cut(
+                model_config["m_min"], "lower", stats, atomic_numbers
+            )
+            m_max = resolve_magmom_cut(
+                model_config["m_max"], "upper", stats, atomic_numbers
+            )
+            # ChebyshevBasis requires r_min and r_max to share rank/shape. Catch the
+            # mixed-mode config (e.g. m_min='3.0', m_max='auto_per_species') early with
+            # a clear message instead of letting the model construction raise.
+            if m_min.ndim != m_max.ndim:
+                raise ValueError(
+                    "`m_min` and `m_max` must resolve to the same rank: both shared "
+                    "(float / 'auto_global') or both per-species (dict / "
+                    f"'auto_per_species'). Got m_min ndim={m_min.ndim}, "
+                    f"m_max ndim={m_max.ndim}."
+                )
+            one_body_m_cut = torch.maximum(m_min.abs(), m_max.abs())
+
+            model_config["m_min"] = m_min
+            model_config["m_max"] = m_max
+            print(f"Updated model configs - `m_min`: {m_min}")
+            print(f"Updated model configs - `m_max`: {m_max}")
 
     # Atomic energy shift values
     # None: no shift applied.
@@ -134,12 +261,12 @@ def update_model_configs(config: dict, dataset: DatasetIP) -> dict:
         shift = torch.tensor(shift_raw)
     elif isinstance(shift_raw, str):
         if shift_raw.lower() == "auto":
-            m_cut = config["model"].get("m_cut") or config["model"].get("m_max")
-            if m_cut is not None:
-                # Magnetic/collinear model: Chebyshev expansion of degree `degree`
+            if one_body_m_cut is not None:
+                # Magnetic/collinear model: Chebyshev expansion of degree `degree`,
+                # normalized with the same per-species cutoff resolved above.
                 degree = config["model"].get("atomic_energy_shift_basis_degree", 0)
                 shift, fitted_energies = dataset.get_linear_fit_atomic_energy_magnetic(
-                    degree, m_cut
+                    degree, one_body_m_cut
                 )
             else:
                 # Non-magnetic model: no moment data; element-count regression (degree=0)
