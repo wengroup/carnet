@@ -100,7 +100,10 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
         transform = ConsecutiveAtomType(model.atomic_numbers)
         self.mapping = transform.mapping
 
-        # self.model.eval()
+        # Eval mode: no-op for the current IP backbone (no dropout / BatchNorm /
+        # other train-vs-eval modules), but protects inference against any such
+        # module added later.
+        self.model.eval()
         for p in self.model.parameters():
             p.requires_grad = False
 

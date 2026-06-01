@@ -63,6 +63,12 @@ class CarnetCalculator(Calculator):
         self.model = lit_model.model
         self.model.to(self.device)
 
+        # Eval mode: no-op for the current IP backbone (no dropout / BatchNorm /
+        # other train-vs-eval modules), but protects inference against any such
+        # module added later. Orthogonal to autograd — force computation still
+        # works via `compute_forces` / `compute_forces_stress_single_config`.
+        self.model.eval()
+
         self.r_cut = lit_model.hparams["other_hparams"]["data"]["r_cut"]
 
         if override_atomic_numbers is not None:
