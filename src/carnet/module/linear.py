@@ -507,14 +507,19 @@ class SlicedLinearMap(nn.Module):
             bound = 1 / math.sqrt(fan_in) if fan_in > 0 else 0
             nn.init.uniform_(self.bias_param, -bound, bound)
 
-    def forward(self, input: Tensor) -> Tensor:
+    def forward(self, input: Tensor, atom_type: Tensor | None = None) -> Tensor:
         """
         Args:
             input: tensor of shape (..., Nz, F, T)
+            atom_type: Accepted for a uniform interface with the species-
+                conditioned variants (``SlicedLinearMap2/3/4``); ignored here
+                since this map is species-shared.
 
         Returns:
             tensor of shape (..., Nz, F', T)
         """
+        del atom_type  # uniform interface; species-shared map ignores it
+
         # Expand weights to (T, out_F, in_F)
         W_full = self.weight[self.weight_map]
 

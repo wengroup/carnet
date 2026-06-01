@@ -46,7 +46,7 @@ class InteratomicPotential(nn.Module):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "species_scale",
+        atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
         residual: bool = True,
         # output
@@ -221,7 +221,7 @@ class InteratomicPotentialMagnetic(nn.Module):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "species_scale",
+        atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
         residual: bool = True,
         # output
@@ -423,7 +423,7 @@ class InteratomicPotentialCollinear(nn.Module):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "species_scale",
+        atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
         residual: bool = True,
         # output

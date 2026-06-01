@@ -116,7 +116,7 @@ class LayerBase(nn.Module):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "species_scale",
+        atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
         residual: bool = True,
         layer_index: int = None,
@@ -258,10 +258,9 @@ class LayerBase(nn.Module):
         am = truncate_ghosts(am, n_real)
         atom_type = truncate_ghosts(atom_type, n_real)
 
-        if self.atomic_moment_weight_mode == "species_none":
-            am = self.linear_channel_atomic(am)
-        else:
-            am = self.linear_channel_atomic(am, atom_type)
+        # Mix atomic moments across channel; species_none variants accept and
+        # ignore atom_type via the uniform SlicedLinearMap* interface.
+        am = self.linear_channel_atomic(am, atom_type)
 
         hm = self.hyper_moment(am)
 
@@ -272,10 +271,7 @@ class LayerBase(nn.Module):
             feats_skip = atom_feats_orig[..., : self.residual_size]
             feats_skip = truncate_ghosts(feats_skip, n_real)
             if self.linear_channel_residual is not None:
-                if self.residual_weight_mode == "species_none":
-                    feats_skip = self.linear_channel_residual(feats_skip)
-                else:
-                    feats_skip = self.linear_channel_residual(feats_skip, atom_type)
+                feats_skip = self.linear_channel_residual(feats_skip, atom_type)
             hm[..., : self.residual_size] += feats_skip
 
         return hm
@@ -307,7 +303,7 @@ class Layer(LayerBase):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "species_scale",
+        atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
         residual: bool = True,
         layer_index: int = None,
@@ -420,7 +416,7 @@ class LayerMagnetic(LayerBase):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "species_scale",
+        atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
         residual: bool = True,
         layer_index: int = None,
@@ -545,7 +541,7 @@ class LayerCollinear(LayerBase):
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
         use_linear_channel_residual: bool = True,
-        atomic_moment_weight_mode: str = "species_scale",
+        atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
         residual: bool = True,
         layer_index: int = None,
