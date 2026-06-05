@@ -1,11 +1,11 @@
 """Convertion between ordinary cartesian tensor T and natural tensors X."""
 
-import warnings
-
 import torch
 import torch.nn as nn
 from natt.GHS import get_G_H_S
 from torch import Tensor
+
+from carnet import warnings
 
 
 class Converter(nn.Module):
