@@ -11,8 +11,18 @@ from torch import Tensor
 from torch_geometric.data import InMemoryDataset
 from torch_geometric.data.data import BaseData
 
+from carnet import warnings
 from carnet.data.data import Config
 from carnet.module.radial import ChebyshevBasis
+
+# Clusters and partially-periodic structures carry no stress. To keep batches
+# homogeneous, DatasetIP stores a zero (3, 3) placeholder for them and marks
+# has_stress=False; the placeholder must be filtered out of the stress loss in training.
+_MISSING_STRESS_WARNING = (
+    "Some structures have stress=None (e.g. clusters or partially-periodic systems). "
+    "Storing a dummy zero stress for batching and setting has_stress=False -- these "
+    "structures are filtered out of the stress loss during training."
+)
 
 
 class BaseDataset(InMemoryDataset):
@@ -187,15 +197,16 @@ class DatasetIP(BaseDataset):
             else:
                 pbc = row["pbc"]
 
-            # stress can be 3x3 array, or np.array(None)
+            # stress can be a 3x3 array, or None (e.g. clusters and partially-periodic
+            # structures, which carry no stress). _to_numpy passes None through.
             if "stress" in y:
-                if y["stress"].shape == (3, 3):
-                    has_stress = np.asarray([True])
-                elif y["stress"] is None:
-                    # cannot use `is None` here, since y["stress"] can be a np array
-                    # Create a dummy stress, for batching
+                if y["stress"] is None:
+                    # Create a dummy stress for batching, flag has_stress False.
+                    warnings.warn(_MISSING_STRESS_WARNING)
                     y["stress"] = np.zeros((3, 3))
                     has_stress = np.asarray([False])
+                elif y["stress"].shape == (3, 3):
+                    has_stress = np.asarray([True])
                 else:
                     raise ValueError("Stress should be either a 3x3 array or None.")
                 y["has_stress"] = has_stress
@@ -540,10 +551,14 @@ def _to_numpy(d):
     Convert values to numpy arrays.
 
     The values can be given as dictionary values, and the dictionary can be nested.
+    A ``None`` value is passed through as ``None`` (e.g. a missing stress) rather than
+    being wrapped into a 0-d object array, so callers can test it with ``is None``.
     """
 
     if isinstance(d, dict):
         return {k: _to_numpy(v) for k, v in d.items()}
+    elif d is None:
+        return None
     else:
         return np.asarray(d)
 
