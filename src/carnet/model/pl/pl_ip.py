@@ -30,6 +30,7 @@ from ..force_stress import (
     compute_forces_stress,
     compute_forces_stress_magnetic_forces,
 )
+from .loss import HuberLoss, validate_huber_delta
 
 
 class InteratomicPotentialLitModule(LightningModule):
@@ -68,18 +69,53 @@ class InteratomicPotentialLitModule(LightningModule):
         self.ema_hparams = ema_hparams
         self.ema = EMA(self.model, **self.ema_hparams)
 
+        # Which optional loss terms are active determines both the metrics built
+        # below and (for huber) which per-property `delta` keys are required.
+        self.need_forces = self.loss_hparams.get("forces_ratio", 0.0) > 1e-6
+        self.need_stress = self.loss_hparams.get("stress_ratio", 0.0) > 1e-6
+        self.need_magnetic_forces = (
+            self.loss_hparams.get("magnetic_forces_ratio", 0.0) > 1e-6
+        )
+
+        # A separate loss callable per property so energy, forces, stress, and magnetic
+        # forces can each use their own loss. mse / mae are identical for every property;
+        # for huber, `delta` must be a dict keyed by property, each value either a scalar
+        # or a stepwise schedule `{threshold: [...], delta: [...]}` (see
+        # carnet.model.pl.loss).
         loss_type = self.loss_hparams.get("type", None)
         if loss_type == "mse":
-            self.loss_func = nn.functional.mse_loss
+            fn = nn.functional.mse_loss
+            self.energy_loss_fn = fn
+            self.forces_loss_fn = fn
+            self.stress_loss_fn = fn
+            self.magnetic_forces_loss_fn = fn
         elif loss_type == "mae":
-            self.loss_func = nn.functional.l1_loss
+            fn = nn.functional.l1_loss
+            self.energy_loss_fn = fn
+            self.forces_loss_fn = fn
+            self.stress_loss_fn = fn
+            self.magnetic_forces_loss_fn = fn
         elif loss_type == "huber":
             delta = self.loss_hparams.get("delta", None)
-            if delta is None:
-                raise ValueError(
-                    "Please provide `delta` in loss params for huber loss."
-                )
-            self.loss_func = nn.HuberLoss(delta=delta, reduction="mean")
+            keys = (
+                ["energy"]
+                + (["forces"] if self.need_forces else [])
+                + (["stress"] if self.need_stress else [])
+                + (["magnetic_forces"] if self.need_magnetic_forces else [])
+            )
+            delta = validate_huber_delta(delta, keys)
+            self.energy_loss_fn = HuberLoss(delta["energy"])
+            self.forces_loss_fn = (
+                HuberLoss(delta["forces"]) if self.need_forces else None
+            )
+            self.stress_loss_fn = (
+                HuberLoss(delta["stress"]) if self.need_stress else None
+            )
+            self.magnetic_forces_loss_fn = (
+                HuberLoss(delta["magnetic_forces"])
+                if self.need_magnetic_forces
+                else None
+            )
         else:
             raise ValueError(f"Unknown loss type: {loss_type}")
 
@@ -97,7 +133,6 @@ class InteratomicPotentialLitModule(LightningModule):
             {f"metrics_{mode}": MetricClass() for mode in modes}
         )
 
-        self.need_forces = self.loss_hparams.get("forces_ratio", 0.0) > 1e-6
         if self.need_forces:
             self.forces_metric = nn.ModuleDict(
                 {f"metrics_{mode}": MetricClass() for mode in modes}
@@ -105,7 +140,6 @@ class InteratomicPotentialLitModule(LightningModule):
         else:
             self.forces_metric = None
 
-        self.need_stress = self.loss_hparams.get("stress_ratio", 0.0) > 1e-6
         if self.need_stress:
             self.stress_metric = nn.ModuleDict(
                 {f"metrics_{mode}": MetricClass() for mode in modes}
@@ -113,9 +147,6 @@ class InteratomicPotentialLitModule(LightningModule):
         else:
             self.stress_metric = None
 
-        self.need_magnetic_forces = (
-            self.loss_hparams.get("magnetic_forces_ratio", 0.0) > 1e-6
-        )
         if self.need_magnetic_forces:
             self.magnetic_forces_metric = nn.ModuleDict(
                 {f"metrics_{mode}": MetricClass() for mode in modes}
@@ -380,29 +411,35 @@ class InteratomicPotentialLitModule(LightningModule):
         If we want to treat each structure equally, use `compute_loss_1` instead.
         """
         if self.loss_hparams["normalize"]:
-            e_loss = self.loss_hparams["energy_ratio"] * self.loss_func(
+            e_loss = self.loss_hparams["energy_ratio"] * self.energy_loss_fn(
                 e_pred / num_atoms, e_ref / num_atoms
             )
         else:
-            e_loss = self.loss_hparams["energy_ratio"] * self.loss_func(e_pred, e_ref)
+            e_loss = self.loss_hparams["energy_ratio"] * self.energy_loss_fn(
+                e_pred, e_ref
+            )
 
         loss = e_loss
         losses = {"train/loss_energy": e_loss}
 
         if self.need_forces:
-            f_loss = self.loss_hparams["forces_ratio"] * self.loss_func(f_pred, f_ref)
+            f_loss = self.loss_hparams["forces_ratio"] * self.forces_loss_fn(
+                f_pred, f_ref
+            )
             loss += f_loss
             losses["train/loss_forces"] = f_loss
 
         if self.need_stress:
-            s_loss = self.loss_hparams["stress_ratio"] * self.loss_func(s_pred, s_ref)
+            s_loss = self.loss_hparams["stress_ratio"] * self.stress_loss_fn(
+                s_pred, s_ref
+            )
             loss += s_loss
             losses["train/loss_stress"] = s_loss
 
         if self.need_magnetic_forces:
-            mf_loss = self.loss_hparams["magnetic_forces_ratio"] * self.loss_func(
-                mf_pred, mf_ref
-            )
+            mf_loss = self.loss_hparams[
+                "magnetic_forces_ratio"
+            ] * self.magnetic_forces_loss_fn(mf_pred, mf_ref)
             loss += mf_loss
             losses["train/loss_magnetic_forces"] = mf_loss
 
@@ -435,7 +472,7 @@ class InteratomicPotentialLitModule(LightningModule):
         # e_pred and e_ref are (B,), num_atoms is (B,)
         e_pred = e_pred / num_atoms
         e_ref = e_ref / num_atoms
-        e_loss = self.loss_hparams["energy_ratio"] * self.loss_func(
+        e_loss = self.loss_hparams["energy_ratio"] * self.energy_loss_fn(
             e_pred, e_ref, reduction="mean"
         )
 
@@ -443,7 +480,7 @@ class InteratomicPotentialLitModule(LightningModule):
         K = len(num_atoms)  # batch size
         f_loss = (
             self.loss_hparams["forces_ratio"]
-            * self.loss_func(f_pred / f_norm, f_ref / f_norm, reduction="sum")
+            * self.forces_loss_fn(f_pred / f_norm, f_ref / f_norm, reduction="sum")
             / (3 * K)
         )
 
