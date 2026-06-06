@@ -76,12 +76,6 @@ model:
   m_radial_basis_degree: 2 # number of Chebyshev basis functions = degree + 1
   m_radial_mlp_hidden_layers: 2
 
-  # optional layers
-  use_linear_channel_input: false
-  use_linear_channel_hyper: false
-  residual: true
-  use_linear_channel_residual: true # this is ignored if `residual` is `false`
-
   # How the weight is represented in eq. 6. Options are (z denotes atomic species):
   # `species_none`: W_FF'z = W_FF'; a single shared weight used for all species
   # `species_scale`: W_FF'z = s_F'z * W_FF' * s_Fz; shared weight with
