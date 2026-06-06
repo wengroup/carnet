@@ -90,7 +90,7 @@ model:
   # radial
   radial_mlp_hidden_layers: 2
   radial_basis_degree: 8
-  radial_basis_type: bessel
+  radial_basis_type: chebyshev # `chebyshev` or `bessel`
 
   # optional layers
   use_linear_channel_input: false

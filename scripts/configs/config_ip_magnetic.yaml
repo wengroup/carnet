@@ -88,7 +88,7 @@ model:
   # radial (position)
   radial_mlp_hidden_layers: 2
   radial_basis_degree: 8
-  radial_basis_type: bessel
+  radial_basis_type: chebyshev # `chebyshev` or `bessel`
 
   # magmom radial basis
   # m_cut: magnitude cutoff for the magmom radial basis (cutoff for ||m||).

@@ -39,7 +39,7 @@ class InteratomicPotential(nn.Module):
         max_degree: int = 3,
         # radial
         radial_basis_degree: int = 8,
-        radial_basis_type: str = "bessel",
+        radial_basis_type: str = "chebyshev",
         radial_mlp_hidden_layers: list[int] | int = 2,
         #
         tp_path_mode: str = "full",
@@ -217,7 +217,7 @@ class InteratomicPotentialMagnetic(nn.Module):
         max_degree: int = 3,
         # radial
         radial_basis_degree: int = 8,
-        radial_basis_type: str = "bessel",
+        radial_basis_type: str = "chebyshev",
         radial_mlp_hidden_layers: list[int] | int = 2,
         # magnetic radial
         m_radial_basis_degree: int = 8,
@@ -426,7 +426,7 @@ class InteratomicPotentialCollinear(nn.Module):
         hyper_moment_max_L: int | None = None,
         max_degree: int = 3,
         # radial
-        radial_basis_type: str = "bessel",
+        radial_basis_type: str = "chebyshev",
         radial_basis_degree: int = 8,
         radial_mlp_hidden_layers: list[int] | int = 2,
         # magnetic: 0-D or per-species (max_Z+1,) tensor (indexed by atomic number)

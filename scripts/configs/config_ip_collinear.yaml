@@ -60,7 +60,7 @@ model:
   # radial (position)
   radial_mlp_hidden_layers: 2
   radial_basis_degree: 8
-  radial_basis_type: bessel
+  radial_basis_type: chebyshev # `chebyshev` or `bessel`
 
   # collinear magnetic basis (scalar magnetic moments).
   # m_min/m_max are the lower/upper bounds for Chebyshev normalization of the signed

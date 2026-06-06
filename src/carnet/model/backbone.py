@@ -32,7 +32,7 @@ class BackboneBase(nn.Module):
         atomic_moment_max_L: int = None,
         hyper_moment_max_L: int = None,
         radial_basis_degree: int = 8,
-        radial_basis_type: str = "bessel",
+        radial_basis_type: str = "chebyshev",
     ):
         """
         Args:
@@ -50,7 +50,7 @@ class BackboneBase(nn.Module):
                 recursion. If None, each HyperMoment uses its atomic-moment rank.
             radial_basis_degree: Max degree of the Chebyshev polynomial for the
                 radial basis. Total number of polynomials is radial_basis_degree + 1.
-            radial_basis_type: Type of radial basis ("bessel", etc.).
+            radial_basis_type: Type of radial basis ("chebyshev" or "bessel").
         """
         super().__init__()
         self.F = F
@@ -124,7 +124,7 @@ class Backbone(BackboneBase):
         max_degree: int = 3,
         # radial
         radial_basis_degree: int = 8,
-        radial_basis_type: str = "bessel",
+        radial_basis_type: str = "chebyshev",
         radial_mlp_hidden_layers: list[int] | int = 2,
         #
         tp_path_mode: str = "lite",
@@ -282,7 +282,7 @@ class BackboneMagnetic(BackboneBase):
         max_degree: int = 3,
         # radial
         radial_basis_degree: int = 8,
-        radial_basis_type: str = "bessel",
+        radial_basis_type: str = "chebyshev",
         radial_mlp_hidden_layers: list[int] | int = 2,
         # magnetic radial
         m_radial_basis_degree: int = 8,
@@ -517,7 +517,7 @@ class BackboneCollinear(BackboneBase):
         max_degree: int = 3,
         # radial
         radial_basis_degree: int = 8,
-        radial_basis_type: str = "bessel",
+        radial_basis_type: str = "chebyshev",
         radial_mlp_hidden_layers: list[int] | int = 2,
         #
         tp_path_mode: str = "lite",
