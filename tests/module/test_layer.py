@@ -35,7 +35,7 @@ def test_Layer(config_info):
         num_atom_types=num_atom_types,
         num_average_neigh=1.0,
         radial_output_dim=radial.output_dim,
-        max_out_L=max_out_L,
+        out_max_L=max_out_L,
     )
 
     out = layer(edge_vector, edge_idx, atom_type, x, radial_basis, None)
@@ -82,14 +82,14 @@ def test_LayerMagnetic(config_info):
 
     layer = LayerMagnetic(
         F=F,
-        L1=L1,
-        L2=L2,
-        L3=L3,
+        feature_max_L=L1,
+        polyadics_max_L=L2,
+        atomic_moment_max_L=L3,
         num_atom_types=num_atom_types,
         num_average_neigh=1.0,
         radial_output_dim=radial_pos.output_dim,
         m_radial_output_dim=radial_mag.output_dim,
-        max_out_L=max_out_L,
+        out_max_L=max_out_L,
         layer_index=0,
     )
 
@@ -112,14 +112,14 @@ def test_LayerMagnetic(config_info):
     x_later = torch.randn(Na, 2, F, (3 ** (L1_later + 1) - 1) // 2)
     layer_later = LayerMagnetic(
         F=F,
-        L1=L1_later,
-        L2=L2,
-        L3=L3,
+        feature_max_L=L1_later,
+        polyadics_max_L=L2,
+        atomic_moment_max_L=L3,
         num_atom_types=num_atom_types,
         num_average_neigh=1.0,
         radial_output_dim=radial_pos.output_dim,
         m_radial_output_dim=radial_mag.output_dim,
-        max_out_L=max_out_L,
+        out_max_L=max_out_L,
         layer_index=1,
     )
 

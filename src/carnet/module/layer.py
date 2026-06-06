@@ -19,6 +19,7 @@ from .linear import (
     SlicedLinearMap3,
     SlicedLinearMap4,
 )
+from .rank_defaults import resolve_atomic_moment_rank_default
 
 
 def _parse_weight_mode(mode: str) -> tuple[str, int | None]:
@@ -101,14 +102,15 @@ class LayerBase(nn.Module):
     def __init__(
         self,
         F: int,
-        L1: int,
-        L2: int,
-        L3: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
+        atomic_moment_max_L: int | None,
         num_atom_types: int,
         num_average_neigh: float,
         radial_output_dim: int,
         radial_mlp_hidden_layers: int | list[int] = 2,
-        max_out_L: int = None,
+        out_max_L: int | None = None,
+        hyper_moment_max_L: int | None = None,
         max_degree: int = 3,
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
@@ -126,15 +128,19 @@ class LayerBase(nn.Module):
         """
         Args:
             F: Channel dimension.
-            L1: Max rank of the input feature tensor.
-            L2: Max rank for the polyadics.
-            L3: Max rank for the atomic moment tensor product.
+            feature_max_L: Max rank of the input atom feature tensor.
+            polyadics_max_L: Max rank of the edge polyadic tensor.
+            atomic_moment_max_L: Requested max rank of the atomic moment tensor
+                product. If None, set to max(feature_max_L, polyadics_max_L).
             num_atom_types: Number of distinct atom types.
             num_average_neigh: Average number of neighbours (for normalisation).
             radial_output_dim: Output dimension of the precomputed radial basis.
             radial_mlp_hidden_layers: Hidden-layer sizes for the radial MLP.
                 If int, that many hidden layers of size F are used.
-            max_out_L: Max rank for the output feature tensor. Defaults to L3.
+            out_max_L: Max rank for the output feature tensor. If None, set to
+                the resolved atomic-moment rank.
+            hyper_moment_max_L: Max intermediate rank in the HyperMoment
+                recursion. If None, HyperMoment uses the atomic-moment rank.
             max_degree: Max correlation degree for the hyper moment.
             tp_path_mode: Path-selection strategy for tensor products.
             tp_path_polar_only: Restrict tensor-product paths to polar-only coupling.
@@ -169,14 +175,16 @@ class LayerBase(nn.Module):
         super().__init__()
 
         self.F = F
-        self.L1 = L1
-        self.L2 = L2
-        self.L3 = L3
+        self.feature_max_L = feature_max_L
+        self.polyadics_max_L = polyadics_max_L
+        self.atomic_moment_max_L = resolve_atomic_moment_rank_default(
+            feature_max_L, polyadics_max_L, atomic_moment_max_L
+        )
         self.num_atom_types = num_atom_types
         self.num_average_neigh = num_average_neigh
         self.radial_output_dim = radial_output_dim
         self.radial_mlp_hidden_layers = radial_mlp_hidden_layers
-        self.max_out_L = L3 if max_out_L is None else max_out_L
+        self.out_max_L = self.atomic_moment_max_L if out_max_L is None else out_max_L
         self.max_degree = max_degree
         self.residual = residual
         self.atomic_moment_weight_mode = atomic_moment_weight_mode
@@ -190,7 +198,7 @@ class LayerBase(nn.Module):
 
         if use_linear_channel_input:
             self.linear_channel_input = SlicedLinearMap(
-                F, F, [3**l for l in range(L1 + 1)], bias=True
+                F, F, [3**l for l in range(self.feature_max_L + 1)], bias=True
             )
         else:
             self.register_buffer("linear_channel_input", None)
@@ -198,14 +206,15 @@ class LayerBase(nn.Module):
         self.linear_channel_atomic = _build_weight_module(
             atomic_moment_weight_mode,
             F=F,
-            slice_sizes=[3**l for l in range(L3 + 1)],
+            slice_sizes=[3**l for l in range(self.atomic_moment_max_L + 1)],
             num_atom_types=num_atom_types,
         )
 
         self.hyper_moment = HyperMoment(
             F=F,
-            L=L3,
-            max_out_L=self.max_out_L,
+            atomic_moment_max_L=self.atomic_moment_max_L,
+            out_max_L=self.out_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
             max_degree=max_degree,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
@@ -218,13 +227,13 @@ class LayerBase(nn.Module):
 
         if use_linear_channel_hyper:
             self.linear_channel_hyper = SlicedLinearMap(
-                F, F, [3**l for l in range(self.max_out_L + 1)], bias=True
+                F, F, [3**l for l in range(self.out_max_L + 1)], bias=True
             )
         else:
             self.register_buffer("linear_channel_hyper", None)
 
         if self.residual:
-            min_L = min(self.max_out_L, self.L1)
+            min_L = min(self.out_max_L, self.feature_max_L)
             self.residual_size = (3 ** (min_L + 1) - 1) // 2
             if use_linear_channel_residual:
                 self.linear_channel_residual = _build_weight_module(
@@ -299,14 +308,15 @@ class Layer(LayerBase):
     def __init__(
         self,
         F: int,
-        L1: int,
-        L2: int,
-        L3: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
+        atomic_moment_max_L: int | None,
         num_atom_types: int,
         num_average_neigh: float,
         radial_output_dim: int,
         radial_mlp_hidden_layers: int | list[int] = 2,
-        max_out_L: int = None,
+        out_max_L: int | None = None,
+        hyper_moment_max_L: int | None = None,
         max_degree: int = 3,
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
@@ -324,14 +334,15 @@ class Layer(LayerBase):
         Nz = 1 if z2_sym_mode == "none" else 2
         super().__init__(
             F=F,
-            L1=L1,
-            L2=L2,
-            L3=L3,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
+            atomic_moment_max_L=atomic_moment_max_L,
             num_atom_types=num_atom_types,
             num_average_neigh=num_average_neigh,
             radial_output_dim=radial_output_dim,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
-            max_out_L=max_out_L,
+            out_max_L=out_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
             max_degree=max_degree,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
@@ -349,9 +360,9 @@ class Layer(LayerBase):
         self.z2_sym_mode = z2_sym_mode
         self.atomic_moment = AtomicMoment(
             F=self.F,
-            L1=self.L1,
-            L2=self.L2,
-            L3=self.L3,
+            L1=self.feature_max_L,
+            L2=self.polyadics_max_L,
+            L3=self.atomic_moment_max_L,
             num_atom_types=self.num_atom_types,
             num_average_neigh=self.num_average_neigh,
             radial_output_dim=self.radial_output_dim,
@@ -412,16 +423,17 @@ class LayerMagnetic(LayerBase):
     def __init__(
         self,
         F: int,
-        L1: int,
-        L2: int,
-        L3: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
+        atomic_moment_max_L: int | None,
         num_atom_types: int,
         num_average_neigh: float,
         radial_output_dim: int,
         m_radial_output_dim: int,
         radial_mlp_hidden_layers: int | list[int] = 2,
         m_radial_mlp_hidden_layers: int | list[int] = 2,
-        max_out_L: int = None,
+        out_max_L: int | None = None,
+        hyper_moment_max_L: int | None = None,
         max_degree: int = 3,
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
@@ -442,14 +454,15 @@ class LayerMagnetic(LayerBase):
         """
         super().__init__(
             F=F,
-            L1=L1,
-            L2=L2,
-            L3=L3,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
+            atomic_moment_max_L=atomic_moment_max_L,
             num_atom_types=num_atom_types,
             num_average_neigh=num_average_neigh,
             radial_output_dim=radial_output_dim,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
-            max_out_L=max_out_L,
+            out_max_L=out_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
             max_degree=max_degree,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
@@ -469,9 +482,9 @@ class LayerMagnetic(LayerBase):
         )
         self.atomic_moment = AMClass(
             F=self.F,
-            L1=self.L1,
-            L2=self.L2,
-            L3=self.L3,
+            L1=self.feature_max_L,
+            L2=self.polyadics_max_L,
+            L3=self.atomic_moment_max_L,
             num_atom_types=self.num_atom_types,
             num_average_neigh=self.num_average_neigh,
             radial_output_dim=self.radial_output_dim,
@@ -539,16 +552,17 @@ class LayerCollinear(LayerBase):
     def __init__(
         self,
         F: int,
-        L1: int,
-        L2: int,
-        L3: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
+        atomic_moment_max_L: int | None,
         num_atom_types: int,
         num_average_neigh: float,
         radial_output_dim: int,
         m_radial_output_dim: int,
         radial_mlp_hidden_layers: int | list[int] = 2,
         m_radial_mlp_hidden_layers: int | list[int] = 2,
-        max_out_L: int = None,
+        out_max_L: int | None = None,
+        hyper_moment_max_L: int | None = None,
         max_degree: int = 3,
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
@@ -570,14 +584,15 @@ class LayerCollinear(LayerBase):
         """
         super().__init__(
             F=F,
-            L1=L1,
-            L2=L2,
-            L3=L3,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
+            atomic_moment_max_L=atomic_moment_max_L,
             num_atom_types=num_atom_types,
             num_average_neigh=num_average_neigh,
             radial_output_dim=radial_output_dim,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
-            max_out_L=max_out_L,
+            out_max_L=out_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
             max_degree=max_degree,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
@@ -594,9 +609,9 @@ class LayerCollinear(LayerBase):
         )
         self.atomic_moment = AtomicMomentCollinear(
             F=self.F,
-            L1=self.L1,
-            L2=self.L2,
-            L3=self.L3,
+            L1=self.feature_max_L,
+            L2=self.polyadics_max_L,
+            L3=self.atomic_moment_max_L,
             num_atom_types=self.num_atom_types,
             num_average_neigh=self.num_average_neigh,
             radial_output_dim=self.radial_output_dim,

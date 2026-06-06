@@ -4,6 +4,10 @@ from torch import Tensor, nn
 
 from .linear import SlicedLinearCombination, SlicedLinearCombination2
 from .product import TensorProduct
+from .rank_defaults import (
+    get_hyper_moment_iteration_ranks,
+    resolve_hyper_moment_rank_default,
+)
 
 
 class HyperMoment(nn.Module):
@@ -29,9 +33,12 @@ class HyperMoment(nn.Module):
 
     Args:
         F: Channel dimension.
-        L: Max rank of the atomic moment feature tensor.
-        max_out_L: Max rank for the output hyper moment feature tensor.
-            If None, set to L.
+        atomic_moment_max_L: Max rank of the atomic moment feature tensor M.
+        hyper_moment_max_L: Max rank for the intermediate recursion tensors
+            H^2, ..., H^{max_degree - 1} (not the final output). If None, set to
+            atomic_moment_max_L.
+        out_max_L: Max rank for the final output hyper moment feature tensor.
+            If None, set to atomic_moment_max_L.
         max_degree: Max correlation degree of the hyper moment feature tensor.
         tp_path_mode: Path-selection strategy for the tensor products.
         tp_path_polar_only: Restrict coupling paths to polar-only.
@@ -50,8 +57,9 @@ class HyperMoment(nn.Module):
     def __init__(
         self,
         F: int,
-        L: int,
-        max_out_L: int = None,
+        atomic_moment_max_L: int,
+        hyper_moment_max_L: int | None = None,
+        out_max_L: int | None = None,
         max_degree: int = 3,
         tp_path_mode: str = "lite",
         tp_path_polar_only: bool = False,
@@ -78,42 +86,33 @@ class HyperMoment(nn.Module):
         self.hyper_path_weight_mode = hyper_path_weight_mode
         self.hyper_degree_weight_mode = hyper_degree_weight_mode
 
-        if max_out_L is None:
-            max_out_L = L
-        else:
-            if not max_out_L <= L:
-                raise ValueError(f"Expect max_out_L <= L, got {max_out_L} > {L}.")
+        hyper_moment_max_L, out_max_L = resolve_hyper_moment_rank_default(
+            atomic_moment_max_L, hyper_moment_max_L, out_max_L
+        )
 
         self.F = F
-        self.L = L
-        self.max_out_L = max_out_L
+        self.atomic_moment_max_L = atomic_moment_max_L
+        self.hyper_moment_max_L = hyper_moment_max_L
+        self.out_max_L = out_max_L
         self.max_degree = max_degree
         self.tp_path_mode = tp_path_mode
 
-        # Iterative tensor products to evaluate H^1, H^2, ..., H^{max_degree}
-        # H^1 = x_L
-        # H^2 = H^1 \otimes x_L
-        # H^3 = H^2 \otimes x_L
-        # ...
-        # H^{max_degree} = H^{max_degree-1} \otimes x_L
-        # So, in total there will be max_degree-1 tensor products to be evaluated.
-        # For each tensor product, H^i = H^{i-1} \otimes x_L, it is chosen that the
-        # maximum rank of the natural tensors in H^i is L. However, this is not the
-        # case for the final output hyper moment tensor, H^{max_degree}, where the
-        # maximum rank of the natural tensors is set to max_out_L.
-        #
+        # Iterative tensor products to evaluate H^1, H^2, ..., H^{max_degree}:
+        # H^1 = M and H^v = H^{v-1} \otimes M. The rank of each product is planned
+        # by get_hyper_moment_iteration_ranks (requested ranks clamped to the rank
+        # ceiling); here we just build one TensorProduct per spec.
         self.tp = nn.ModuleList()
+        iteration_ranks = get_hyper_moment_iteration_ranks(
+            atomic_moment_max_L, hyper_moment_max_L, out_max_L, max_degree
+        )
         for i in range(1, max_degree):
-            if i == max_degree - 1:
-                out_L = max_out_L
-            else:
-                out_L = L
+            L1, L2, L3 = iteration_ranks[i - 1]
             self.tp.append(
                 TensorProduct(
                     F,
-                    L,
-                    L,
-                    out_L,
+                    L1,
+                    L2,
+                    L3,
                     Nz=Nz,
                     normalize="unity",
                     path_mode=tp_path_mode,
@@ -126,7 +125,7 @@ class HyperMoment(nn.Module):
 
         # Linear combination of different degree
         # H = \sum_d w_d H^d
-        degree_slice_sizes = [3**l for l in range(self.max_out_L + 1)]
+        degree_slice_sizes = [3**l for l in range(self.out_max_L + 1)]
         if max_degree <= 1:
             self.register_buffer("linear_degree", None)
         elif self.hyper_degree_weight_mode == "species_full":
@@ -139,14 +138,14 @@ class HyperMoment(nn.Module):
             )
 
         # Precompute the number of tensor components to keep in the output
-        self.size = int((3 ** (self.max_out_L + 1) - 1) // 2)
+        self.size = int((3 ** (self.out_max_L + 1) - 1) // 2)
 
     def forward(self, x: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
             x: Atomic moment tensors. Shape (..., Nz, F, T), where Nz is the
                 Z2 symmetry sector dim, F is the number of features,
-                and T=(3**(L+1)-1)/2 is the tensor dim.
+                and T=(3**(atomic_moment_max_L+1)-1)/2 is the tensor dim.
             atom_type: Consecutive species indices. Shape (n_atoms,). Required
                 (pass it even in "species_none" mode, where it is ignored);
                 this keeps the species-full path from silently mis-indexing a
@@ -154,9 +153,11 @@ class HyperMoment(nn.Module):
 
         Returns:
             Hyper moments. Shape (n_atoms, Nz, F, T'), where T' is the number of tensor
-            components, determined by max_out_L.
+            components, determined by out_max_L.
         """
-        assert x.shape[-1] == (3 ** (self.L + 1) - 1) // 2, "Invalid input shape."
+        assert x.shape[-1] == (3 ** (self.atomic_moment_max_L + 1) - 1) // 2, (
+            "Invalid input shape."
+        )
 
         # Essentially, there is no hyper moment if max_degree is 1 or less.
         if self.max_degree <= 1:

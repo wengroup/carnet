@@ -49,7 +49,8 @@ from torch import Tensor, nn
 
 from carnet.core.generate_H import load_H_tensor_and_rule
 from carnet.module.linear import LinearCombination, LinearCombination2
-from carnet.module.utils import BufferList, check_rank, get_paths
+from carnet.module.rank_defaults import check_rank
+from carnet.module.utils import BufferList, get_paths
 
 
 class _TensorProductBase(nn.Module):

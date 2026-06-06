@@ -15,7 +15,6 @@ from .product import (
     TensorProductWeighted3,
 )
 from .scatter import scatter
-from .utils import check_rank
 
 
 class AtomicMoment(nn.Module):
@@ -62,7 +61,6 @@ class AtomicMoment(nn.Module):
         self.F = F
         self.L1 = L1
         self.L2 = L2
-        self.L3 = check_rank(L1, L2, L3)
         self.num_atom_types = num_atom_types
         self.num_average_neigh = num_average_neigh
         self.tp_path_mode = tp_path_mode
@@ -549,7 +547,6 @@ class AtomicMomentCollinear(nn.Module):
         self.F = F
         self.L1 = L1
         self.L2 = L2
-        self.L3 = check_rank(L1, L2, L3)
         self.num_atom_types = num_atom_types
         self.num_average_neigh = num_average_neigh
         self.tp_path_mode = tp_path_mode

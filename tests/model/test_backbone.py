@@ -24,12 +24,13 @@ class TestBackbone:
 
         module = Backbone(
             F=F,
-            max_L=max_L,
+            feature_max_L=max_L,
+            polyadics_max_L=max_L,
             num_atom_types=num_atom_types,
             r_cut=torch.tensor(5.0),
             num_layers=num_layers,
             num_average_neigh=1.0,
-            max_out_L=max_out_L,
+            final_output_max_L=max_out_L,
         )
 
         out = module(
@@ -98,6 +99,38 @@ class TestBackbone:
         out = out[0]
         assert out.shape == (total_num_atoms, 1, F, 1)
 
+    def test_asymmetric_feature_polyadics_ranks(self, batched_config_info):
+        """feature_max_L and polyadics_max_L may differ (the rank-control split).
+
+        Features propagate at feature_max_L while edge polyadics use the (higher)
+        polyadics_max_L; the atomic moment combines them. Guards the split wiring
+        end-to-end.
+        """
+        (
+            coords,
+            atom_type,
+            edge_vector,
+            edge_idx,
+            num_atoms,
+            num_atom_types,
+        ) = batched_config_info
+        total_num_atoms = num_atoms.sum()
+
+        F = 4
+        module = Backbone(
+            F=F,
+            feature_max_L=1,
+            polyadics_max_L=3,
+            num_atom_types=num_atom_types,
+            r_cut=torch.tensor(5.0),
+            num_layers=2,
+            num_average_neigh=1.0,
+            final_output_max_L=1,
+        )
+        out = module(edge_vector, edge_idx, atom_type, num_atoms, scalar_only=False)[0]
+        T_out = (3 ** (1 + 1) - 1) // 2
+        assert out.shape == (total_num_atoms, 1, F, T_out)
+
     def test_parity_output_shape(self, batched_config_info):
         """z2_sym_mode='parity' (Nz=2): output shape has two sectors."""
         (
@@ -118,12 +151,13 @@ class TestBackbone:
 
         module = Backbone(
             F=F,
-            max_L=max_L,
+            feature_max_L=max_L,
+            polyadics_max_L=max_L,
             num_atom_types=num_atom_types,
             r_cut=torch.tensor(5.0),
             num_layers=num_layers,
             num_average_neigh=1.0,
-            max_out_L=max_out_L,
+            final_output_max_L=max_out_L,
             z2_sym_mode="parity",
         )
 
@@ -166,7 +200,8 @@ class TestBackbone:
 
         module = Backbone(
             F=F,
-            max_L=max_L,
+            feature_max_L=max_L,
+            polyadics_max_L=max_L,
             num_atom_types=num_atom_types,
             r_cut=torch.tensor(5.0),
             num_layers=num_layers,
@@ -209,7 +244,8 @@ class TestBackbone:
 
         module = Backbone(
             F=4,
-            max_L=2,
+            feature_max_L=2,
+            polyadics_max_L=2,
             num_atom_types=num_atom_types,
             r_cut=torch.tensor(5.0),
             num_layers=2,
@@ -252,13 +288,14 @@ class TestBackboneMagnetic:
 
         module = BackboneMagnetic(
             F=F,
-            max_L=max_L,
+            feature_max_L=max_L,
+            polyadics_max_L=max_L,
             num_atom_types=num_atom_types,
             r_cut=torch.tensor(5.0),
             num_layers=num_layers,
             num_average_neigh=1.0,
             m_cut=torch.tensor(3.0),
-            max_out_L=max_out_L,
+            final_output_max_L=max_out_L,
         )
 
         torch.manual_seed(0)
@@ -313,7 +350,8 @@ class TestBackboneMagnetic:
 
         module = BackboneMagnetic(
             F=4,
-            max_L=2,
+            feature_max_L=2,
+            polyadics_max_L=2,
             num_atom_types=num_atom_types,
             r_cut=torch.tensor(5.0),
             num_layers=2,
@@ -371,7 +409,8 @@ class TestBackboneMagnetic:
 
         module = BackboneMagnetic(
             F=F,
-            max_L=max_L,
+            feature_max_L=max_L,
+            polyadics_max_L=max_L,
             num_atom_types=num_atom_types,
             r_cut=torch.tensor(5.0),
             num_layers=num_layers,
@@ -422,7 +461,8 @@ class TestBackboneMagnetic:
 
         module = BackboneMagnetic(
             F=4,
-            max_L=2,
+            feature_max_L=2,
+            polyadics_max_L=2,
             num_atom_types=num_atom_types,
             r_cut=torch.tensor(5.0),
             num_layers=2,

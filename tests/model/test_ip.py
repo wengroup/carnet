@@ -11,7 +11,8 @@ from carnet.model.ip import (
 def _make_magnetic_model_kwargs(num_atom_types):
     return dict(
         F=4,
-        max_L=1,
+        feature_max_L=1,
+        polyadics_max_L=1,
         num_atom_types=num_atom_types,
         r_cut=5.0,
         num_layers=1,
@@ -132,7 +133,8 @@ def test_InteratomicPotentialMagnetic_per_species_m_cut(batched_config_info):
 def _make_collinear_model_kwargs(num_atom_types):
     return dict(
         F=4,
-        max_L=1,
+        feature_max_L=1,
+        polyadics_max_L=1,
         num_atom_types=num_atom_types,
         r_cut=5.0,
         num_layers=1,
@@ -258,7 +260,8 @@ def test_InteratomicPotential(batched_config_info):
 
     model = InteratomicPotential(
         F=F,
-        max_L=max_L,
+        feature_max_L=max_L,
+        polyadics_max_L=max_L,
         num_atom_types=num_atom_types,
         r_cut=5.0,
         num_layers=2,

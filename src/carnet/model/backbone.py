@@ -8,6 +8,7 @@ from torch import Tensor, nn
 from carnet.core.unit_vector import Polyadics
 from carnet.module.layer import Layer, LayerCollinear, LayerMagnetic
 from carnet.module.radial import ChebyshevBasis, MagneticCollinearBasis, RadialBasis
+from carnet.module.rank_defaults import resolve_backbone_rank_default
 
 
 class BackboneBase(nn.Module):
@@ -22,34 +23,47 @@ class BackboneBase(nn.Module):
     def __init__(
         self,
         F: int,
-        max_L: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
         num_atom_types: int,
         r_cut: Tensor,
         num_layers: int,
-        max_out_L: int = None,
+        final_output_max_L: int = None,
+        atomic_moment_max_L: int = None,
+        hyper_moment_max_L: int = None,
         radial_basis_degree: int = 8,
         radial_basis_type: str = "bessel",
     ):
         """
         Args:
             F: Channel dimension.
-            max_L: Max rank of the feature tensor.
+            feature_max_L: Max rank of hidden features propagated between layers.
+            polyadics_max_L: Max rank of the edge polyadics.
             num_atom_types: Number of atom types.
             r_cut: 0-D cutoff tensor for the radial basis.
             num_layers: Number of interaction layers.
-            max_out_L: Max rank for the output feature tensor in the last layer.
-                If None, set to max_L.
+            final_output_max_L: Max rank for the output feature tensor in the
+                last layer. If None, set to feature_max_L.
+            atomic_moment_max_L: Requested max rank of the atomic moment tensor
+                product. If None, each layer uses max(feature, polyadics).
+            hyper_moment_max_L: Max intermediate rank in the HyperMoment
+                recursion. If None, each HyperMoment uses its atomic-moment rank.
             radial_basis_degree: Max degree of the Chebyshev polynomial for the
                 radial basis. Total number of polynomials is radial_basis_degree + 1.
             radial_basis_type: Type of radial basis ("bessel", etc.).
         """
         super().__init__()
         self.F = F
-        self.max_L = max_L
+        self.feature_max_L = feature_max_L
+        self.polyadics_max_L = polyadics_max_L
         self.num_atom_types = num_atom_types
         self.register_buffer("r_cut", r_cut)
         self.num_layers = num_layers
-        self.max_out_L = max_L if max_out_L is None else max_out_L
+        self.final_output_max_L = resolve_backbone_rank_default(
+            feature_max_L, final_output_max_L
+        )
+        self.atomic_moment_max_L = atomic_moment_max_L
+        self.hyper_moment_max_L = hyper_moment_max_L
 
         # Radial basis for interatomic distances
         self.radial_module = RadialBasis(
@@ -79,7 +93,7 @@ class BackboneBase(nn.Module):
         """Slice atom_feats to the desired output ranks."""
         if scalar_only:
             return atom_feats[..., 0:1]
-        return atom_feats[..., : (3 ** (self.max_out_L + 1) - 1) // 2]
+        return atom_feats[..., : (3 ** (self.final_output_max_L + 1) - 1) // 2]
 
 
 class Backbone(BackboneBase):
@@ -97,13 +111,16 @@ class Backbone(BackboneBase):
     def __init__(
         self,
         F: int,
-        max_L: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
         num_atom_types: int,
         r_cut: Tensor,
         num_layers: int,
         num_average_neigh: float,
         # angular
-        max_out_L: int = None,
+        final_output_max_L: int = None,
+        atomic_moment_max_L: int = None,
+        hyper_moment_max_L: int = None,
         max_degree: int = 3,
         # radial
         radial_basis_degree: int = 8,
@@ -126,34 +143,40 @@ class Backbone(BackboneBase):
     ):
         super().__init__(
             F=F,
-            max_L=max_L,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
             num_atom_types=num_atom_types,
             r_cut=r_cut,
             num_layers=num_layers,
-            max_out_L=max_out_L,
+            final_output_max_L=final_output_max_L,
+            atomic_moment_max_L=atomic_moment_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
             radial_basis_degree=radial_basis_degree,
             radial_basis_type=radial_basis_type,
         )
         self.z2_sym_mode = z2_sym_mode
 
-        self.polyadics_module = Polyadics(max_L, normalize="unity")
+        self.polyadics_module = Polyadics(polyadics_max_L, normalize="unity")
 
-        # First layer has scalar-only input (L1=0); last layer targets max_out_L.
+        # First layer has scalar-only input (feature_max_L=0); last layer targets final_output_max_L.
         self.layers = nn.ModuleList()
         for i in range(num_layers):
-            L1 = 0 if i == 0 else max_L
-            out_L = self.max_out_L if i == num_layers - 1 else max_L
+            feat_max_L = 0 if i == 0 else feature_max_L
+            out_max_L = (
+                self.final_output_max_L if i == num_layers - 1 else feature_max_L
+            )
             self.layers.append(
                 Layer(
                     F=F,
-                    L1=L1,
-                    L2=max_L,
-                    L3=max_L,
+                    feature_max_L=feat_max_L,
+                    polyadics_max_L=polyadics_max_L,
+                    atomic_moment_max_L=atomic_moment_max_L,
                     num_atom_types=num_atom_types,
                     num_average_neigh=num_average_neigh,
                     radial_output_dim=self.radial_module.output_dim,
                     radial_mlp_hidden_layers=radial_mlp_hidden_layers,
-                    max_out_L=out_L,
+                    out_max_L=out_max_L,
+                    hyper_moment_max_L=hyper_moment_max_L,
                     max_degree=max_degree,
                     tp_path_mode=tp_path_mode,
                     tp_path_polar_only=tp_path_polar_only,
@@ -196,7 +219,7 @@ class Backbone(BackboneBase):
         Returns:
             List of atom-feature tensors. Shape of each: (..., Nz, F, T') where
             Nz=1 for z2_sym_mode="none", Nz=2 for "parity", and
-            T' = (3^(max_out_L+1) - 1) / 2 (or 1 if scalar_only).
+            T' = (3^(final_output_max_L+1) - 1) / 2 (or 1 if scalar_only).
         """
         Nz = 1 if self.z2_sym_mode == "none" else 2
         atom_feats = self._embed_atoms(atom_type, Nz)
@@ -245,14 +268,17 @@ class BackboneMagnetic(BackboneBase):
     def __init__(
         self,
         F: int,
-        max_L: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
         num_atom_types: int,
         r_cut: Tensor,
         num_layers: int,
         num_average_neigh: float,
         m_cut: Tensor,
         # angular
-        max_out_L: int = None,
+        final_output_max_L: int = None,
+        atomic_moment_max_L: int = None,
+        hyper_moment_max_L: int = None,
         max_degree: int = 3,
         # radial
         radial_basis_degree: int = 8,
@@ -278,11 +304,14 @@ class BackboneMagnetic(BackboneBase):
     ):
         super().__init__(
             F=F,
-            max_L=max_L,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
             num_atom_types=num_atom_types,
             r_cut=r_cut,
             num_layers=num_layers,
-            max_out_L=max_out_L,
+            final_output_max_L=final_output_max_L,
+            atomic_moment_max_L=atomic_moment_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
             radial_basis_degree=radial_basis_degree,
             radial_basis_type=radial_basis_type,
         )
@@ -305,9 +334,9 @@ class BackboneMagnetic(BackboneBase):
             self.magmom_scale = None
 
         # Position polyadics are time-even (no even/odd split)
-        self.polyadics_module = Polyadics(max_L, normalize="unity")
+        self.polyadics_module = Polyadics(polyadics_max_L, normalize="unity")
         # Magmom polyadics have even/odd split
-        self.magmom_polyadics_module = Polyadics(max_L, normalize="unity")
+        self.magmom_polyadics_module = Polyadics(polyadics_max_L, normalize="unity")
 
         # Chebyshev is the only viable basis for the magmom magnitude radial encoder:
         # sinc-based bases (Bessel) have a 0/0 singularity in their gradient at r=0
@@ -317,24 +346,27 @@ class BackboneMagnetic(BackboneBase):
             degree=m_radial_basis_degree, r_max=m_cut
         )
 
-        # First layer has scalar-only input (L1=0); last layer targets max_out_L.
+        # First layer has scalar-only input (feature_max_L=0); last layer targets final_output_max_L.
         self.layers = nn.ModuleList()
         for i in range(num_layers):
-            L1 = 0 if i == 0 else max_L
-            out_L = self.max_out_L if i == num_layers - 1 else max_L
+            feat_max_L = 0 if i == 0 else feature_max_L
+            out_max_L = (
+                self.final_output_max_L if i == num_layers - 1 else feature_max_L
+            )
             self.layers.append(
                 LayerMagnetic(
                     F=F,
-                    L1=L1,
-                    L2=max_L,
-                    L3=max_L,
+                    feature_max_L=feat_max_L,
+                    polyadics_max_L=polyadics_max_L,
+                    atomic_moment_max_L=atomic_moment_max_L,
                     num_atom_types=num_atom_types,
                     num_average_neigh=num_average_neigh,
                     radial_output_dim=self.radial_module.output_dim,
                     m_radial_output_dim=self.magmom_radial_module.output_dim,
                     radial_mlp_hidden_layers=radial_mlp_hidden_layers,
                     m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
-                    max_out_L=out_L,
+                    out_max_L=out_max_L,
+                    hyper_moment_max_L=hyper_moment_max_L,
                     max_degree=max_degree,
                     tp_path_mode=tp_path_mode,
                     tp_path_polar_only=tp_path_polar_only,
@@ -380,7 +412,7 @@ class BackboneMagnetic(BackboneBase):
 
         Returns:
             List of atom-feature tensors. Shape of each: (..., 2, F, T') where
-            T' = (3^(max_out_L+1) - 1) / 2 (or 1 if scalar_only).
+            T' = (3^(final_output_max_L+1) - 1) / 2 (or 1 if scalar_only).
         """
         # Nz=2: sector 0 = time-even embedding, sector 1 = 0
         atom_feats = self._embed_atoms(atom_type, Nz=2)
@@ -468,7 +500,8 @@ class BackboneCollinear(BackboneBase):
     def __init__(
         self,
         F: int,
-        max_L: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
         num_atom_types: int,
         r_cut: Tensor,
         num_layers: int,
@@ -478,7 +511,9 @@ class BackboneCollinear(BackboneBase):
         m_radial_basis_degree: int = 2,
         m_radial_mlp_hidden_layers: list[int] | int = 2,
         # angular
-        max_out_L: int = None,
+        final_output_max_L: int = None,
+        atomic_moment_max_L: int = None,
+        hyper_moment_max_L: int = None,
         max_degree: int = 3,
         # radial
         radial_basis_degree: int = 8,
@@ -499,16 +534,19 @@ class BackboneCollinear(BackboneBase):
     ):
         super().__init__(
             F=F,
-            max_L=max_L,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
             num_atom_types=num_atom_types,
             r_cut=r_cut,
             num_layers=num_layers,
-            max_out_L=max_out_L,
+            final_output_max_L=final_output_max_L,
+            atomic_moment_max_L=atomic_moment_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
             radial_basis_degree=radial_basis_degree,
             radial_basis_type=radial_basis_type,
         )
 
-        self.polyadics_module = Polyadics(max_L, normalize="unity")
+        self.polyadics_module = Polyadics(polyadics_max_L, normalize="unity")
 
         self.magnetic_module = MagneticCollinearBasis(
             radial_basis_degree=m_radial_basis_degree,
@@ -519,21 +557,24 @@ class BackboneCollinear(BackboneBase):
 
         self.layers = nn.ModuleList()
         for i in range(num_layers):
-            L1 = 0 if i == 0 else max_L
-            out_L = self.max_out_L if i == num_layers - 1 else max_L
+            feat_max_L = 0 if i == 0 else feature_max_L
+            out_max_L = (
+                self.final_output_max_L if i == num_layers - 1 else feature_max_L
+            )
             self.layers.append(
                 LayerCollinear(
                     F=F,
-                    L1=L1,
-                    L2=max_L,
-                    L3=max_L,
+                    feature_max_L=feat_max_L,
+                    polyadics_max_L=polyadics_max_L,
+                    atomic_moment_max_L=atomic_moment_max_L,
                     num_atom_types=num_atom_types,
                     num_average_neigh=num_average_neigh,
                     radial_output_dim=self.radial_module.output_dim,
                     m_radial_output_dim=self.magnetic_module.output_dim,
                     radial_mlp_hidden_layers=radial_mlp_hidden_layers,
                     m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
-                    max_out_L=out_L,
+                    out_max_L=out_max_L,
+                    hyper_moment_max_L=hyper_moment_max_L,
                     max_degree=max_degree,
                     tp_path_mode=tp_path_mode,
                     tp_path_polar_only=tp_path_polar_only,
@@ -579,7 +620,7 @@ class BackboneCollinear(BackboneBase):
 
         Returns:
             List of atom-feature tensors. Shape of each: (Na, 1, F, T') where
-            T' = (3^(max_out_L+1) - 1) / 2 (or 1 if scalar_only).
+            T' = (3^(final_output_max_L+1) - 1) / 2 (or 1 if scalar_only).
         """
         atom_feats = self._embed_atoms(atom_type, Nz=1)
 

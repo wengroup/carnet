@@ -14,7 +14,7 @@ def test_HyperMoment(config_info):
     max_out_L = 4
     x = create_feature_tensors(num_atoms, F, L)
 
-    hm = HyperMoment(F, L, max_out_L)
+    hm = HyperMoment(F, atomic_moment_max_L=L, out_max_L=max_out_L)
     out = hm(x, atom_type)
 
     # Check the total shape; Nz=1 for mode="none"
@@ -44,8 +44,8 @@ def test_HyperMoment_species_full(config_info):
 
     hm = HyperMoment(
         F,
-        L,
-        max_out_L,
+        atomic_moment_max_L=L,
+        out_max_L=max_out_L,
         num_atom_types=num_atom_types,
         hyper_path_weight_mode="species_full",
         hyper_degree_weight_mode="species_full",
@@ -78,8 +78,8 @@ def test_HyperMoment_species_full_perturbation_is_species_local():
 
     hm = HyperMoment(
         F,
-        L,
-        max_out_L,
+        atomic_moment_max_L=L,
+        out_max_L=max_out_L,
         max_degree=3,
         num_atom_types=num_atom_types,
         hyper_path_weight_mode="species_full",

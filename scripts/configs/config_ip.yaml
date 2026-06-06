@@ -73,7 +73,10 @@ model:
   zbl_trainable: true # Train ZBL parameters or not; ignored if `use_zbl` is `false`
 
   # angular
-  max_L: 3 # max rank of natural tensor
+  feature_max_L: 2 # max rank of propagated hidden natural tensors (max l1 in eq. 11)
+  polyadics_max_L: 3 # max rank of edge-vector polyadics (max l2 in eq. 11)
+  atomic_moment_max_L: null # max rank of atomic moments (max l3 in eq. 11); if `null`, set to max(feature_max_L, polyadics_max_L)
+  hyper_moment_max_L: null # max rank of intermediate hyper moment tensors (max l1 in line 3 of Algorithm 1 in the SI)
   max_degree: 3 # max correlation degree
 
   # atomic energy shift and scale

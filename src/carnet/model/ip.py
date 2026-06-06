@@ -27,12 +27,15 @@ class InteratomicPotential(nn.Module):
     def __init__(
         self,
         F: int,
-        max_L: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
         num_atom_types: int,
         r_cut: float,
         num_layers: int,
         num_average_neigh: float,
         # angular
+        atomic_moment_max_L: int | None = None,
+        hyper_moment_max_L: int | None = None,
         max_degree: int = 3,
         # radial
         radial_basis_degree: int = 8,
@@ -75,12 +78,15 @@ class InteratomicPotential(nn.Module):
 
         self.backbone = Backbone(
             F=F,
-            max_L=max_L,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
             num_atom_types=num_atom_types,
             r_cut=r_cut,
             num_layers=num_layers,
             num_average_neigh=num_average_neigh,
-            max_out_L=0,
+            final_output_max_L=0,
+            atomic_moment_max_L=atomic_moment_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
             max_degree=max_degree,
             radial_basis_degree=radial_basis_degree,
             radial_basis_type=radial_basis_type,
@@ -198,13 +204,16 @@ class InteratomicPotentialMagnetic(nn.Module):
     def __init__(
         self,
         F: int,
-        max_L: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
         num_atom_types: int,
         r_cut: float,  # distance cutoff
         num_layers: int,
         num_average_neigh: float,
         m_cut: Tensor,  # magnetic cutoff: 0-D or per-species (max_Z+1,) tensor (by Z)
         # angular
+        atomic_moment_max_L: int | None = None,
+        hyper_moment_max_L: int | None = None,
         max_degree: int = 3,
         # radial
         radial_basis_degree: int = 8,
@@ -261,13 +270,16 @@ class InteratomicPotentialMagnetic(nn.Module):
 
         self.backbone = BackboneMagnetic(
             F=F,
-            max_L=max_L,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
             num_atom_types=num_atom_types,
             r_cut=r_cut,
             num_layers=num_layers,
             num_average_neigh=num_average_neigh,
             m_cut=m_cut,
-            max_out_L=0,
+            final_output_max_L=0,
+            atomic_moment_max_L=atomic_moment_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
             max_degree=max_degree,
             radial_basis_degree=radial_basis_degree,
             radial_basis_type=radial_basis_type,
@@ -403,12 +415,15 @@ class InteratomicPotentialCollinear(nn.Module):
     def __init__(
         self,
         F: int,
-        max_L: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
         num_atom_types: int,
         r_cut: float,
         num_layers: int,
         num_average_neigh: float,
         # angular
+        atomic_moment_max_L: int | None = None,
+        hyper_moment_max_L: int | None = None,
         max_degree: int = 3,
         # radial
         radial_basis_type: str = "bessel",
@@ -469,7 +484,8 @@ class InteratomicPotentialCollinear(nn.Module):
 
         self.backbone = BackboneCollinear(
             F=F,
-            max_L=max_L,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
             num_atom_types=num_atom_types,
             r_cut=r_cut,
             num_layers=num_layers,
@@ -478,7 +494,9 @@ class InteratomicPotentialCollinear(nn.Module):
             m_max=m_max,
             m_radial_basis_degree=m_radial_basis_degree,
             m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
-            max_out_L=0,
+            final_output_max_L=0,
+            atomic_moment_max_L=atomic_moment_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
             max_degree=max_degree,
             radial_basis_degree=radial_basis_degree,
             radial_basis_type=radial_basis_type,
