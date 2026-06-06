@@ -121,6 +121,7 @@ class Backbone(BackboneBase):
         use_linear_channel_residual: bool = True,
         atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
         residual: bool = True,
     ):
         super().__init__(
@@ -163,6 +164,7 @@ class Backbone(BackboneBase):
                     use_linear_channel_residual=use_linear_channel_residual,
                     atomic_moment_weight_mode=atomic_moment_weight_mode,
                     residual_weight_mode=residual_weight_mode,
+                    hyper_moment_weight_mode=hyper_moment_weight_mode,
                     layer_index=i,
                     z2_sym_mode=z2_sym_mode,
                 )
@@ -271,6 +273,7 @@ class BackboneMagnetic(BackboneBase):
         use_linear_channel_residual: bool = True,
         atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
         residual: bool = True,
     ):
         super().__init__(
@@ -342,6 +345,7 @@ class BackboneMagnetic(BackboneBase):
                     use_linear_channel_residual=use_linear_channel_residual,
                     atomic_moment_weight_mode=atomic_moment_weight_mode,
                     residual_weight_mode=residual_weight_mode,
+                    hyper_moment_weight_mode=hyper_moment_weight_mode,
                     layer_index=i,
                 )
             )
@@ -490,6 +494,7 @@ class BackboneCollinear(BackboneBase):
         use_linear_channel_residual: bool = True,
         atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
         residual: bool = True,
     ):
         super().__init__(
@@ -539,6 +544,7 @@ class BackboneCollinear(BackboneBase):
                     use_linear_channel_residual=use_linear_channel_residual,
                     atomic_moment_weight_mode=atomic_moment_weight_mode,
                     residual_weight_mode=residual_weight_mode,
+                    hyper_moment_weight_mode=hyper_moment_weight_mode,
                     layer_index=i,
                 )
             )

@@ -47,12 +47,101 @@ class LinearCombination(nn.Module):
 
         return torch.einsum("pf, ...pft -> ...ft", self.weight, input)
 
-    def get_weights(self) -> Tensor:
-        """Return the combination weights of shape (in_features, const_features)."""
+    def path_weight(self, atom_type: Tensor | None = None) -> Tensor:
+        """Return the path-combination weight for fusing into a larger einsum.
+
+        Lets optimized call sites (e.g. :mod:`product.py`) read the weight in
+        its native layout without touching :attr:`weight` directly.
+
+        Args:
+            atom_type: Not used; accepted only for a uniform interface with
+                :class:`LinearCombination2`, since the weight is species-shared.
+
+        Returns:
+            Weight tensor of shape ``(P, F)``.
+
+        Note:
+            Callers (e.g. :mod:`product.py`) fuse this weight into a hand-written
+            einsum and depend on both the exact shape and the axis order
+            ``(P, F)``. Be careful to update those call sites if you change the
+            returned layout when refactoring.
+        """
         return self.weight
 
     def __repr__(self):
         return f"LinearCombination(in_features={self.in_features}, const_features={self.const_features})"
+
+
+class LinearCombination2(nn.Module):
+    """Species-conditioned linear combination of tensors.
+
+    Given path tensors of shape ``(..., P, F, t)``, this module stores a
+    separate path-mixing weight ``W_zpu`` for each species ``z`` and channel
+    ``u``. The weights are scalar path weights; they do not map channels.
+
+    Args:
+        in_features: Number of paths ``P``.
+        const_features: Channel dimension ``F``.
+        num_atom_types: Number of species.
+    """
+
+    def __init__(self, in_features: int, const_features: int, num_atom_types: int):
+        super().__init__()
+        self.in_features = in_features
+        self.const_features = const_features
+        self.num_atom_types = num_atom_types
+
+        self.weight = nn.Parameter(
+            torch.empty(num_atom_types, in_features, const_features)
+        )
+        self.reset_parameters()
+
+    def reset_parameters(self):
+        k = 1 / self.in_features**0.5
+        nn.init.uniform_(self.weight, -k, k)
+
+    def forward(self, input: Tensor, atom_type: Tensor) -> Tensor:
+        """Apply the species-conditioned path combination.
+
+        Args:
+            input: Tensor of shape ``(..., P, F, t)``.
+            atom_type: Consecutive species indices matching the leading atom
+                dimension of ``input``.
+
+        Returns:
+            Tensor of shape ``(..., F, t)``.
+        """
+        if atom_type is None:
+            raise ValueError("atom_type is required for LinearCombination2.")
+
+        weight = self.weight[atom_type]
+
+        return torch.einsum("...pf, ...pft -> ...ft", weight, input)
+
+    def path_weight(self, atom_type: Tensor) -> Tensor:
+        """Return per-atom path-combination weights for fusing into an einsum.
+
+        Args:
+            atom_type: Consecutive species indices, shape ``(N,)``.
+
+        Returns:
+            Weight tensor of shape ``(N, P, F)`` (``N == len(atom_type)``): the
+            per-species weights gathered for each atom.
+
+        Note:
+            Callers (e.g. :mod:`product.py`) fuse this weight into a hand-written
+            einsum and depend on both the exact shape and the axis order
+            ``(N, P, F)``. Be careful to update those call sites if you change
+            the returned layout when refactoring.
+        """
+        return self.weight[atom_type]
+
+    def __repr__(self):
+        return (
+            f"LinearCombination2(in_features={self.in_features}, "
+            f"const_features={self.const_features}, "
+            f"num_atom_types={self.num_atom_types})"
+        )
 
 
 class SlicedLinearCombination(nn.Module):
@@ -103,30 +192,128 @@ class SlicedLinearCombination(nn.Module):
         # We use einsum to handle the shared t dimension correctly.
         return torch.einsum("tpf, ...pft -> ...ft", W_full, input)
 
-    def get_in_feature_weights(self, i: int) -> Tensor:
-        """
-        Return the combination weights for a single in_features index, expanded
-        over the full t dimension.
+    def weights_for_index(self, p: int, atom_type: Tensor | None = None) -> Tensor:
+        """Return the combination weight for input index ``p``, expanded over ``t``.
 
-        This is useful when the linear combination is applied incrementally (one
-        in_features index at a time) rather than all at once via forward().
+        Exposes the per-slice weight for a single input index in the layout
+        fused call sites need (e.g. :class:`~carnet.module.hyper_moment.HyperMoment`),
+        so they do not read :attr:`weight` / :attr:`weight_map` directly. Useful
+        when the linear combination is applied incrementally (one input index at
+        a time) rather than all at once via :meth:`forward`.
 
         Args:
-            i: 0-based index into the in_features dimension.
+            p: Input index into the ``P`` (``in_features``) dimension.
+            atom_type: Not used; accepted only for a uniform interface with
+                :class:`SlicedLinearCombination2`, since the weight is
+                species-shared.
 
         Returns:
-            Weights of shape (const_features, t).
+            Weight tensor of shape ``(t, F)``.
+
+        Note:
+            Callers fuse this weight into a hand-written einsum and depend on
+            both the exact shape and the axis order ``(t, F)``. Be careful to
+            update those call sites if you change the returned layout.
         """
-        # weight: (num_slices, in_features, const_features)
-        # weight_map: (t,) — maps each t position to its slice index
-        w = self.weight[self.weight_map, i, :]  # (t, const_features)
-        return w.t()  # (const_features, t)
+        # self.weight: (num_slices, P, F); pick input index p and expand the
+        # slice dimension across t via weight_map -> (t, F).
+        return self.weight[self.weight_map, p, :]
 
     def __repr__(self):
         return (
             f"SlicedLinearCombination(in_features={self.in_features}, "
             f"const_features={self.const_features}, "
             f"slice_sizes={self.slice_sizes})"
+        )
+
+
+class SlicedLinearCombination2(nn.Module):
+    """Species-conditioned sliced linear combination of tensors.
+
+    The species-conditioned counterpart of :class:`SlicedLinearCombination`:
+    given a tensor of shape ``(..., P, F, t)``, it combines along ``P`` using a
+    separate weight matrix per slice across ``t``, but each species ``z`` has
+    its own independent weights. The weights are scalar combination weights;
+    they do not map channels.
+
+    Args:
+        in_features: Number of inputs ``P`` to combine.
+        const_features: Channel dimension ``F``.
+        slice_sizes: Size of each slice along ``t``; ``sum(slice_sizes) == t``.
+        num_atom_types: Number of species ``S``.
+    """
+
+    def __init__(
+        self,
+        in_features: int,
+        const_features: int,
+        slice_sizes: list[int],
+        num_atom_types: int,
+    ):
+        super().__init__()
+        self.in_features = in_features
+        self.const_features = const_features
+        self.slice_sizes = slice_sizes
+        self.num_atom_types = num_atom_types
+
+        self.num_slices = len(slice_sizes)
+        # Separate weights for each species and each slice.
+        self.weight = nn.Parameter(
+            torch.empty(num_atom_types, self.num_slices, in_features, const_features)
+        )
+
+        # Mapping from t index to slice index.
+        weight_map = torch.repeat_interleave(torch.tensor(slice_sizes))
+        self.register_buffer("weight_map", weight_map)
+
+        self.reset_parameters()
+
+    def reset_parameters(self):
+        k = 1 / self.in_features**0.5
+        nn.init.uniform_(self.weight, -k, k)
+
+    def forward(self, input: Tensor, atom_type: Tensor) -> Tensor:
+        """
+        Args:
+            input: Tensor of shape ``(..., P, F, t)``.
+            atom_type: Consecutive species indices matching the leading
+                dimensions of ``input``.
+
+        Returns:
+            Tensor of shape ``(..., F, t)``.
+        """
+        # Pick per-atom weights (..., num_slices, P, F), then expand the slice
+        # dimension to t -> (..., t, P, F).
+        W_full = self.weight[atom_type][..., self.weight_map, :, :]
+
+        return torch.einsum("...tpf, ...pft -> ...ft", W_full, input)
+
+    def weights_for_index(self, p: int, atom_type: Tensor) -> Tensor:
+        """Return per-atom combination weights for input index ``p``, expanded over ``t``.
+
+        Args:
+            p: Input index into the ``P`` (``in_features``) dimension.
+            atom_type: Consecutive species indices matching the leading atom
+                dimensions of the input.
+
+        Returns:
+            Weight tensor of shape ``(N, t, F)``.
+
+        Note:
+            Callers fuse this weight into a hand-written einsum and depend on
+            both the exact shape and the axis order ``(N, t, F)``. Be careful to
+            update those call sites if you change the returned layout.
+        """
+        # self.weight: (S, num_slices, P, F); gather per atom, pick input index
+        # p, and expand the slice dimension across t -> (N, t, F).
+        return self.weight[atom_type][:, self.weight_map, p, :]
+
+    def __repr__(self):
+        return (
+            f"SlicedLinearCombination2(in_features={self.in_features}, "
+            f"const_features={self.const_features}, "
+            f"slice_sizes={self.slice_sizes}, "
+            f"num_atom_types={self.num_atom_types})"
         )
 
 

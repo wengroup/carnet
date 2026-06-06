@@ -111,6 +111,11 @@ model:
   # `species_scale` and `species_lowrank_<n>` are new and have no prior name.
   atomic_moment_weight_mode: species_none # species_none, species_scale, species_lowrank_<n>, species_full
 
+  # Whether the HyperMoment weights (path weights W_p and degree weights W_l^v)
+  # are species-dependent. Only `species_none` (shared) and `species_full`
+  # (per-species) are supported for the hyper moment.
+  hyper_moment_weight_mode: species_none # species_none, species_full
+
   # How the weight is represented in eq. 8. Options are the same as above.
   # This is used only when `residual` is true and `use_linear_channel_residual` is true
   residual_weight_mode: species_scale # species_none, species_scale, species_lowrank_<n>, species_full

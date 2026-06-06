@@ -118,6 +118,7 @@ class LayerBase(nn.Module):
         use_linear_channel_residual: bool = True,
         atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
         residual: bool = True,
         layer_index: int = None,
         Nz: int = 1,
@@ -155,6 +156,12 @@ class LayerBase(nn.Module):
                 or ``"species_full"`` (``W_FF'z``; separate dense weight per
                 species, see :class:`~carnet.module.linear.LinearMap2`).
             residual_weight_mode: Same options as ``atomic_moment_weight_mode``.
+            hyper_moment_weight_mode: Whether the HyperMoment weights are
+                species-dependent. Drives both the path-combination weights
+                ``W_p`` and the degree-combination weights ``W_l^v`` of the
+                hyper moment. ``"species_none"`` uses one shared set of weights
+                for all species; ``"species_full"`` gives each species its own
+                independent weights.
             residual: Whether to add a residual (skip) connection.
             layer_index: Index of this layer (used by subclasses to select first-layer AM class).
             Nz: Z2 sector count. 1 for z2_sym_mode="none", 2 for "parity"/"time_reversal".
@@ -174,6 +181,7 @@ class LayerBase(nn.Module):
         self.residual = residual
         self.atomic_moment_weight_mode = atomic_moment_weight_mode
         self.residual_weight_mode = residual_weight_mode
+        self.hyper_moment_weight_mode = hyper_moment_weight_mode
         self.layer_index = layer_index
         self.tp_path_mode = tp_path_mode
         self.tp_path_polar_only = tp_path_polar_only
@@ -203,6 +211,9 @@ class LayerBase(nn.Module):
             tp_path_polar_only=tp_path_polar_only,
             level=level,
             Nz=Nz,
+            num_atom_types=num_atom_types,
+            hyper_path_weight_mode=hyper_moment_weight_mode,
+            hyper_degree_weight_mode=hyper_moment_weight_mode,
         )
 
         if use_linear_channel_hyper:
@@ -262,7 +273,7 @@ class LayerBase(nn.Module):
         # ignore atom_type via the uniform SlicedLinearMap* interface.
         am = self.linear_channel_atomic(am, atom_type)
 
-        hm = self.hyper_moment(am)
+        hm = self.hyper_moment(am, atom_type)
 
         if self.linear_channel_hyper is not None:
             hm = self.linear_channel_hyper(hm)
@@ -305,6 +316,7 @@ class Layer(LayerBase):
         use_linear_channel_residual: bool = True,
         atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
         residual: bool = True,
         layer_index: int = None,
         z2_sym_mode: str = "none",
@@ -329,6 +341,7 @@ class Layer(LayerBase):
             use_linear_channel_residual=use_linear_channel_residual,
             atomic_moment_weight_mode=atomic_moment_weight_mode,
             residual_weight_mode=residual_weight_mode,
+            hyper_moment_weight_mode=hyper_moment_weight_mode,
             residual=residual,
             layer_index=layer_index,
             Nz=Nz,
@@ -418,6 +431,7 @@ class LayerMagnetic(LayerBase):
         use_linear_channel_residual: bool = True,
         atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
         residual: bool = True,
         layer_index: int = None,
     ):
@@ -445,6 +459,7 @@ class LayerMagnetic(LayerBase):
             use_linear_channel_residual=use_linear_channel_residual,
             atomic_moment_weight_mode=atomic_moment_weight_mode,
             residual_weight_mode=residual_weight_mode,
+            hyper_moment_weight_mode=hyper_moment_weight_mode,
             residual=residual,
             layer_index=layer_index,
             Nz=2,
@@ -543,6 +558,7 @@ class LayerCollinear(LayerBase):
         use_linear_channel_residual: bool = True,
         atomic_moment_weight_mode: str = "species_none",
         residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
         residual: bool = True,
         layer_index: int = None,
     ):
@@ -571,6 +587,7 @@ class LayerCollinear(LayerBase):
             use_linear_channel_residual=use_linear_channel_residual,
             atomic_moment_weight_mode=atomic_moment_weight_mode,
             residual_weight_mode=residual_weight_mode,
+            hyper_moment_weight_mode=hyper_moment_weight_mode,
             residual=residual,
             layer_index=layer_index,
             Nz=1,

@@ -48,7 +48,7 @@ import torch
 from torch import Tensor, nn
 
 from carnet.core.generate_H import load_H_tensor_and_rule
-from carnet.module.linear import LinearCombination
+from carnet.module.linear import LinearCombination, LinearCombination2
 from carnet.module.utils import BufferList, check_rank, get_paths
 
 
@@ -150,6 +150,12 @@ class TensorProduct(_TensorProductBase):
     Both inputs have shape (..., Nz, F, T).  For Nz=2 the Z2 sector algebra
     is applied: output sector d accumulates contributions from all (e, f) pairs
     with e XOR f == d.  For Nz=1 this reduces to the ordinary tensor product.
+
+    The learned per-rank path weights ``W_p`` are species-shared in
+    ``path_weight_mode="species_none"`` (the default). In ``"species_full"``
+    each species gets independent path weights, indexed by the ``atom_type``
+    passed to :meth:`forward`. Single-path Nz=1 ranks have no learned kernel in
+    either mode and use the unique path directly.
     """
 
     def __init__(
@@ -163,16 +169,43 @@ class TensorProduct(_TensorProductBase):
         path_mode: str = "full",
         path_polar_only: bool = False,
         level: int = None,
+        num_atom_types: int | None = None,
+        path_weight_mode: str = "species_none",
     ):
         super().__init__(F, L1, L2, L3, normalize, path_mode, path_polar_only, level)
         self.Nz = Nz
+        self.path_weight_mode = path_weight_mode
+        self.num_atom_types = num_atom_types
+
+        if path_weight_mode not in ("species_none", "species_full"):
+            raise ValueError(
+                "path_weight_mode must be 'species_none' or 'species_full'. "
+                f"Got {path_weight_mode!r}."
+            )
+        if path_weight_mode == "species_full" and num_atom_types is None:
+            raise ValueError(
+                "num_atom_types is required when path_weight_mode='species_full'."
+            )
+
         self.kernels = nn.ModuleList()
         for l3 in self.L3:
             Np = len(self.paths[l3])
+            # Nz=1: combine the Np paths.
             if Nz == 1:
-                self.kernels.append(None if Np == 1 else LinearCombination(Np, F))
-            else:  # Nz == 2: (2, 2, Np, F) stored flat as (4*Np, F)
-                self.kernels.append(LinearCombination(4 * Np, F))
+                # Np=1, A single-path rank needs no learned  kernel and uses its
+                # unique path directly.
+                if Np == 1:
+                    self.kernels.append(None)
+                elif path_weight_mode == "species_full":
+                    self.kernels.append(LinearCombination2(Np, F, num_atom_types))
+                else:
+                    self.kernels.append(LinearCombination(Np, F))
+            # Nz=2: combine the (2, 2, Np) sector-path block, stored flat as 4*Np.
+            else:
+                if path_weight_mode == "species_full":
+                    self.kernels.append(LinearCombination2(4 * Np, F, num_atom_types))
+                else:
+                    self.kernels.append(LinearCombination(4 * Np, F))
 
         if Nz == 2:
             # Z2 sector-sum indicator S_z2[d, e, f] = 1 if (e XOR f) == d else 0,
@@ -191,13 +224,19 @@ class TensorProduct(_TensorProductBase):
                 ),  # (2, 2, 2)
             )
 
-    def forward(self, x: Tensor, y: Tensor) -> Tensor:
+    def forward(self, x: Tensor, y: Tensor, atom_type: Tensor | None = None) -> Tensor:
         r"""
         Args:
             x: Feature tensor of max rank L1. Shape (..., Nz, F, T1),
                 where T1 = (3^(L1+1) - 1) / 2.
             y: Feature tensor of max rank L2. Shape (..., Nz, F, T2),
                 where T2 = (3^(L2+1) - 1) / 2.
+            atom_type: Consecutive species indices matching the leading atom
+                dimension of ``x`` and ``y``. Required when ``path_weight_mode``
+                is ``"species_full"``; ignored otherwise. The species gather in
+                ``path_weight`` adds a leading atom axis to the kernel weight,
+                which the ``...`` ellipsis in each einsum broadcasts uniformly
+                across both ``species_none`` (no atom axis) and ``species_full``.
 
         Returns:
             z: Output tensor. Shape (..., Nz, F, T3).
@@ -211,8 +250,11 @@ class TensorProduct(_TensorProductBase):
                 y0 = y[..., 0, :, :]  # (..., F, T2)
                 kernel = self.kernels[idx]
                 if kernel is not None:
-                    W = kernel.get_weights()  # (Np, F)
-                    z_l3 = torch.einsum("pabc, pF, ...Fb, ...Fc -> ...Fa", H, W, x0, y0)
+                    # W: (Np, F) shared, or (..., Np, F) per atom in species_full.
+                    W = kernel.path_weight(atom_type)
+                    z_l3 = torch.einsum(
+                        "pabc, ...pF, ...Fb, ...Fc -> ...Fa", H, W, x0, y0
+                    )
                 else:
                     # Single path — H[0] has shape (3^l3, T1, T2).
                     z_l3 = torch.einsum("abc, ...Fb, ...Fc -> ...Fa", H[0], x0, y0)
@@ -220,16 +262,21 @@ class TensorProduct(_TensorProductBase):
             else:
                 # Nz == 2
 
-                # W_ef[e,f,p,F] stored as (4*Np,F), zero-copy view to (2,2,Np,F).
-                # The Z2 sector-sum indicator self.S_z2[d,e,f] folds the sector
-                # summation (out[d] = ee+oo for d=0, eo+oe for d=1) into the einsum
-                #
-                # W_ef: (2, 2, Np, F)
+                # The kernel stores its path weights with the (e, f, p) sector-
+                # path block flattened into a single 4*Np dimension. Split it back
+                # into (e, f, p, F); the leading -1 absorbs everything before that
+                # dimension into one axis:
+                #   species_none: (4*Np, F)    -> (1, 2, 2, Np, F)
+                #   species_full: (N, 4*Np, F) -> (N, 2, 2, Np, F)
+                # The Z2 sector-sum indicator self.S_z2[d, e, f] then folds the
+                # sector summation (out[d] = ee+oo for d=0, eo+oe for d=1) into the
+                # einsum, whose leading ... broadcasts that leading axis (1 or N).
                 Np = H.shape[0]
-                W_ef = self.kernels[idx].get_weights().view(2, 2, Np, -1)
+                W = self.kernels[idx].path_weight(atom_type)
+                W_ef = W.view(-1, 2, 2, Np, W.shape[-1])  # (..., 2, 2, Np, F)
                 z.append(
                     torch.einsum(
-                        "def, pabc, efpF, ...eFb, ...fFc -> ...dFa",
+                        "def, pabc, ...efpF, ...eFb, ...fFc -> ...dFa",
                         self.S_z2,
                         H,
                         W_ef,
@@ -290,7 +337,7 @@ class TensorProductWeighted1(_TensorProductBase):
             W_l3 = R[..., self._l3_path_slices[idx], :]  # (..., Np, F)
             kernel = self.kernels[idx]
             if kernel is not None:
-                W_l3 = W_l3 * kernel.get_weights()
+                W_l3 = W_l3 * kernel.path_weight()
             z.append(
                 torch.einsum("pabc, ...pF, ...eFb, ...c -> ...eFa", H, W_l3, x, y)
             )  # (..., Nz, F, 3^l3)
@@ -368,7 +415,7 @@ class TensorProductWeighted2(_TensorProductBase):
             H = self.H_combined[idx]  # (Np, 3^l3, T1, T2)
             Np = H.shape[0]
             W_l3 = R[..., self._l3_path_slices[idx], :]  # (..., Np, F)
-            W_e_k = self.kernels[idx].get_weights().view(2, Np, -1)  # (2, Np, F)
+            W_e_k = self.kernels[idx].path_weight().view(2, Np, -1)  # (2, Np, F)
 
             # Single einsum per l3. The path-parity routing tensor S_dep[d, e, p]
             # selects, per path, which output sector d each (e, p) pair feeds —
@@ -456,7 +503,7 @@ class TensorProductWeighted3(_TensorProductBase):
             W_l3 = R[..., self._l3_path_slices[idx], :]  # (..., Np, F)
             kernel = self.kernels[idx]
             if kernel is not None:
-                W_l3 = W_l3 * kernel.get_weights()
+                W_l3 = W_l3 * kernel.path_weight()
 
             # Single einsum per l3. The path-parity routing tensor S_fp[f, p]
             # selects, per path, which output sector f the contribution feeds:

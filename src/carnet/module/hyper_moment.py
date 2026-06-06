@@ -2,7 +2,7 @@
 
 from torch import Tensor, nn
 
-from .linear import SlicedLinearCombination
+from .linear import SlicedLinearCombination, SlicedLinearCombination2
 from .product import TensorProduct
 
 
@@ -37,6 +37,14 @@ class HyperMoment(nn.Module):
         tp_path_polar_only: Restrict coupling paths to polar-only.
         level: Maximum level when tp_path_mode="level".
         Nz: Z2 sector count. 1 for z2_sym_mode="none", 2 for parity/time_reversal.
+        num_atom_types: Number of species. Required when a weight mode is
+            "species_full", and otherwise unused.
+        hyper_path_weight_mode: Species dependence of the path-combination
+            weights W_p inside each tensor product. "species_none" (shared) or
+            "species_full" (per-species).
+        hyper_degree_weight_mode: Species dependence of the degree-combination
+            weights W_l^v in H = sum_d w_d H^d. "species_none" (shared) or
+            "species_full" (per-species).
     """
 
     def __init__(
@@ -49,8 +57,26 @@ class HyperMoment(nn.Module):
         tp_path_polar_only: bool = False,
         level: int = None,
         Nz: int = 1,
+        num_atom_types: int | None = None,
+        hyper_path_weight_mode: str = "species_none",
+        hyper_degree_weight_mode: str = "species_none",
     ):
         super().__init__()
+
+        _check_hyper_weight_mode(hyper_path_weight_mode, "hyper_path_weight_mode")
+        _check_hyper_weight_mode(hyper_degree_weight_mode, "hyper_degree_weight_mode")
+        if (
+            hyper_path_weight_mode == "species_full"
+            or hyper_degree_weight_mode == "species_full"
+        ) and num_atom_types is None:
+            raise ValueError(
+                "num_atom_types is required when HyperMoment uses species_full "
+                "path or degree weights."
+            )
+
+        self.num_atom_types = num_atom_types
+        self.hyper_path_weight_mode = hyper_path_weight_mode
+        self.hyper_degree_weight_mode = hyper_degree_weight_mode
 
         if max_out_L is None:
             max_out_L = L
@@ -93,27 +119,38 @@ class HyperMoment(nn.Module):
                     path_mode=tp_path_mode,
                     path_polar_only=tp_path_polar_only,
                     level=level,
+                    num_atom_types=num_atom_types,
+                    path_weight_mode=self.hyper_path_weight_mode,
                 )
             )
 
         # Linear combination of different degree
         # H = \sum_d w_d H^d
+        degree_slice_sizes = [3**l for l in range(self.max_out_L + 1)]
         if max_degree <= 1:
             self.register_buffer("linear_degree", None)
+        elif self.hyper_degree_weight_mode == "species_full":
+            self.linear_degree = SlicedLinearCombination2(
+                max_degree, F, degree_slice_sizes, num_atom_types
+            )
         else:
             self.linear_degree = SlicedLinearCombination(
-                max_degree, F, [3**l for l in range(self.max_out_L + 1)]
+                max_degree, F, degree_slice_sizes
             )
 
         # Precompute the number of tensor components to keep in the output
         self.size = int((3 ** (self.max_out_L + 1) - 1) // 2)
 
-    def forward(self, x: Tensor) -> Tensor:
+    def forward(self, x: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
             x: Atomic moment tensors. Shape (..., Nz, F, T), where Nz is the
                 Z2 symmetry sector dim, F is the number of features,
                 and T=(3**(L+1)-1)/2 is the tensor dim.
+            atom_type: Consecutive species indices. Shape (n_atoms,). Required
+                (pass it even in "species_none" mode, where it is ignored);
+                this keeps the species-full path from silently mis-indexing a
+                missing ``atom_type``.
 
         Returns:
             Hyper moments. Shape (n_atoms, Nz, F, T'), where T' is the number of tensor
@@ -143,17 +180,54 @@ class HyperMoment(nn.Module):
         # up a lot of memory when max_degree is large.
 
         # Degree d=1 contribution
-        H_final = self.linear_degree.get_in_feature_weights(0) * x[..., : self.size]
+        H_final = self._get_degree_weights(1, atom_type) * x[..., : self.size]
 
         H_tmp = x
         for d in range(2, self.max_degree + 1):
-            H_tmp = self.tp[d - 2](H_tmp, x)
+            H_tmp = self.tp[d - 2](H_tmp, x, atom_type)
             current_H = H_tmp[..., : self.size]
 
-            # Weights for degree d: (F, T')
-            w_d = self.linear_degree.get_in_feature_weights(d - 1)
+            # Weights for degree d
+            w_d = self._get_degree_weights(d, atom_type)
 
-            # (F, T') * (..., F, T') -> (..., F, T')
+            # broadcast-multiply against current_H (..., Nz, F, T')
             H_final += w_d * current_H
 
         return H_final
+
+    def _get_degree_weights(self, d: int, atom_type: Tensor) -> Tensor:
+        """Extract the degree-``d`` combination weights, broadcast over ``T'``.
+
+        ``linear_degree`` combines over the degree dimension, so correlation
+        degree ``d`` corresponds to input index ``d - 1``.
+
+        Args:
+            d: Correlation degree (1-based index).
+            atom_type: Consecutive species indices. Used only in "species_full"
+                mode; ignored in "species_none" mode.
+
+        Returns:
+            In "species_none" mode: shape ``(F, T')`` (same weights for every
+            atom), which broadcasts against the moment tensor ``(..., Nz, F, T')``.
+            In "species_full" mode: shape ``(N, 1, F, T')`` (per-atom weights),
+            where the inserted singleton broadcasts over the Nz sector axis.
+        """
+        # weights_for_index returns the weight in its natural gathered layout:
+        #   species_none: (T', F)        species_full: (N, T', F)
+        w = self.linear_degree.weights_for_index(d - 1, atom_type)
+        w = w.transpose(-1, -2)  # (F, T') or (N, F, T')
+
+        if self.hyper_degree_weight_mode == "species_full":
+            # Insert the Nz axis so (N, F, T') -> (N, 1, F, T') broadcasts over
+            # the Z2 sector dim of the moment tensor (N, Nz, F, T').
+            w = w.unsqueeze(-3)
+
+        return w
+
+
+def _check_hyper_weight_mode(mode: str, name: str):
+    """Validate a HyperMoment species-weight mode."""
+    if mode not in ("species_none", "species_full"):
+        raise ValueError(
+            f"{name} must be 'species_none' or 'species_full'. Got {mode!r}."
+        )
