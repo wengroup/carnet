@@ -439,7 +439,7 @@ def main(config: dict, model_class):
     checkpoint = config.pop("restore_checkpoint", None)
     if checkpoint is None:
         raise ValueError("`restore_checkpoint` must be provided for finetuning.")
-    d = torch.load(checkpoint, weights_only=True)
+    d = torch.load(checkpoint, map_location="cpu", weights_only=True)
     config_ckpt = d["hyper_parameters"]["other_hparams"]
 
     # Load data
@@ -471,6 +471,7 @@ def main(config: dict, model_class):
         InteratomicPotentialLitModule,
         model_class,
         checkpoint,
+        map_location="cpu",
         overrides=overrides,
         params_load_mode="ema",
         reset_ema_step=True,

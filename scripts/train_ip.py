@@ -460,6 +460,7 @@ def main(config: dict, model_class):
             InteratomicPotentialLitModule,
             model_class,
             restore_checkpoint,
+            map_location="cpu",
             params_load_mode="separate",
         )
 
