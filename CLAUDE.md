@@ -42,7 +42,7 @@ changes, touch only the IP code path and its configs:
 - Scripts: `scripts/train_ip.py`, `scripts/predict_ip.py`,
   `scripts/finetune_ip.py`.
 - Configs: `scripts/configs/config_ip.yaml`, `config_ip_collinear.yaml`,
-  `config_ip_magnetic.yaml`, `config_ip_finetune.yaml`.
+  `config_ip_magnetic.yaml`, `config_ip_magnetic_finetune.yaml`.
 
 Do **not** modify the materials-property prediction code or configs on this
 branch — that means leave alone the atomic/structure tensor models

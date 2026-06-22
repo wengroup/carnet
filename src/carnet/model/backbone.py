@@ -57,7 +57,7 @@ class BackboneBase(nn.Module):
         self.feature_max_L = feature_max_L
         self.polyadics_max_L = polyadics_max_L
         self.num_atom_types = num_atom_types
-        self.register_buffer("r_cut", r_cut)
+        self.register_buffer("r_cut", r_cut, persistent=False)
         self.num_layers = num_layers
         self.final_output_max_L = resolve_backbone_rank_default(
             feature_max_L, final_output_max_L
@@ -329,7 +329,7 @@ class BackboneMagnetic(BackboneBase):
                 "training script will compute magmom_scale automatically from the dataset."
             )
         if magmom_scale is not None:
-            self.register_buffer("magmom_scale", magmom_scale)
+            self.register_buffer("magmom_scale", magmom_scale, persistent=False)
         else:
             self.magmom_scale = None
 

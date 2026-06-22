@@ -90,11 +90,13 @@ class StructureScalar(nn.Module):
             MLP(in_features, 1, hidden_features, out_activation=False)
         )
 
-        self.register_buffer("atomic_scale", atomic_scale)
+        # Dataset-derived shifts and scales may be recomputed for finetuning. Keep them
+        # out of the state dict so constructor overrides survive checkpoint loading.
+        self.register_buffer("atomic_scale", atomic_scale, persistent=False)
 
         if atomic_energy_shift_mode == "magnetic":
             # W is stored inside one_body_magnetic; no separate atomic_shift buffer.
-            self.register_buffer("atomic_shift", None)
+            self.register_buffer("atomic_shift", None, persistent=False)
             if atomic_shift is not None:
                 self.register_module(
                     "one_body_magnetic",
@@ -105,7 +107,7 @@ class StructureScalar(nn.Module):
             else:
                 self.register_module("one_body_magnetic", None)
         else:
-            self.register_buffer("atomic_shift", atomic_shift)
+            self.register_buffer("atomic_shift", atomic_shift, persistent=False)
             self.register_module("one_body_magnetic", None)
 
         # Register a separate bias for each atomic type
@@ -206,7 +208,10 @@ class OneBodyMagneticEnergy(nn.Module):
                 f"`W` must be a 2D tensor with shape[1] == degree+1 == {degree + 1}; "
                 f"got shape {W.shape}"
             )
-        self.register_buffer("W", W)
+        # This dataset-derived baseline may be recomputed for finetuning. Keeping it
+        # out of the state dict lets the value used to construct a restored model take
+        # effect instead of being overwritten by the checkpoint.
+        self.register_buffer("W", W, persistent=False)
         self.basis = ChebyshevBasis(degree=degree, r_max=m_cut)
 
     def forward(self, magmom_magnitude: Tensor, atomic_number: Tensor) -> Tensor:

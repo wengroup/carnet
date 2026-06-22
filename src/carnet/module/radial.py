@@ -102,7 +102,7 @@ class RadialBasis(nn.Module):
                 f"got shape {tuple(r_cut.shape)}."
             )
         self.radial_basis_degree = radial_basis_degree
-        self.register_buffer("r_cut", torch.as_tensor(r_cut))
+        self.register_buffer("r_cut", torch.as_tensor(r_cut), persistent=False)
         self.envelope = envelope
         self.basis_type = basis_type
 
@@ -175,8 +175,8 @@ class ChebyshevBasis(nn.Module):
             )
         # Decide the dispatch once: per-species (1-D) vs shared (0-D).
         self.per_species = r_max.ndim == 1
-        self.register_buffer("r_max", r_max)
-        self.register_buffer("r_min", r_min)
+        self.register_buffer("r_max", r_max, persistent=False)
+        self.register_buffer("r_min", r_min, persistent=False)
         self.register_buffer("output_dim", torch.tensor(degree + 1, dtype=torch.int))
 
     def forward(self, r: Tensor, idx: Tensor = None) -> Tensor:
@@ -227,8 +227,12 @@ class BesselBasis(nn.Module):
         super().__init__()
         self.num_basis = num_basis
 
-        self.register_buffer("freqs", torch.arange(1, num_basis + 1) * torch.pi / r_cut)
-        self.register_buffer("prefactor", torch.sqrt(2.0 / r_cut))
+        self.register_buffer(
+            "freqs",
+            torch.arange(1, num_basis + 1) * torch.pi / r_cut,
+            persistent=False,
+        )
+        self.register_buffer("prefactor", torch.sqrt(2.0 / r_cut), persistent=False)
 
     def forward(self, r: Tensor) -> Tensor:
         # Rewrite sin(freq*r)/r = freq * sinc(freq*r/π), using PyTorch's normalized

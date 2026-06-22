@@ -1,0 +1,90 @@
+seed_everything: 35
+default_dtype: float32
+
+# Checkpoint for the pretrained magnetic interatomic potential.
+restore_checkpoint: null
+
+data:
+  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
+  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
+  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
+  target_names:
+    - energy
+    - forces
+    - stress
+    - magmom
+    - magnetic_forces
+  # null reuses the pretrained cutoff; provide a number to override it.
+  r_cut: null
+  train_batch_size: 4
+  val_batch_size: 20
+  test_batch_size: 20
+
+# Dataset-derived settings default to the checkpoint values. Set one to auto to
+# recompute it from the finetuning dataset.
+model:
+  m_cut: null
+  num_average_neigh: null
+  atomic_energy_shift: null
+  atomic_energy_scale: null
+
+loss:
+  type: huber
+  delta:
+    energy: 0.01
+    forces: 0.01
+    magnetic_forces: 0.01
+  energy_ratio: 1.0
+  forces_ratio: 1.0
+  magnetic_forces_ratio: 1.0
+  normalize: true
+
+metrics:
+  type: mae
+  normalize: true
+
+ema:
+  beta: 0.999
+  update_after_step: 1000
+  update_every: 1
+  power: 0.75
+  include_online_model: false
+
+optimizer:
+  class_path: torch.optim.AdamW
+  init_args:
+    lr: 0.002
+    weight_decay: 1.0e-8
+
+lr_scheduler:
+  class_path: torch.optim.lr_scheduler.CosineAnnealingLR
+  init_args:
+    T_max: 100
+
+trainer:
+  max_epochs: 100
+  accelerator: auto
+  num_nodes: 1
+  check_val_every_n_epoch: 1
+  log_every_n_steps: 50
+  inference_mode: false
+  gradient_clip_val: 100.0
+  logger:
+    class_path: lightning.pytorch.loggers.wandb.WandbLogger
+    init_args:
+      project: carnet_proj
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelSummary
+      init_args:
+        max_depth: -1
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args:
+        logging_interval: null
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        monitor: val_ema/mae_f
+        mode: min
+        save_top_k: 3
+        verbose: false
+
+wandb_base_url: https://api.wandb.ai

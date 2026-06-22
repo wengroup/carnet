@@ -96,7 +96,9 @@ class AtomicMoment(nn.Module):
         )
 
         self.register_buffer(
-            "inv_sqrt_num_average_neigh", torch.as_tensor(1.0 / num_average_neigh**0.5)
+            "inv_sqrt_num_average_neigh",
+            torch.as_tensor(1.0 / num_average_neigh**0.5),
+            persistent=False,
         )
 
     def forward(
@@ -272,7 +274,9 @@ class AtomicMomentMagneticFirst(nn.Module):
         )
 
         self.register_buffer(
-            "inv_sqrt_num_average_neigh", torch.as_tensor(1.0 / num_average_neigh**0.5)
+            "inv_sqrt_num_average_neigh",
+            torch.as_tensor(1.0 / num_average_neigh**0.5),
+            persistent=False,
         )
 
     def forward(
@@ -439,7 +443,9 @@ class AtomicMomentMagnetic(nn.Module):
         )
 
         self.register_buffer(
-            "inv_sqrt_num_average_neigh", torch.as_tensor(1.0 / num_average_neigh**0.5)
+            "inv_sqrt_num_average_neigh",
+            torch.as_tensor(1.0 / num_average_neigh**0.5),
+            persistent=False,
         )
 
     def forward(
@@ -586,7 +592,9 @@ class AtomicMomentCollinear(nn.Module):
         )
 
         self.register_buffer(
-            "inv_sqrt_num_average_neigh", torch.as_tensor(1.0 / num_average_neigh**0.5)
+            "inv_sqrt_num_average_neigh",
+            torch.as_tensor(1.0 / num_average_neigh**0.5),
+            persistent=False,
         )
 
     def forward(

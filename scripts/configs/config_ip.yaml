@@ -1,16 +1,8 @@
 seed_everything: 35
 default_dtype: float32
+# If null, train from scratch; otherwise, resume training from this checkpoint.
+restore_checkpoint: null
 
-# `execution_mode` and `restore_checkpoint` control how the training is executed.
-# - `train`: Use this to train from scratch or resume training.
-#   - If `restore_checkpoint` is null, it trains from scratch.
-#   - Otherwise, it resumes training from the checkpoint by `restore_checkpoint`.
-# - `finetune`: Use this to finetune a model from a checkpoint; of course, a
-#   `restore_checkpoint` must be provided in this case. The code only restores model
-#   parameters from the checkpoint and will use values specified in the config file
-#   for all other hyperparameters.
-execution_mode: train # options are `train` and `finetune`
-restore_checkpoint: null # path to checkpoint file
 
 data:
   trainset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
