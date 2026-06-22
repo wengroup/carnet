@@ -83,9 +83,9 @@ def load_model(
               have better performance than the "running" parameters. This is typically
               better than "running" for finetuning as well, as the "ema" parameters are
               usually more stable than the "running".
-        reset_ema_step: whether to reset the internal ema step to 0 after loading the
-            checkpoint, which means, such that ema starts like from scratch. This can
-            be useful for finetuning.
+        reset_ema_step: Whether to reset the internal EMA step to zero and mark EMA as
+            uninitialized after loading the checkpoint, so its averaging schedule
+            starts from scratch. This can be useful for fine-tuning.
     """
 
     # Create a pure PyTorch `model_cls` model
@@ -140,10 +140,10 @@ def load_model(
         )
 
     if reset_ema_step:
-        # Set to 0
-        # `step` is a tensor, so should not use `lit_model.ema.step = 0`, which sets
-        # step to an int.
-        lit_model.ema.step = lit_model.ema.step - lit_model.ema.step
+        # Reset both checkpointed EMA state buffers so the averaging schedule starts
+        # from scratch while retaining the loaded EMA parameters.
+        lit_model.ema.step.zero_()
+        lit_model.ema.initted.fill_(False)
 
     return lit_model
 

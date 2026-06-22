@@ -112,3 +112,33 @@ def test_magnetic_one_body_shift_is_not_checkpointed():
     module = OneBodyMagneticEnergy(degree=0, m_cut=torch.tensor(3.0), W=shift)
 
     assert "W" not in module.state_dict()
+
+
+def test_load_model_resets_ema_state_for_finetuning(tmp_path):
+    """`reset_ema_step` zeroes the EMA step and clears the initialized flag, so
+    fine-tuning starts a fresh averaging schedule from the loaded EMA weights."""
+    model = _ModelWithBuffer(2.0)
+    lit_model = _LitModel(model, other_hparams={"model": {"scale": 2.0}})
+
+    # Simulate a checkpoint whose EMA schedule has already advanced.
+    lit_model.ema.step.fill_(100)
+    lit_model.ema.initted.fill_(True)
+
+    checkpoint = {
+        "state_dict": lit_model.state_dict(),
+        "hyper_parameters": dict(lit_model.hparams),
+        "pytorch-lightning_version": lightning.__version__,
+    }
+    checkpoint_path = tmp_path / "model.ckpt"
+    torch.save(checkpoint, checkpoint_path)
+
+    loaded = load_model(
+        _LitModel,
+        _ModelWithBuffer,
+        checkpoint_path,
+        params_load_mode="ema",
+        reset_ema_step=True,
+    )
+
+    assert loaded.ema.step.item() == 0
+    assert not loaded.ema.initted.item()
