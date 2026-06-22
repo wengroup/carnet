@@ -42,15 +42,16 @@ class ZBLEnergy(torch.nn.Module):
         self.a_prefactor = nn.Parameter(a_prefactor, requires_grad=trainable)
         self.a_pow = nn.Parameter(a_pow, requires_grad=trainable)
 
-        # Do not make these trainable
+        # Fixed ZBL constants only need to follow the module's device and dtype.
+        # They are deterministic, so checkpoints do not need to store them.
         exponents = torch.tensor([3.19980, 0.94229, 0.40290, 0.20162], dtype=dtype)
         coefficients = torch.tensor([0.18175, 0.50986, 0.28022, 0.02817], dtype=dtype)
         # e^2 / (4 * pi * epsilon_0) in eV * Angstrom
         factor = torch.tensor(14.3996, dtype=dtype)
 
-        self.exponents = nn.Parameter(exponents, requires_grad=False)
-        self.coefficients = nn.Parameter(coefficients, requires_grad=False)
-        self.factor = nn.Parameter(factor, requires_grad=False)
+        self.register_buffer("exponents", exponents, persistent=False)
+        self.register_buffer("coefficients", coefficients, persistent=False)
+        self.register_buffer("factor", factor, persistent=False)
 
         # Other constants
         self.register_buffer("p", torch.tensor(p, dtype=torch.int), persistent=False)
