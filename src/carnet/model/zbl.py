@@ -53,9 +53,11 @@ class ZBLEnergy(torch.nn.Module):
         self.factor = nn.Parameter(factor, requires_grad=False)
 
         # Other constants
-        self.register_buffer("p", torch.tensor(p, dtype=torch.int))
+        self.register_buffer("p", torch.tensor(p, dtype=torch.int), persistent=False)
         self.register_buffer(
-            "covalent_radii", torch.tensor(ase.data.covalent_radii, dtype=dtype)
+            "covalent_radii",
+            torch.tensor(ase.data.covalent_radii, dtype=dtype),
+            persistent=False,
         )
 
     def forward(

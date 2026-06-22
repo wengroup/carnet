@@ -10,7 +10,7 @@ import torch
 from torch import Tensor, nn
 
 from carnet.core.generate_H_unit_vector import load_H_unit_vector
-from carnet.module.utils import BufferList
+from carnet.utils import BufferList
 
 
 class Polyadics(nn.Module):
@@ -32,7 +32,7 @@ class Polyadics(nn.Module):
         # Transposing makes the forward contraction efficient: n_l = a_flat @ H_l
         Hs = [H_dict[l]["H"].t() for l in range(2, L + 1)]
 
-        self.Hs = BufferList(Hs)
+        self.Hs = BufferList(Hs, persistent=False)
 
     def forward(self, a: Tensor) -> Tensor:
         """

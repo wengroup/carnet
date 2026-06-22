@@ -34,9 +34,7 @@ class MagneticCollinearBasis(nn.Module):
         super().__init__()
         self.num_atom_types = num_atom_types
         self.radial_basis_degree = radial_basis_degree
-        self.register_buffer(
-            "output_dim", torch.tensor(radial_basis_degree + 1, dtype=torch.int)
-        )
+        self.output_dim = radial_basis_degree + 1
 
         self.basis = ChebyshevBasis(
             degree=radial_basis_degree, r_max=m_max, r_min=m_min
@@ -115,7 +113,7 @@ class RadialBasis(nn.Module):
         else:
             raise ValueError(f"Unknown basis type: {basis_type}")
 
-        self.register_buffer("output_dim", torch.tensor(output_dim, dtype=torch.int))
+        self.output_dim = output_dim
 
     def forward(self, r: Tensor):
         """
@@ -177,7 +175,7 @@ class ChebyshevBasis(nn.Module):
         self.per_species = r_max.ndim == 1
         self.register_buffer("r_max", r_max, persistent=False)
         self.register_buffer("r_min", r_min, persistent=False)
-        self.register_buffer("output_dim", torch.tensor(degree + 1, dtype=torch.int))
+        self.output_dim = degree + 1
 
     def forward(self, r: Tensor, idx: Tensor = None) -> Tensor:
         """

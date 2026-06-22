@@ -115,7 +115,7 @@ class BaseLitModule(LightningModule):
             # so we can do multiplication
             M = M.reshape(-1, 6 * 6)
 
-            self.register_buffer("M", M)
+            self.register_buffer("M", M, persistent=False)
         else:
             self.register_buffer("M", None)
 

@@ -169,7 +169,7 @@ class SlicedLinearCombination(nn.Module):
 
         # Mapping from t index to slice index
         weight_map = torch.repeat_interleave(torch.tensor(slice_sizes))
-        self.register_buffer("weight_map", weight_map)
+        self.register_buffer("weight_map", weight_map, persistent=False)
 
         self.reset_parameters()
 
@@ -264,7 +264,7 @@ class SlicedLinearCombination2(nn.Module):
 
         # Mapping from t index to slice index.
         weight_map = torch.repeat_interleave(torch.tensor(slice_sizes))
-        self.register_buffer("weight_map", weight_map)
+        self.register_buffer("weight_map", weight_map, persistent=False)
 
         self.reset_parameters()
 
@@ -683,7 +683,7 @@ class SlicedLinearMap(nn.Module):
 
         # Mapping from T index to slice index
         weight_map = torch.repeat_interleave(torch.tensor(slice_sizes))
-        self.register_buffer("weight_map", weight_map)
+        self.register_buffer("weight_map", weight_map, persistent=False)
 
         self.reset_parameters()
 

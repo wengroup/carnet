@@ -18,7 +18,8 @@ from torch import Tensor, nn
 from carnet.core.generate_H import load_H_tensor_and_rule
 from carnet.module.linear import LinearCombination
 from carnet.module.rank_defaults import check_rank
-from carnet.module.utils import BufferList, get_paths
+from carnet.module.utils import get_paths
+from carnet.utils import BufferList
 
 
 class TensorProduct(nn.Module):
@@ -131,7 +132,7 @@ class TensorProduct(nn.Module):
                 key = f"{l1}-{l2}-{l3}-{normalize}"
                 Hs.append(H_data[key]["H"])
 
-            self.path_H[str(l3)] = BufferList(Hs)
+            self.path_H[str(l3)] = BufferList(Hs, persistent=False)
 
     def forward(self, x: Tensor, y: Tensor, R: Optional[Tensor] = None) -> Tensor:
         """

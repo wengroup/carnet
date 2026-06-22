@@ -10,6 +10,62 @@ import torch
 from torch import Tensor, nn
 
 
+class BufferList(nn.Module):
+    """A list of tensors registered as buffers.
+
+    Similar to nn.ParameterList, but for buffers.
+
+    Args:
+        tensors: Tensors to register.
+        persistent: Whether the tensors appear in the module state dict.
+    """
+
+    def __init__(self, tensors: list[Tensor], persistent: bool = True):
+        super().__init__()
+        self.persistent = persistent
+        for i, tensor in enumerate(tensors):
+            self.register_buffer(str(i), tensor, persistent=persistent)
+
+    def __getitem__(self, index: int) -> Tensor:
+        return getattr(self, str(index))
+
+    def __len__(self) -> int:
+        return len(self._buffers)
+
+
+class BufferDict(nn.Module):
+    """A dictionary of tensors registered as buffers.
+
+    Args:
+        tensors: Mapping of names to tensors to register.
+        persistent: Whether the tensors appear in the module state dict.
+    """
+
+    def __init__(self, tensors: dict[str, Tensor], persistent: bool = True):
+        super().__init__()
+        self.persistent = persistent
+        for name, tensor in tensors.items():
+            self.register_buffer(name, tensor, persistent=persistent)
+
+    def __getitem__(self, key: str) -> Tensor:
+        return getattr(self, key)
+
+    def __setitem__(self, key: str, value: Tensor) -> None:
+        self.register_buffer(key, value, persistent=self.persistent)
+
+    def __contains__(self, key: str) -> bool:
+        return hasattr(self, key)
+
+    def keys(self):
+        return dict(self.named_buffers()).keys()
+
+    def values(self):
+        return dict(self.named_buffers()).values()
+
+    def items(self):
+        return self.named_buffers()
+
+
 def smooth_normalize(x: Tensor, dim: int = -1, eps: float = 1e-7) -> Tensor:
     """Normalize ``x`` along ``dim``: ``x / sqrt(‖x‖² + eps)``.
 
@@ -104,39 +160,6 @@ def get_rotation_matrix(
         R = R @ rotations[dim]
 
     return R
-
-
-class BufferDict(nn.Module):
-    """A dictionary of buffers for PyTorch.
-
-    In pytorch, you create a buffer by calling `register_buffer(name, tensor)`.
-
-    This class allows you to create a dictionary of buffers for a dictionary of tensors.
-
-    """
-
-    def __init__(self, d: dict[str, Tensor]):
-        super().__init__()
-        for k, v in d.items():
-            self.register_buffer(k, v)
-
-    def __getitem__(self, k: str) -> Tensor:
-        return getattr(self, k)
-
-    def __setitem__(self, k: str, v: Tensor) -> None:
-        self.register_buffer(k, v)
-
-    def __contains__(self, k: str) -> bool:
-        return hasattr(self, k)
-
-    def keys(self):
-        return dict(self.named_buffers()).keys()
-
-    def values(self):
-        return dict(self.named_buffers()).values()
-
-    def items(self):
-        return self.named_buffers()
 
 
 def json_dump(obj: dict, filename: Path, compress: bool = True) -> None:

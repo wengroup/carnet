@@ -50,7 +50,8 @@ from torch import Tensor, nn
 from carnet.core.generate_H import load_H_tensor_and_rule
 from carnet.module.linear import LinearCombination, LinearCombination2
 from carnet.module.rank_defaults import check_rank
-from carnet.module.utils import BufferList, get_paths
+from carnet.module.utils import get_paths
+from carnet.utils import BufferList
 
 
 class _TensorProductBase(nn.Module):
@@ -133,7 +134,7 @@ class _TensorProductBase(nn.Module):
                 start2, end2 = (3**l2 - 1) // 2, (3 ** (l2 + 1) - 1) // 2
                 H_combined_l3[j, :, start1:end1, start2:end2] = H
             H_combined.append(H_combined_l3)
-        self.H_combined = BufferList(H_combined)
+        self.H_combined = BufferList(H_combined, persistent=False)
 
     @classmethod
     def _get_H_tensor_and_rule(cls) -> dict:
@@ -223,6 +224,7 @@ class TensorProduct(_TensorProductBase):
                 torch.tensor(
                     [[[1.0, 0.0], [0.0, 1.0]], [[0.0, 1.0], [1.0, 0.0]]]
                 ),  # (2, 2, 2)
+                persistent=False,
             )
 
     def forward(self, x: Tensor, y: Tensor, atom_type: Tensor | None = None) -> Tensor:
@@ -399,7 +401,7 @@ class TensorProductWeighted2(_TensorProductBase):
                     # even*odd and odd*even to position 1
                     S_dep_l3[e ^ pf, e, j] = 1.0
             S_dep_list.append(S_dep_l3)
-        self.S_dep = BufferList(S_dep_list)
+        self.S_dep = BufferList(S_dep_list, persistent=False)
 
     def forward(self, x: Tensor, y: Tensor, R: Tensor) -> Tensor:
         r"""
@@ -485,7 +487,7 @@ class TensorProductWeighted3(_TensorProductBase):
                 # if l2%2 is odd, the save the output to position 1
                 S_fp_l3[l2 % 2, j] = 1.0
             S_fp_list.append(S_fp_l3)
-        self.S_fp = BufferList(S_fp_list)
+        self.S_fp = BufferList(S_fp_list, persistent=False)
 
     def forward(self, x: Tensor, y: Tensor, R: Tensor) -> Tensor:
         r"""
