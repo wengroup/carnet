@@ -44,14 +44,14 @@ def main(config: dict, model_class):
     config_ckpt = d["hyper_parameters"]["other_hparams"]
 
     # Preprocess config
-    config = process_config(config, base=config_ckpt)
+    config = process_config(config, base_config=config_ckpt)
 
     # Load data
     with timer("data loading"):
         train_loader, val_loader, test_loader = get_dataloaders(**config["data"])
 
     # Update model config
-    config = resolve_model_config(config, train_loader.dataset, base=config_ckpt)
+    config = resolve_model_config(config, train_loader.dataset, base_config=config_ckpt)
 
     # Warm-start from the checkpoint, overriding all hyperparameters from the config
     model = load_warm_started_model(checkpoint, config, model_class, reset_ema=True)

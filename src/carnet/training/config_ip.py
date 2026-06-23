@@ -12,15 +12,24 @@ process_config = process_config_common
 
 
 def resolve_model_config(
-    config: dict, dataset: DatasetIP, base: dict | None = None
+    config: dict, dataset: DatasetIP, base_config: dict | None = None
 ) -> dict:
     """Finalize the ``model`` config for a non-magnetic potential.
 
     Non-magnetic models have no family-specific fields, so this just delegates to the
-    shared resolver: from the dataset when training from scratch (``base=None``), or
-    reconciled against the checkpoint when fine-tuning.
+    shared resolver: from the dataset when training from scratch
+    (``base_config=None``), or reconciled against the checkpoint when fine-tuning.
+
+    Args:
+        config: The full config dict; its ``model`` section is finalized in place.
+        dataset: The training dataset, used to derive dataset-dependent model values.
+        base_config: The base config to update, for example the config of a pretrained
+            model. If ``None``, no base config is used.
+
+    Returns:
+        The updated config dict.
     """
-    if base is None:
+    if base_config is None:
         return resolve_model_from_scratch_common(config, dataset)
     else:
-        return resolve_model_with_base_common(config, dataset, base)
+        return resolve_model_with_base_common(config, dataset, base_config)

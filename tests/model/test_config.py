@@ -49,7 +49,7 @@ def test_resolve_with_base_overrides_magnetic_shift(tmp_path):
         },
     }
 
-    updated = resolve_model_config(config, dataset=Dataset(), base=config_ckpt)
+    updated = resolve_model_config(config, dataset=Dataset(), base_config=config_ckpt)
     shift = updated["model"]["atomic_energy_shift"]
 
     torch.testing.assert_close(updated["model"]["m_cut"], torch.tensor(2.3))
@@ -74,7 +74,7 @@ def test_resolve_with_base_recomputes_per_species_m_cut():
             return torch.tensor(0.5)
 
     checkpoint_cutoff = torch.ones(27)
-    base = {
+    base_config = {
         "model": {
             "m_cut": checkpoint_cutoff,
             "atomic_energy_shift": torch.zeros(27),
@@ -96,7 +96,7 @@ def test_resolve_with_base_recomputes_per_species_m_cut():
         },
     }
 
-    updated = resolve_model_config(config, dataset=Dataset(), base=base)
+    updated = resolve_model_config(config, dataset=Dataset(), base_config=base_config)
 
     expected = torch.ones(27)
     expected[13] = 1.2
@@ -121,7 +121,7 @@ def test_resolve_with_base_recomputes_magmom_scale():
 
             return scale
 
-    base = {
+    base_config = {
         "model": {
             "m_cut": torch.ones(27),
             "magmom_scale": torch.zeros(27),
@@ -146,7 +146,7 @@ def test_resolve_with_base_recomputes_magmom_scale():
         },
     }
 
-    updated = resolve_model_config(config, dataset=Dataset(), base=base)
+    updated = resolve_model_config(config, dataset=Dataset(), base_config=base_config)
 
     expected = torch.zeros(27)
     expected[13] = 1.5

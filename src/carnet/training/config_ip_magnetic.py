@@ -16,13 +16,21 @@ from .config import (
 )
 
 
-def process_config(config: dict, base: dict | None = None) -> dict:
+def process_config(config: dict, base_config: dict | None = None) -> dict:
     """Resolve the shared config fields, pin ``collinear=False``, and check targets.
 
     ``collinear`` is set internally (not taken from the YAML) so the dataset reads 3-D
     magnetic moments, and the magnetic-force loss is validated against the targets.
+
+    Args:
+        config: The full config dict (mutated in place and returned).
+        base_config: The base config to update, for example the config of a pretrained
+            model. If ``None``, no base config is used.
+
+    Returns:
+        The updated config.
     """
-    config = process_config_common(config, base)
+    config = process_config_common(config, base_config)
     config["data"]["collinear"] = False
     print("Updated data configs - `collinear`: False")
     check_magnetic_forces(config)
@@ -31,91 +39,127 @@ def process_config(config: dict, base: dict | None = None) -> dict:
 
 
 def resolve_model_config(
-    config: dict, dataset: DatasetIP, base: dict | None = None
+    config: dict, dataset: DatasetIP, base_config: dict | None = None
 ) -> dict:
     """Finalize the ``model`` config for a vector-magnetic potential.
 
     Resolves the magnetic-moment cutoff ``m_cut`` and the moment normalization
     ``magmom_scale`` (when ``magmom_polyadics_mode`` requests a dataset-derived scale),
     then delegates the remaining shared fields to the common resolver. Handles both
-    training from scratch (``base=None``) and fine-tuning against a checkpoint; when
-    fine-tuning, each magnetic field defaults to the checkpoint value and is recomputed
-    from the dataset only on request.
+    training from scratch (``base_config=None``) and fine-tuning against a checkpoint;
+    when fine-tuning, each magnetic field defaults to the checkpoint value and is
+    recomputed from the dataset only on request.
+
+    Args:
+        config: The full config dict; its ``model`` section is finalized in place.
+        dataset: The training dataset, used to derive dataset-dependent model values.
+        base_config: The base config to update, for example the config of a pretrained
+            model. If ``None``, no base config is used.
+
+    Returns:
+        The updated config dict.
     """
-    atomic_numbers = config["data"]["atomic_number"]
-    if base is None:
+    if base_config is None:
+        atomic_numbers = config["data"]["atomic_number"]
         m_cut = _resolve_m_cut(config["model"]["m_cut"], dataset, atomic_numbers)
-        resolved_model_values = {"m_cut": m_cut}
+        resolved_values = {"m_cut": m_cut}
         mode = config["model"].get("magmom_polyadics_mode")
         magmom_scale = _resolve_magmom_scale(mode, dataset, atomic_numbers)
         if magmom_scale is not None:
-            resolved_model_values["magmom_scale"] = magmom_scale
+            resolved_values["magmom_scale"] = magmom_scale
 
         return resolve_model_from_scratch_common(
             config,
             dataset,
-            resolved_model_values=resolved_model_values,
+            resolved_values=resolved_values,
             one_body_m_cut=m_cut,
         )
     else:
-        m_cut = _resolve_m_cut_with_base(
-            config["model"], dataset, atomic_numbers, base["model"]
+        # Pop the magnetic keys here so only the common keys remain in `config["model"]`
+        # for `resolve_model_with_base_common` to validate.
+        model_config = config["model"]
+        base_model_config = base_config["model"]
+        base_atomic_numbers = config["data"]["atomic_number"]
+        m_cut = model_config.pop("m_cut", None)
+        magmom_scale = model_config.pop("magmom_scale", None)
+        final_m_cut = _resolve_m_cut_with_base(
+            m_cut, base_model_config, dataset, base_atomic_numbers
         )
-        resolved_model_values = {"m_cut": m_cut}
-        magmom_scale = _resolve_magmom_scale_with_base(
-            config["model"], dataset, atomic_numbers, base["model"]
+        resolved_values = {"m_cut": final_m_cut}
+        final_magmom_scale = _resolve_magmom_scale_with_base(
+            magmom_scale, base_model_config, dataset, base_atomic_numbers
         )
-        if magmom_scale is not None:
-            resolved_model_values["magmom_scale"] = magmom_scale
+        if final_magmom_scale is not None:
+            resolved_values["magmom_scale"] = final_magmom_scale
 
         return resolve_model_with_base_common(
             config,
             dataset,
-            base,
-            resolved_model_values=resolved_model_values,
-            one_body_m_cut=m_cut,
+            base_config,
+            resolved_values=resolved_values,
+            one_body_m_cut=final_m_cut,
         )
 
 
 def _resolve_m_cut(
-    value, dataset: DatasetIP, atomic_numbers: list[int]
+    m_cut, dataset: DatasetIP, atomic_numbers: list[int]
 ) -> torch.Tensor:
-    """Resolve the vector-magnetic moment cutoff ``m_cut`` from the config and dataset."""
+    """Resolve the vector-magnetic moment cutoff ``m_cut`` from the config and dataset.
+
+    Args:
+        m_cut: The ``m_cut`` config value (a vocabulary entry of
+            :func:`resolve_magmom_cut`).
+        dataset: The training dataset, used to compute moment statistics for the
+            ``auto_*`` modes.
+        atomic_numbers: Atomic numbers supported by the model.
+
+    Returns:
+        The resolved ``m_cut`` cutoff tensor.
+    """
     stats = dataset.get_magmom_value_range(atomic_numbers, collinear=False)
 
-    return resolve_magmom_cut(value, "upper", stats, atomic_numbers)
+    return resolve_magmom_cut(m_cut, "upper", stats, atomic_numbers)
 
 
 def _resolve_m_cut_with_base(
-    model_config: dict,
+    m_cut,
+    base_model_config: dict,
     dataset: DatasetIP,
-    atomic_numbers_base: list[int],
-    checkpoint_model: dict,
+    base_atomic_numbers: list[int],
 ) -> torch.Tensor:
     """Resolve the magnetic-moment cutoff ``m_cut`` for fine-tuning.
 
-    A ``null`` value in the config reuses the pretrained (checkpoint) cutoff, while any
+    A ``null`` cutoff in the config reuses the pretrained (checkpoint) cutoff, while any
     other value (float, dict, or ``auto_*``) is recomputed from the finetuning dataset.
     Dataset statistics are computed only when the cutoff is overridden.
+
+    Args:
+        m_cut: The ``m_cut`` config value (a vocabulary entry of
+            :func:`resolve_magmom_cut`, or ``None`` to reuse the checkpoint).
+        base_model_config: The pretrained model's ``model`` config section.
+        dataset: The finetuning training dataset.
+        base_atomic_numbers: All atomic numbers supported by the pretrained model.
+
+    Returns:
+        The resolved ``m_cut`` cutoff tensor.
     """
-    if "m_cut" not in checkpoint_model:
+    if "m_cut" not in base_model_config:
         raise ValueError("This pretrained model does not support `model.m_cut`.")
 
-    value = model_config.pop("m_cut", None)
     stats = (
         None
-        if value is None
-        else dataset.get_magmom_value_range(atomic_numbers_base, collinear=False)
+        if m_cut is None
+        else dataset.get_magmom_value_range(base_atomic_numbers, collinear=False)
     )
-    atomic_numbers_override = list(dataset.get_atomic_number())
+    atomic_numbers = list(dataset.get_atomic_number())
 
     return resolve_magmom_cut_with_base(
         "m_cut",
-        value,
-        checkpoint_model["m_cut"],
+        m_cut,
+        base_model_config["m_cut"],
         stats,
-        atomic_numbers_base,
-        atomic_numbers_override,
+        base_atomic_numbers,
+        atomic_numbers,
         "upper",
     )
 
@@ -129,6 +173,15 @@ def _resolve_magmom_scale(
     scalar) or the per-species RMS for ``"by_species"`` (a per-species tensor), and
     ``None`` for any other mode (the polyadics use a fixed scale, so there is nothing to
     resolve).
+
+    Args:
+        mode: The ``magmom_polyadics_mode`` config value (``"by_dataset"``,
+            ``"by_species"``, or any other mode, which yields ``None``).
+        dataset: The training dataset, used to compute the RMS moment.
+        atomic_numbers: Atomic numbers supported by the model (for the per-species RMS).
+
+    Returns:
+        The scale tensor, or ``None`` when the mode uses a fixed scale.
     """
     if mode == "by_dataset":
         return dataset.get_magmom_rms()
@@ -139,50 +192,66 @@ def _resolve_magmom_scale(
 
 
 def _resolve_magmom_scale_with_base(
-    model_config: dict,
+    magmom_scale,
+    base_model_config: dict,
     dataset: DatasetIP,
-    atomic_numbers_base: list[int],
-    checkpoint_model: dict,
+    base_atomic_numbers: list[int],
 ) -> torch.Tensor | None:
     """Resolve ``magmom_scale`` for fine-tuning.
 
-    A ``null`` value in the config reuses the pretrained scale, returning ``None`` so the
+    A ``null`` scale in the config reuses the pretrained scale, returning ``None`` so the
     caller leaves the checkpoint value untouched. ``"auto"`` recomputes the scale from
     the finetuning dataset using the checkpoint's ``magmom_polyadics_mode``, warning if
     it differs from the pretrained scale.
+
+    Args:
+        magmom_scale: The ``magmom_scale`` config value (``None`` to reuse the
+            checkpoint, or ``"auto"`` to recompute).
+        base_model_config: The pretrained model's ``model`` config section.
+        dataset: The finetuning training dataset, used to recompute the scale.
+        base_atomic_numbers: All atomic numbers supported by the pretrained model.
+
+    Returns:
+        The resolved scale tensor, or ``None`` to leave the checkpoint scale untouched.
+
+    Raises:
+        ValueError: If ``magmom_scale`` is neither ``None`` nor ``"auto"``, the
+            checkpoint mode does not derive a scale from the dataset, or the recomputed
+            scale's shape does not match the pretrained scale.
     """
-    value = model_config.pop("magmom_scale", None)
-    if value is None:
+    if magmom_scale is None:
         return None
-    if value != "auto":
+    if magmom_scale != "auto":
         raise ValueError("`magmom_scale` should be either `null` or `'auto'`.")
 
-    mode = checkpoint_model.get("magmom_polyadics_mode")
-    scale = _resolve_magmom_scale(mode, dataset, atomic_numbers_base)
-    if scale is None:
+    base_mode = base_model_config.get("magmom_polyadics_mode")
+    final_magmom_scale = _resolve_magmom_scale(base_mode, dataset, base_atomic_numbers)
+    if final_magmom_scale is None:
         raise ValueError(
             "`magmom_scale: auto` requires a pretrained model whose "
             "`magmom_polyadics_mode` derives the scale from the dataset "
             "('by_dataset' or 'by_species')."
         )
 
-    checkpoint_value = checkpoint_model["magmom_scale"]
-    scale = scale.to(dtype=checkpoint_value.dtype, device=checkpoint_value.device)
-    if scale.shape != checkpoint_value.shape:
+    base_magmom_scale = base_model_config["magmom_scale"]
+    final_magmom_scale = final_magmom_scale.to(
+        dtype=base_magmom_scale.dtype, device=base_magmom_scale.device
+    )
+    if final_magmom_scale.shape != base_magmom_scale.shape:
         raise ValueError(
             "`magmom_scale` must preserve the pretrained shape "
-            f"{checkpoint_value.shape}; got {scale.shape}."
+            f"{base_magmom_scale.shape}; got {final_magmom_scale.shape}."
         )
-    atomic_numbers_override = list(dataset.get_atomic_number())
-    scale = merge_per_species_with_base(
-        scale, checkpoint_value, atomic_numbers_override
+    atomic_numbers = list(dataset.get_atomic_number())
+    final_magmom_scale = merge_per_species_with_base(
+        final_magmom_scale, base_magmom_scale, atomic_numbers
     )
-    if not torch.equal(scale, checkpoint_value):
+    if not torch.equal(final_magmom_scale, base_magmom_scale):
         warnings.warn(
             "Inconsistent `magmom_scale`. Value in the pretrained model is "
-            f"{checkpoint_value}, whereas the finetuning value is {scale}. Changing the "
-            "magnetic-moment normalization the pretrained weights were tuned for may "
-            "lead to unstable finetuning."
+            f"{base_magmom_scale}, whereas the finetuning value is "
+            f"{final_magmom_scale}. Changing the magnetic-moment normalization the "
+            "pretrained weights were tuned for may lead to unstable finetuning."
         )
 
-    return scale
+    return final_magmom_scale
