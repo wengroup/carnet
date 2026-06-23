@@ -563,13 +563,18 @@ class InteratomicPotentialLitModule(LightningModule):
         optimizer = instantiate_class(model_params, self.optimizer_hparams)
 
         # lr scheduler
-        class_path = self.lr_scheduler_hparams.get("class_path")
+        # `lr_scheduler` may be a class_path/init_args dict, or `none`/`null` (or a dict
+        # whose `class_path` is `none`/`null`) to disable the scheduler (constant LR).
+        hparams = self.lr_scheduler_hparams
+        if not isinstance(hparams, dict):
+            hparams = {}
+        class_path = hparams.get("class_path")
         if class_path is None or class_path == "none":
             scheduler = None
             monitor = None
         else:
             if class_path == "torch.optim.lr_scheduler.ReduceLROnPlateau":
-                monitor = self.lr_scheduler_hparams.get("monitor")
+                monitor = hparams.get("monitor")
                 if monitor is None:
                     raise ValueError(
                         "Please provide a `monitor` for the learning rate scheduler: "
@@ -577,7 +582,7 @@ class InteratomicPotentialLitModule(LightningModule):
                     )
             else:
                 monitor = None
-            scheduler = instantiate_class(optimizer, self.lr_scheduler_hparams)
+            scheduler = instantiate_class(optimizer, hparams)
 
         if scheduler is None:
             return optimizer
