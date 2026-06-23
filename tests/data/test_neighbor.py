@@ -159,12 +159,12 @@ def test_bcc_fe_invariants(get_neigh, pbc):
 
 
 @pytest.mark.parametrize("get_neigh", BACKENDS)
-@pytest.mark.parametrize("pbc", list(product([False, True], repeat=3)))
+@pytest.mark.parametrize(
+    "pbc", [pbc for pbc in product([False, True], repeat=3) if not all(pbc)]
+)
 def test_bcc_fe_perturb_non_periodic_axes(get_neigh, pbc):
     """Shrinking the cell along non-periodic axes must not change the result."""
     pbc = tuple(pbc)
-    if all(pbc):
-        pytest.skip("no non-periodic axis to perturb")
 
     cell, pos, _ = _bcc_fe()
     perturbed = cell.copy()

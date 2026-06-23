@@ -83,12 +83,13 @@ class AtomicTensorModel(nn.Module):
 
         self.backbone = Backbone(
             F=F,
-            max_L=max_L,
+            feature_max_L=max_L,
+            polyadics_max_L=max_L,
             num_atom_types=num_atom_types,
             r_cut=r_cut,
             num_layers=num_layers,
             num_average_neigh=num_average_neigh,
-            max_out_L=max(output_signature.keys()),
+            final_output_max_L=max(output_signature.keys()),
             max_degree=max_degree,
             radial_basis_degree=radial_basis_degree,
             radial_basis_type=radial_basis_type,
@@ -209,12 +210,13 @@ class StructureTensorModel(nn.Module):
 
         self.backbone = Backbone(
             F=F,
-            max_L=max_L,
+            feature_max_L=max_L,
+            polyadics_max_L=max_L,
             num_atom_types=num_atom_types,
             r_cut=r_cut,
             num_layers=num_layers,
             num_average_neigh=num_average_neigh,
-            max_out_L=max(output_signature.keys()),
+            final_output_max_L=max(output_signature.keys()),
             max_degree=max_degree,
             radial_basis_degree=radial_basis_degree,
             radial_basis_type=radial_basis_type,
