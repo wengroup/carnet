@@ -3,6 +3,7 @@ import pytest
 import torch
 
 from carnet.training.config import check_config
+from carnet.training.config_ip import resolve_model_config as resolve_model_config_ip
 from carnet.training.config_ip_magnetic import resolve_model_config
 
 
@@ -13,6 +14,71 @@ def test_check_config_rejects_ratio_without_target():
     }
     with pytest.raises(ValueError, match="stress_ratio"):
         check_config(config)
+
+
+def test_shift_file_from_scratch_builds_full_tensor(tmp_path):
+    shift_path = tmp_path / "shift.json"
+    pd.DataFrame({"atomic_number": [13, 26], "energy": [-5.0, -3.0]}).to_json(
+        shift_path
+    )
+    config = {
+        "data": {"atomic_number": [13, 26], "r_cut": 5.0},
+        "model": {
+            "atomic_energy_shift": str(shift_path),
+            "atomic_energy_scale": None,
+            "num_average_neigh": None,
+        },
+    }
+
+    updated = resolve_model_config_ip(config, dataset=None)
+    shift = updated["model"]["atomic_energy_shift"]
+
+    assert shift.shape == (27,)
+    torch.testing.assert_close(shift[13], torch.tensor(-5.0))
+    torch.testing.assert_close(shift[26], torch.tensor(-3.0))
+
+
+def test_shift_file_from_scratch_requires_all_species(tmp_path):
+    shift_path = tmp_path / "shift.json"
+    pd.DataFrame({"atomic_number": [13], "energy": [-5.0]}).to_json(shift_path)
+    config = {
+        "data": {"atomic_number": [13, 26], "r_cut": 5.0},
+        "model": {
+            "atomic_energy_shift": str(shift_path),
+            "atomic_energy_scale": None,
+            "num_average_neigh": None,
+        },
+    }
+
+    with pytest.raises(ValueError, match=r"does not provide values.*\[26\]"):
+        resolve_model_config_ip(config, dataset=None)
+
+
+def test_shift_file_finetune_requires_all_dataset_species(tmp_path):
+    class Dataset:
+        def get_atomic_number(self):
+            return [13, 26]
+
+    shift_path = tmp_path / "shift.json"
+    pd.DataFrame({"atomic_number": [13], "energy": [-5.0]}).to_json(shift_path)
+    base_config = {
+        "model": {
+            "atomic_energy_shift": torch.ones(27),
+            "atomic_energy_scale": torch.tensor(1.0),
+            "num_average_neigh": torch.tensor(4.0),
+        }
+    }
+    config = {
+        "data": {"atomic_number": [13, 26], "r_cut": 5.0},
+        "model": {
+            "atomic_energy_shift": str(shift_path),
+            "atomic_energy_scale": None,
+            "num_average_neigh": None,
+        },
+    }
+
+    with pytest.raises(ValueError, match=r"dataset species.*\[26\]"):
+        resolve_model_config_ip(config, dataset=Dataset(), base_config=base_config)
 
 
 def test_resolve_with_base_overrides_magnetic_shift(tmp_path):
@@ -28,7 +94,9 @@ def test_resolve_with_base_overrides_magnetic_shift(tmp_path):
             return {"global_max": 2.0}
 
     shift_path = tmp_path / "shift.json"
-    pd.DataFrame({"atomic_number": [13], "energy": [-5.0]}).to_json(shift_path)
+    pd.DataFrame({"atomic_number": [13, 26], "energy": [-5.0, -9.0]}).to_json(
+        shift_path
+    )
     pretrained_shift = torch.ones(27, 1)
     config_ckpt = {
         "model": {

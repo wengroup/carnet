@@ -110,6 +110,7 @@ def resolve_model_from_scratch_common(
             shift,
             dataset,
             config["data"]["atomic_number"],
+            config["data"]["atomic_number"],
             one_body_m_cut,
             model_config.get("atomic_energy_shift_basis_degree", 0),
         )
@@ -171,10 +172,14 @@ def resolve_model_with_base_common(
     """
     base_model_config = base_config["model"]
     model_config = config["model"]
+
     # Pinned to the checkpoint's species by `_resolve_data_with_base` (config must not
     # provide `atomic_number` when finetuning).
     base_atomic_numbers = config["data"]["atomic_number"]
     final_r_cut = config["data"]["r_cut"]
+
+    dataset_atomic_numbers = dataset.get_atomic_number()
+
     resolved_values = resolved_values or {}
 
     # atomic_energy_shift: a null config value reuses the checkpoint; otherwise recompute
@@ -192,12 +197,13 @@ def resolve_model_with_base_common(
             shift,
             dataset,
             base_atomic_numbers,
+            dataset_atomic_numbers,
             one_body_m_cut,
             base_shift_degree,
         )
-        atomic_numbers = _get_atomic_energy_shift_rows(shift, dataset)
+
         final_shift = merge_per_species_with_base(
-            final_shift, base_shift, atomic_numbers, base_atomic_numbers
+            final_shift, base_shift, dataset_atomic_numbers, base_atomic_numbers
         )
         should_warn, message = consistency_warning(k, base_shift, final_shift)
         if should_warn:
@@ -625,7 +631,8 @@ def _apply_resolved_values(config: dict, resolved_values: dict) -> dict:
 def _resolve_atomic_energy_shift(
     shift,
     dataset: DatasetIP,
-    atomic_numbers: list[int],
+    base_atomic_numbers: list[int],
+    dataset_atomic_numbers: list[int],
     one_body_m_cut: torch.Tensor | None,
     basis_degree: int,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
@@ -635,7 +642,9 @@ def _resolve_atomic_energy_shift(
         shift: The ``atomic_energy_shift`` config value: ``"auto"`` (fit from the
             dataset) or a path to an atomic-energy JSON file.
         dataset: Dataset used for automatic fitting.
-        atomic_numbers: Atomic numbers supported by the model.
+        base_atomic_numbers: Atomic numbers supported by the model.
+        dataset_atomic_numbers: Atomic numbers present in the current training dataset.
+            A shift file must provide all of these species.
         one_body_m_cut: Magnetic magnitude cutoff, or ``None`` for a non-magnetic model.
         basis_degree: Degree of the magnetic one-body Chebyshev expansion.
 
@@ -662,7 +671,11 @@ def _resolve_atomic_energy_shift(
     else:
         # Per-element constants read from a file; no fitted energies are produced.
         shift = _build_atomic_energy_shift_from_file(
-            shift, atomic_numbers, magnetic_shift, basis_degree
+            shift,
+            base_atomic_numbers,
+            dataset_atomic_numbers,
+            magnetic_shift,
+            basis_degree,
         )
 
         return shift, None
@@ -670,7 +683,8 @@ def _resolve_atomic_energy_shift(
 
 def _build_atomic_energy_shift_from_file(
     path: str,
-    atomic_numbers: list[int],
+    base_atomic_numbers: list[int],
+    dataset_atomic_numbers: list[int],
     magnetic_shift: bool,
     basis_degree: int,
 ) -> torch.Tensor:
@@ -678,7 +692,9 @@ def _build_atomic_energy_shift_from_file(
 
     Args:
         path: Path to a JSON file with ``atomic_number`` and ``energy`` columns.
-        atomic_numbers: Atomic numbers supported by the model.
+        base_atomic_numbers: Atomic numbers supported by the model.
+        dataset_atomic_numbers: Atomic numbers present in the current training dataset.
+            Every one must appear in the file.
         magnetic_shift: Whether the model expands the shift over a magnetic basis.
         basis_degree: Degree of the magnetic basis (must be 0 for a file shift, since a
             file supplies only one constant per element).
@@ -686,15 +702,25 @@ def _build_atomic_energy_shift_from_file(
     Returns:
         A ``(max(Z) + 1,)`` tensor, or ``(max(Z) + 1, basis_degree + 1)`` for a
         magnetic model, with the file constant placed in the degree-0 slot.
+
+    Raises:
+        ValueError: If the file contains species not supported by the model or omits a
+            species present in the dataset.
     """
     df = _read_atomic_energy_file(path)
 
     file_atomic_numbers = [int(z) for z in df["atomic_number"]]
-    unsupported = set(file_atomic_numbers).difference(atomic_numbers)
+    unsupported = set(file_atomic_numbers).difference(base_atomic_numbers)
     if unsupported:
         raise ValueError(
             "Atomic-energy shift file contains species not supported by the "
             f"model: {sorted(unsupported)}."
+        )
+    missing = set(dataset_atomic_numbers).difference(file_atomic_numbers)
+    if missing:
+        raise ValueError(
+            "Atomic-energy shift file does not provide values for dataset species: "
+            f"{sorted(missing)}."
         )
     if magnetic_shift and basis_degree != 0:
         raise ValueError(
@@ -703,9 +729,9 @@ def _build_atomic_energy_shift_from_file(
         )
 
     if magnetic_shift:
-        shift = torch.zeros(max(atomic_numbers) + 1, basis_degree + 1)
+        shift = torch.zeros(max(base_atomic_numbers) + 1, basis_degree + 1)
     else:
-        shift = torch.zeros(max(atomic_numbers) + 1)
+        shift = torch.zeros(max(base_atomic_numbers) + 1)
     for _, row in df.iterrows():
         z = int(row["atomic_number"])
         if magnetic_shift:
@@ -714,29 +740,6 @@ def _build_atomic_energy_shift_from_file(
             shift[z] = row["energy"]
 
     return shift
-
-
-def _get_atomic_energy_shift_rows(shift, dataset: DatasetIP) -> list[int]:
-    """Return the atomic numbers (per-species rows) a shift override replaces.
-
-    Args:
-        shift: The ``atomic_energy_shift`` config value: ``"auto"`` (replaces every
-            species in the dataset) or a path to an atomic-energy file (replaces only the
-            species listed in the file).
-        dataset: The training dataset, whose atomic numbers the ``"auto"`` case replaces.
-
-    Returns:
-        The atomic numbers whose shift the override recomputes; used to merge the
-        override onto the pretrained shift while leaving other species untouched.
-    """
-    if not isinstance(shift, str):
-        raise ValueError(f"Cannot determine atomic-energy shift rows for {shift!r}.")
-    elif shift == "auto":
-        return list(dataset.get_atomic_number())
-    else:
-        df = _read_atomic_energy_file(shift)
-
-        return [int(z) for z in df["atomic_number"]]
 
 
 def _read_atomic_energy_file(path: str) -> pd.DataFrame:
