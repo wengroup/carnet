@@ -15,10 +15,10 @@ from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetTensor
 from carnet.data.transform import ConsecutiveAtomType
-from carnet.model.pl.config import read_config
-from carnet.model.pl.trainer import TensorPyTorchTrainer
-from carnet.model.pl.utils import get_git_commit
 from carnet.model.tensor_model import AtomicTensorModel
+from carnet.training.config import read_config
+from carnet.training.trainer import TensorPyTorchTrainer
+from carnet.training.utils import get_git_commit
 
 
 def get_dataset(

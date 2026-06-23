@@ -2,8 +2,8 @@ import pandas as pd
 import pytest
 import torch
 
-from carnet.model.pl.config import check_config
-from carnet.model.pl.config_ip_magnetic import resolve_model_config
+from carnet.training.config import check_config
+from carnet.training.config_ip_magnetic import resolve_model_config
 
 
 def test_check_config_rejects_ratio_without_target():

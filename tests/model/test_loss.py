@@ -1,9 +1,9 @@
-"""Tests for the per-property and stepwise Huber loss in `carnet.model.pl.loss`."""
+"""Tests for the per-property and stepwise Huber loss in `carnet.training.loss`."""
 
 import torch
 from torch import nn
 
-from carnet.model.pl.loss import HuberLoss, huber_loss
+from carnet.training.loss import HuberLoss, huber_loss
 
 
 def test_huber_loss_scalar_matches_torch():

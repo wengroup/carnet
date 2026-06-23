@@ -12,14 +12,14 @@ from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetTensor
 from carnet.data.transform import ConsecutiveAtomType
-from carnet.model.pl.config import read_config
-from carnet.model.pl.pl_tensor_model import AtomicTensorLitModule
-from carnet.model.pl.utils import (
+from carnet.model.tensor_model import AtomicTensorModel
+from carnet.training.config import read_config
+from carnet.training.pl_tensor_model import AtomicTensorLitModule
+from carnet.training.utils import (
     get_git_commit,
     instantiate_class,
     load_model,
 )
-from carnet.model.tensor_model import AtomicTensorModel
 
 
 def get_dataset(
@@ -314,7 +314,7 @@ def main(config: dict):
     # process, since their state will be restored from the checkpoint.
     # Then, if you want to change the hyperparameters of the lr_scheduler, you can
     # update the checkpoint file manually, e.g. via:
-    # carnet.model.pl.utils.update_checkpoint()
+    # carnet.training.utils.update_checkpoint()
     #
     # This will only change stuff that is related to the training process that is
     # native to lightning, like the ones mentioned above; it will not update stuff

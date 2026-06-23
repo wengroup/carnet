@@ -202,7 +202,7 @@ def update_checkpoint(
 
 if __name__ == "__main__":
     # from carnet.model.ip import InteratomicPotential
-    # from carnet.model.pl.pl_ip import InteratomicPotentialLitModule
+    # from carnet.training.pl_ip import InteratomicPotentialLitModule
     #
     # lit_model = load_model(
     #     InteratomicPotentialLitModule,

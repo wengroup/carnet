@@ -109,7 +109,7 @@ The `natt` library (`github.com/mjwen/natt`) provides `get_H_numerical_even` / `
 - `BaseDataset` / `DatasetIP` / `DatasetTensor` — PyG `InMemoryDataset` subclasses; pre-process computes neighbor lists (matscipy) and caches to `_processed.pt`.
 - `ConsecutiveAtomType` transform: maps atomic numbers to consecutive integers (0, 1, 2, …) as required by `nn.Embedding`.
 
-### Training (`src/carnet/model/pl/`)
+### Training (`src/carnet/training/`)
 
 Training uses PyTorch Lightning. Key classes:
 - `InteratomicPotentialLitModule` (`pl_ip.py`) — LightningModule for IP training (energy, forces, stress losses).

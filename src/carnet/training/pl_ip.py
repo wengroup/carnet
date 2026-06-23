@@ -22,14 +22,14 @@ from torch import nn
 from torchmetrics import MeanAbsoluteError, MeanSquaredError
 
 from carnet.data.data import get_edge_vec_batch
-from carnet.model.force_stress import apply_strain
-
-from ..force_stress import (
+from carnet.model.force_stress import (
+    apply_strain,
     compute_forces,
     compute_forces_magnetic_forces,
     compute_forces_stress,
     compute_forces_stress_magnetic_forces,
 )
+
 from .loss import HuberLoss, validate_huber_delta
 
 
@@ -81,7 +81,7 @@ class InteratomicPotentialLitModule(LightningModule):
         # forces can each use their own loss. mse / mae are identical for every property;
         # for huber, `delta` must be a dict keyed by property, each value either a scalar
         # or a stepwise schedule `{threshold: [...], delta: [...]}` (see
-        # carnet.model.pl.loss).
+        # carnet.training.loss).
         loss_type = self.loss_hparams.get("type", None)
         if loss_type == "mse":
             fn = nn.functional.mse_loss

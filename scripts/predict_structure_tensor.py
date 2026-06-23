@@ -10,9 +10,9 @@ from torch_geometric.loader.dataloader import DataLoader
 from carnet.core.convert import Converter
 from carnet.data.dataset import Dataset
 from carnet.data.transform import ConsecutiveAtomType
-from carnet.model.pl.pl_tensor_model import StructureTensorLitModule
-from carnet.model.pl.utils import load_model
 from carnet.model.tensor_model import StructureTensorModel
+from carnet.training.pl_tensor_model import StructureTensorLitModule
+from carnet.training.utils import load_model
 
 
 def get_dataloader(

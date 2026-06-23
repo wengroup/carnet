@@ -4,8 +4,8 @@ from ema_pytorch import EMA
 from lightning import LightningModule
 from torch import nn
 
-from carnet.model.pl.utils import load_model
 from carnet.model.readout import OneBodyMagneticEnergy
+from carnet.training.utils import load_model
 
 
 class _ModelWithBuffer(nn.Module):

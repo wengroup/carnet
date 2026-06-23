@@ -197,7 +197,7 @@ class InteratomicPotentialMagnetic(nn.Module):
     tensors carry Nz=2 sectors: sector 0 for time-even and sector 1 for time-odd
     components.
 
-    Use :class:`~carnet.model.pl.pl_ip.InteratomicPotentialMagneticLitModule`
+    Use :class:`~carnet.training.pl_ip.InteratomicPotentialLitModule`
     for training.
     """
 

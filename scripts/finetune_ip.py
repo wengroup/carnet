@@ -20,12 +20,12 @@ import lightning as L
 import torch
 
 from carnet.model.ip import InteratomicPotentialMagnetic
-from carnet.model.pl.config import read_config
 
-# from carnet.model.pl.config_ip import process_config, resolve_model_config
-# from carnet.model.pl.config_ip_collinear import process_config, resolve_model_config
-from carnet.model.pl.config_ip_magnetic import process_config, resolve_model_config
-from carnet.model.pl.run import get_dataloaders, load_warm_started_model, run_phase
+# from carnet.training.config_ip import process_config, resolve_model_config
+# from carnet.training.config_ip_collinear import process_config, resolve_model_config
+from carnet.training.config import read_config
+from carnet.training.config_ip_magnetic import process_config, resolve_model_config
+from carnet.training.run import get_dataloaders, load_warm_started_model, run_phase
 from carnet.utils import timer
 
 

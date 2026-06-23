@@ -12,14 +12,10 @@ from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetTensor
 from carnet.data.transform import ConsecutiveAtomType
-from carnet.model.pl.config import read_config
-from carnet.model.pl.pl_tensor_model import StructureTensorLitModule
-from carnet.model.pl.utils import (
-    get_git_commit,
-    instantiate_class,
-    load_model,
-)
 from carnet.model.tensor_model import StructureTensorModel
+from carnet.training.config import read_config
+from carnet.training.pl_tensor_model import StructureTensorLitModule
+from carnet.training.utils import get_git_commit, instantiate_class, load_model
 
 
 def get_dataset(
@@ -317,7 +313,7 @@ def main(config: dict):
     # new values are provided in `config`, they won't be effective, since their state
     # will be restored from the checkpoint. Then, if you want to change them, you can
     # manually update the checkpoint file, e.g. via:
-    # carnet.model.pl.utils.update_checkpoint()
+    # carnet.training.utils.update_checkpoint()
     #
     # This will only change stuff that is related to the training process that is
     # native to lightning, like the ones mentioned above; it will not update stuff

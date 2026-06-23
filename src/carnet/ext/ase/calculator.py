@@ -12,8 +12,8 @@ from carnet.model.force_stress import (
     compute_forces_stress_single_config,
 )
 from carnet.model.ip import InteratomicPotential
-from carnet.model.pl.pl_ip import InteratomicPotentialLitModule
-from carnet.model.pl.utils import load_model
+from carnet.training.pl_ip import InteratomicPotentialLitModule
+from carnet.training.utils import load_model
 
 
 class CarnetCalculator(Calculator):

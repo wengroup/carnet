@@ -6,8 +6,8 @@ import torch
 
 from carnet.ext.lammps.mliap import LAMMPS_MLIAP_CarNet
 from carnet.model.ip import InteratomicPotential
-from carnet.model.pl.pl_ip import InteratomicPotentialLitModule
-from carnet.model.pl.utils import load_model
+from carnet.training.pl_ip import InteratomicPotentialLitModule
+from carnet.training.utils import load_model
 
 
 def export_model_for_lammps_mliap(

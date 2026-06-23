@@ -15,8 +15,7 @@ from torchmetrics import MeanAbsoluteError, MeanSquaredError
 
 from carnet.core.convert import Converter
 from carnet.data.data import get_edge_vec_batch
-
-from ..force_stress import compute_forces
+from carnet.model.force_stress import compute_forces
 
 
 class MultiTaskLitModule(LightningModule):
