@@ -7,6 +7,7 @@ from carnet.data.dataset import DatasetIP
 
 from .config import (
     check_magnetic_forces,
+    check_model_config_keys,
     merge_per_species_with_base,
     process_config_common,
     resolve_magmom_cut,
@@ -75,17 +76,32 @@ def resolve_model_config(
             one_body_m_cut=m_cut,
         )
     else:
-        # Pop the magnetic keys here so only the common keys remain in `config["model"]`
-        # for `resolve_model_with_base_common` to validate.
+        allowed_model_keys = [
+            "atomic_energy_shift",
+            "atomic_energy_scale",
+            "num_average_neigh",
+            "m_cut",
+            "magmom_scale",
+        ]
+        check_model_config_keys(config["model"], allowed_model_keys)
+
+        # Pop the magnetic keys before resolving the remaining common keys.
         model_config = config["model"]
         base_model_config = base_config["model"]
         base_atomic_numbers = config["data"]["atomic_number"]
+        resolved_values = {}
+
+        # m_cut: a null value reuses the base cutoff; otherwise resolve and merge the
+        # cutoff using the finetuning dataset.
         m_cut = model_config.pop("m_cut", None)
-        magmom_scale = model_config.pop("magmom_scale", None)
         final_m_cut = _resolve_m_cut_with_base(
             m_cut, base_model_config, dataset, base_atomic_numbers
         )
-        resolved_values = {"m_cut": final_m_cut}
+        resolved_values["m_cut"] = final_m_cut
+
+        # magmom_scale: a null value leaves the base scale unchanged; "auto" resolves
+        # and merges a new scale from the finetuning dataset.
+        magmom_scale = model_config.pop("magmom_scale", None)
         final_magmom_scale = _resolve_magmom_scale_with_base(
             magmom_scale, base_model_config, dataset, base_atomic_numbers
         )

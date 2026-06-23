@@ -35,50 +35,6 @@ from .utils import get_git_commit
 # --------------------------------------------------------------------------------------
 
 
-def read_config(path: Path) -> dict:
-    """Load a YAML config file into a plain dict.
-
-    Args:
-        path: Path to the YAML config file.
-
-    Returns:
-        The parsed config as a nested dict.
-    """
-    with open(path, "r") as f:
-        config = yaml.safe_load(f)
-
-    return config
-
-
-def check_config(config: dict) -> None:
-    """Check that each enabled loss term has a matching target in the ``data`` section.
-
-    Args:
-        config: The full config dict (reads the ``loss`` and ``data`` sections).
-
-    Raises:
-        ValueError: If a per-target loss ratio is positive but the target is not
-            requested in ``data.target_names``.
-    """
-    if (
-        config["loss"].get("forces_ratio", 0.0) > 1e-8
-        and "forces" not in config["data"]["target_names"]
-    ):
-        raise ValueError(
-            "Config inconsistency: `forces_ratio` is set in `loss`, but `forces` not "
-            "provided in `data.target_names`."
-        )
-
-    if (
-        config["loss"].get("stress_ratio", 0.0) > 1e-8
-        and "stress" not in config["data"]["target_names"]
-    ):
-        raise ValueError(
-            "Config inconsistency: `stress_ratio` is set in `loss`, but `stress` not "
-            "provided in `data.target_names`."
-        )
-
-
 def process_config_common(config: dict, base_config: dict | None = None) -> dict:
     """Resolve the ``data`` config, record the git commit, and validate.
 
@@ -209,24 +165,6 @@ def resolve_model_with_base_common(
     Returns:
         The updated config dict.
     """
-    # Keys the finetuning config may override. Family-specific keys (e.g. magnetic
-    # cutoffs) are popped by the caller before delegating here, so only these common
-    # keys may remain in the `model` section.
-    allowed_model_keys = [
-        "atomic_energy_shift",
-        "atomic_energy_scale",
-        "num_average_neigh",
-    ]
-    for k in config["model"]:
-        if k not in allowed_model_keys:
-            raise ValueError(
-                f"When finetuning, `{k}` should not be provided, since it needs to be "
-                f"the same as (and will be set to) the corresponding value in the "
-                "pretrained model. Please remove it from the `model` section of the "
-                "config file. The allowed keys in the `model` section are: "
-                f"{allowed_model_keys}."
-            )
-
     base_model_config = base_config["model"]
     model_config = config["model"]
     # Pinned to the checkpoint's species by `_resolve_data_with_base` (config must not
@@ -319,6 +257,71 @@ def resolve_model_with_base_common(
             **resolved_values,
         },
     )
+
+
+def read_config(path: Path) -> dict:
+    """Load a YAML config file into a plain dict.
+
+    Args:
+        path: Path to the YAML config file.
+
+    Returns:
+        The parsed config as a nested dict.
+    """
+    with open(path, "r") as f:
+        config = yaml.safe_load(f)
+
+    return config
+
+
+def check_config(config: dict) -> None:
+    """Check that each enabled loss term has a matching target in the ``data`` section.
+
+    Args:
+        config: The full config dict (reads the ``loss`` and ``data`` sections).
+
+    Raises:
+        ValueError: If a per-target loss ratio is positive but the target is not
+            requested in ``data.target_names``.
+    """
+    if (
+        config["loss"].get("forces_ratio", 0.0) > 1e-8
+        and "forces" not in config["data"]["target_names"]
+    ):
+        raise ValueError(
+            "Config inconsistency: `forces_ratio` is set in `loss`, but `forces` not "
+            "provided in `data.target_names`."
+        )
+
+    if (
+        config["loss"].get("stress_ratio", 0.0) > 1e-8
+        and "stress" not in config["data"]["target_names"]
+    ):
+        raise ValueError(
+            "Config inconsistency: `stress_ratio` is set in `loss`, but `stress` not "
+            "provided in `data.target_names`."
+        )
+
+
+def check_model_config_keys(model_config: dict, allowed_model_keys: list[str]) -> None:
+    """Check model keys allowed when updating a base config.
+
+    Args:
+        model_config: The new model config containing values that may override the base.
+        allowed_model_keys: Model keys that may be provided as overrides.
+
+    Raises:
+        ValueError: If ``model_config`` contains a key that cannot override the base.
+    """
+    for key in model_config:
+        if key not in allowed_model_keys:
+            raise ValueError(
+                f"When finetuning, `{key}` should not be provided, since it needs to be "
+                f"the same as (and will be set to) the corresponding value in the "
+                "pretrained model. Please remove it from the `model` section of the "
+                "config file. The allowed keys in the `model` section are: "
+                f"{allowed_model_keys}."
+            )
 
 
 def merge_per_species_with_base(
@@ -420,7 +423,8 @@ def resolve_magmom_cut(
             the padding offset used by the ``auto_*`` modes.
         stats: Magnetic-moment statistics from ``DatasetIP.get_magmom_value_range``.
             Only read for the ``auto_*`` modes.
-        atomic_numbers: Atomic numbers supported by the model.
+        atomic_numbers: All atomic numbers the cutoff is built over (the dataset's
+            species when training from scratch, the pretrained model's when fine-tuning).
 
     Returns:
         A 0-D tensor for shared cutoffs, or a ``(max(Z) + 1,)`` tensor (indexed by

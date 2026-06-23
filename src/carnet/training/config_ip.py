@@ -3,6 +3,7 @@
 from carnet.data.dataset import DatasetIP
 
 from .config import (
+    check_model_config_keys,
     process_config_common,
     resolve_model_from_scratch_common,
     resolve_model_with_base_common,
@@ -32,4 +33,11 @@ def resolve_model_config(
     if base_config is None:
         return resolve_model_from_scratch_common(config, dataset)
     else:
+        allowed_model_keys = [
+            "atomic_energy_shift",
+            "atomic_energy_scale",
+            "num_average_neigh",
+        ]
+        check_model_config_keys(config["model"], allowed_model_keys)
+
         return resolve_model_with_base_common(config, dataset, base_config)

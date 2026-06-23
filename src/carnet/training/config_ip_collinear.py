@@ -6,6 +6,7 @@ from carnet.data.dataset import DatasetIP
 
 from .config import (
     check_magnetic_forces,
+    check_model_config_keys,
     process_config_common,
     resolve_magmom_cut,
     resolve_magmom_cut_with_base,
@@ -70,8 +71,16 @@ def resolve_model_config(
             one_body_m_cut=_get_one_body_m_cut(m_bounds),
         )
     else:
-        # Pop the magnetic bounds here so only the common keys remain in
-        # `config["model"]` for `resolve_model_with_base_common` to validate.
+        allowed_model_keys = [
+            "atomic_energy_shift",
+            "atomic_energy_scale",
+            "num_average_neigh",
+            "m_min",
+            "m_max",
+        ]
+        check_model_config_keys(config["model"], allowed_model_keys)
+
+        # Pop the magnetic bounds before resolving the remaining common keys.
         model_config = config["model"]
         base_model_config = base_config["model"]
         base_atomic_numbers = config["data"]["atomic_number"]
