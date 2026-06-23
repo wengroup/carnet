@@ -20,10 +20,15 @@ data:
   val_batch_size: 20
   test_batch_size: 20
 
-# Dataset-derived settings default to the checkpoint values. Set one to auto to
-# recompute it from the finetuning dataset.
+# Dataset-derived settings default to the checkpoint values. Magnetic cutoffs accept
+# a float, per-species dict, `auto_global`, or `auto_per_species`; `null` reuses the
+# checkpoint value. `atomic_energy_shift` accepts `auto` or a JSON file;
+# `atomic_energy_scale` accepts a number or `auto`. `magmom_scale` accepts `auto`
+# (recompute from the dataset using the pretrained `magmom_polyadics_mode`); `null`
+# reuses the checkpoint value.
 model:
   m_cut: null
+  magmom_scale: null
   num_average_neigh: null
   atomic_energy_shift: null
   atomic_energy_scale: null

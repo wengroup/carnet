@@ -4,7 +4,6 @@ import subprocess
 from pathlib import Path
 
 import torch
-import yaml
 from lightning.pytorch.cli import instantiate_class as lit_instantiate_class
 
 
@@ -19,13 +18,6 @@ def instantiate_class(d: dict | list[dict]):
         raise ValueError(f"Cannot instantiate class from {d}")
 
 
-def get_args(path: Path):
-    """Get the arguments from the config file."""
-    with open(path, "r") as f:
-        config = yaml.safe_load(f)
-    return config
-
-
 def load_model(
     lit_model_cls,
     model_cls,
@@ -33,7 +25,7 @@ def load_model(
     map_location: str = None,
     overrides: dict | None = None,
     params_load_mode: str = "separate",
-    reset_ema_step: bool = False,
+    reset_ema: bool = False,
 ):
     """
     Load the lightning module from checkpoint.
@@ -83,7 +75,7 @@ def load_model(
               have better performance than the "running" parameters. This is typically
               better than "running" for finetuning as well, as the "ema" parameters are
               usually more stable than the "running".
-        reset_ema_step: Whether to reset the internal EMA step to zero and mark EMA as
+        reset_ema: Whether to reset the internal EMA step to zero and mark EMA as
             uninitialized after loading the checkpoint, so its averaging schedule
             starts from scratch. This can be useful for fine-tuning.
     """
@@ -103,12 +95,10 @@ def load_model(
     # Of course, most model_hparams (e.g. channel size) should never be overridden,
     # but some (e.g. atomic energy shift) can be overridden, e.g.,  for finetuning.
     overrides = overrides or {}
-    model_hparams_config = None
     if overrides:
-        other_hparams = overrides.get("other_hparams", {})
-        model_hparams_config = other_hparams.get("model")
-        if model_hparams_config:
-            for k, v in model_hparams_config.items():
+        model_hparams_overrides = overrides.get("other_hparams", {}).get("model")
+        if model_hparams_overrides:
+            for k, v in model_hparams_overrides.items():
                 model_hparams[k] = v
 
             # Add model_hparams back to other_hparams, to be saved to checkpoint file
@@ -139,7 +129,7 @@ def load_model(
             f"Unsupported params_load_mode: {params_load_mode}. Options: {supported}."
         )
 
-    if reset_ema_step:
+    if reset_ema:
         # Reset both checkpointed EMA state buffers so the averaging schedule starts
         # from scratch while retaining the loaded EMA parameters.
         lit_model.ema.step.zero_()

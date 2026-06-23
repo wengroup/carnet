@@ -32,7 +32,9 @@ def test_get_magmom_value_range_vector():
     configs = [
         _FakeConfig([26, 26, 13], [[3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 0.0]]),
     ]
-    stats = DatasetIP.get_magmom_value_range(configs, atomic_numbers=[13, 26])
+    stats = DatasetIP.get_magmom_value_range(
+        configs, atomic_numbers=[13, 26], collinear=False
+    )
 
     assert stats["per_species_max"].shape == (27,)
     assert stats["per_species_min"].shape == (27,)
@@ -65,12 +67,14 @@ def test_get_magmom_value_range_fill_absent_with_global():
         _FakeConfig([26, 26, 13], [[3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 0.0]]),
     ]
     # Z=14 (Si) is absent from the data.
-    sentinels = DatasetIP.get_magmom_value_range(configs, atomic_numbers=[13, 26])
+    sentinels = DatasetIP.get_magmom_value_range(
+        configs, atomic_numbers=[13, 26], collinear=False
+    )
     assert sentinels["per_species_max"][14].isneginf()
     assert sentinels["per_species_min"][14].isposinf()
 
     filled = DatasetIP.get_magmom_value_range(
-        configs, atomic_numbers=[13, 26], fill_absent_with_global=True
+        configs, atomic_numbers=[13, 26], collinear=False, fill_absent_with_global=True
     )
     assert filled["per_species_max"][14] == filled["global_max"]
     assert filled["per_species_min"][14] == filled["global_min"]
@@ -81,7 +85,9 @@ def test_get_magmom_value_range_collinear():
     configs = [
         _FakeConfig([26, 26, 13], [2.0, -3.0, 0.5]),
     ]
-    stats = DatasetIP.get_magmom_value_range(configs, atomic_numbers=[13, 26])
+    stats = DatasetIP.get_magmom_value_range(
+        configs, atomic_numbers=[13, 26], collinear=True
+    )
 
     assert stats["per_species_max"].shape == (27,)
     assert stats["per_species_min"].shape == (27,)

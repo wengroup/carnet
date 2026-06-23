@@ -15,8 +15,9 @@ from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetTensor
 from carnet.data.transform import ConsecutiveAtomType
+from carnet.model.pl.config import read_config
 from carnet.model.pl.trainer import TensorPyTorchTrainer
-from carnet.model.pl.utils import get_args, get_git_commit
+from carnet.model.pl.utils import get_git_commit
 from carnet.model.tensor_model import StructureTensorModel
 
 
@@ -270,7 +271,7 @@ if __name__ == "__main__":
     # config_file = Path(__file__).parent / "configs" / "config_dielectric_tensor.yaml"
     config_file = Path(__file__).parent / "configs" / "config_elastic_tensor.yaml"
 
-    config = get_args(config_file)
+    config = read_config(config_file)
     pprint(config)
 
     # Set wandb proxy

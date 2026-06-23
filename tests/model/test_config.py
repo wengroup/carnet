@@ -1,0 +1,154 @@
+import pandas as pd
+import pytest
+import torch
+
+from carnet.model.pl.config import check_config
+from carnet.model.pl.config_ip_magnetic import resolve_model_config
+
+
+def test_check_config_rejects_ratio_without_target():
+    config = {
+        "loss": {"stress_ratio": 1.0},
+        "data": {"target_names": ["energy", "forces"]},
+    }
+    with pytest.raises(ValueError, match="stress_ratio"):
+        check_config(config)
+
+
+def test_resolve_with_base_overrides_magnetic_shift(tmp_path):
+    """Fine-tuning recomputes a global cutoff and replaces the magnetic shift."""
+
+    class Dataset:
+        def get_atomic_number(self):
+            return [13]
+
+        def get_magmom_value_range(
+            self, atomic_numbers, collinear, fill_absent_with_global=False
+        ):
+            return {"global_max": 2.0}
+
+    shift_path = tmp_path / "shift.json"
+    pd.DataFrame({"atomic_number": [13], "energy": [-5.0]}).to_json(shift_path)
+    pretrained_shift = torch.ones(27, 1)
+    config_ckpt = {
+        "model": {
+            "m_cut": torch.tensor(3.0),
+            "atomic_energy_shift_basis_degree": 0,
+            "atomic_energy_shift": pretrained_shift,
+            "atomic_energy_scale": torch.tensor(1.0),
+            "num_average_neigh": torch.tensor(4.0),
+        }
+    }
+    config = {
+        "data": {"atomic_number": [13, 26], "r_cut": 5.0},
+        "model": {
+            "m_cut": "auto_global",
+            "atomic_energy_shift": str(shift_path),
+            "atomic_energy_scale": None,
+            "num_average_neigh": None,
+        },
+    }
+
+    updated = resolve_model_config(config, dataset=Dataset(), base=config_ckpt)
+    shift = updated["model"]["atomic_energy_shift"]
+
+    torch.testing.assert_close(updated["model"]["m_cut"], torch.tensor(2.3))
+    assert shift.shape == (27, 1)
+    torch.testing.assert_close(shift[13], torch.tensor([-5.0]))
+    torch.testing.assert_close(shift[26], pretrained_shift[26])
+
+
+def test_resolve_with_base_recomputes_per_species_m_cut():
+    class Dataset:
+        def get_atomic_number(self):
+            return [13]
+
+        def get_magmom_value_range(self, atomic_numbers, collinear):
+            per_species_max = torch.full((27,), 2.0)
+            per_species_max[13] = 1.0
+            per_species_max[26] = 2.0
+
+            return {"per_species_max": per_species_max}
+
+        def get_root_mean_square_force(self):
+            return torch.tensor(0.5)
+
+    checkpoint_cutoff = torch.ones(27)
+    base = {
+        "model": {
+            "m_cut": checkpoint_cutoff,
+            "atomic_energy_shift": torch.zeros(27),
+            "atomic_energy_scale": torch.tensor(1.0),
+            "num_average_neigh": torch.tensor(4.0),
+        }
+    }
+    config = {
+        "data": {
+            "atomic_number": [13, 26],
+            "r_cut": 5.0,
+            "target_names": ["energy", "forces"],
+        },
+        "model": {
+            "m_cut": "auto_per_species",
+            "atomic_energy_shift": None,
+            "atomic_energy_scale": "auto",
+            "num_average_neigh": None,
+        },
+    }
+
+    updated = resolve_model_config(config, dataset=Dataset(), base=base)
+
+    expected = torch.ones(27)
+    expected[13] = 1.2
+    torch.testing.assert_close(updated["model"]["m_cut"], expected)
+    torch.testing.assert_close(
+        updated["model"]["atomic_energy_scale"], torch.tensor(0.5)
+    )
+
+
+def test_resolve_with_base_recomputes_magmom_scale():
+    """`magmom_scale: auto` recomputes the scale from the finetuning dataset using the
+    checkpoint's `magmom_polyadics_mode`; `m_cut: null` reuses the checkpoint."""
+
+    class Dataset:
+        def get_atomic_number(self):
+            return [13]
+
+        def get_magmom_rms_per_species(self, atomic_numbers):
+            scale = torch.zeros(27)
+            scale[13] = 1.5
+            scale[26] = 2.5
+
+            return scale
+
+    base = {
+        "model": {
+            "m_cut": torch.ones(27),
+            "magmom_scale": torch.zeros(27),
+            "magmom_polyadics_mode": "by_species",
+            "atomic_energy_shift": torch.zeros(27),
+            "atomic_energy_scale": torch.tensor(1.0),
+            "num_average_neigh": torch.tensor(4.0),
+        }
+    }
+    config = {
+        "data": {
+            "atomic_number": [13, 26],
+            "r_cut": 5.0,
+            "target_names": ["energy", "forces"],
+        },
+        "model": {
+            "m_cut": None,
+            "magmom_scale": "auto",
+            "atomic_energy_shift": None,
+            "atomic_energy_scale": None,
+            "num_average_neigh": None,
+        },
+    }
+
+    updated = resolve_model_config(config, dataset=Dataset(), base=base)
+
+    expected = torch.zeros(27)
+    expected[13] = 1.5
+    torch.testing.assert_close(updated["model"]["magmom_scale"], expected)
+    torch.testing.assert_close(updated["model"]["m_cut"], torch.ones(27))

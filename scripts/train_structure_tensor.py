@@ -12,9 +12,9 @@ from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetTensor
 from carnet.data.transform import ConsecutiveAtomType
+from carnet.model.pl.config import read_config
 from carnet.model.pl.pl_tensor_model import StructureTensorLitModule
 from carnet.model.pl.utils import (
-    get_args,
     get_git_commit,
     instantiate_class,
     load_model,
@@ -362,7 +362,7 @@ if __name__ == "__main__":
     # )
     # config_file = Path(__file__).parent / "configs" / "config_dipole_moment_tensor.yaml"
 
-    config = get_args(config_file)
+    config = read_config(config_file)
     pprint(config)
 
     # Set wandb proxy

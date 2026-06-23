@@ -365,28 +365,29 @@ class DatasetIP(BaseDataset):
         return rms_per_species
 
     def get_magmom_value_range(
-        self, atomic_numbers: list[int], fill_absent_with_global: bool = False
+        self,
+        atomic_numbers: list[int],
+        collinear: bool,
+        fill_absent_with_global: bool = False,
     ) -> dict:
         """Per-species and global min/max of the magnetic moment over the dataset.
 
-        Auto-detects the magmom layout from the data: collinear datasets store a 1-D
-        signed scalar moment per atom (range computed on the signed value), while
-        non-collinear datasets store a 3-vector per atom (range computed on the
-        magnitude ``‖m‖`` ≥ 0).
+        The ``collinear`` flag selects what the returned min/max refer to:
 
-        Used by the training script to resolve the ``auto_global`` /
-        ``auto_per_species`` magnetic-cutoff modes (e.g. upper cutoff
-        ``1.1 * max + 0.1``, lower cutoff ``1.1 * min − 0.1``).
+        - ``collinear=True`` (signed scalar moment per atom): the range is over the
+          **signed** moment, so ``min`` may be negative and ``max`` positive.
+        - ``collinear=False`` (3-vector moment per atom): the range is over the
+          **magnitude** ``‖m‖ ≥ 0``, so both ``min`` and ``max`` are non-negative.
 
         Args:
             atomic_numbers: Ordered list of unique atomic numbers.
-            fill_absent_with_global: If True, slots in the per-species tensors that
-                correspond to atomic numbers not present in the dataset are filled
-                with ``global_min`` / ``global_max`` instead of the ``-inf`` / ``+inf``
-                sentinels left by the scatter-reduce. Set this when the returned
-                tensors will be used downstream as model state (e.g. resolved into a
-                per-species cutoff buffer) and need to be finite everywhere — even at
-                slots that are never indexed at runtime. Defaults to False (honest
+            collinear: Whether the dataset's moments are collinear scalars. Must match
+                how the dataset was loaded; it selects whether the range is taken over
+                the signed moment (collinear) or its magnitude (non-collinear).
+            fill_absent_with_global: If True, slots in the per-species tensors for
+                atomic numbers not present in the dataset are filled with
+                ``global_min`` / ``global_max`` instead of the ``-inf`` / ``+inf``
+                sentinels left by the scatter-reduce. Defaults to False (honest
                 sentinels).
 
         Returns:
@@ -403,8 +404,8 @@ class DatasetIP(BaseDataset):
         per_species_max = torch.full((max_z + 1,), float("-inf"))
         for config in self:
             magmom = config.y["magmom"]
-            # collinear → signed scalar; non-collinear → magnitude ‖m‖
-            vals = magmom if magmom.ndim == 1 else magmom.norm(dim=-1)  # (Na,)
+            # collinear → signed scalar moment; non-collinear → magnitude ‖m‖
+            vals = magmom if collinear else magmom.norm(dim=-1)  # (Na,)
             per_species_min.scatter_reduce_(
                 0, config["atomic_number"], vals, reduce="amin", include_self=True
             )
