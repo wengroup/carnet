@@ -14,10 +14,14 @@ model. Two situations are supported:
 provide model-family-specific ``resolve_model_config`` functions.
 
 The functions are grouped by audience: those used by all ``config_ip*`` modules come
-first, then those used only by the magnetic families, then private helpers.
+first, then those used only by the magnetic families, then private helpers, with the
+finetuning-consistency warning registry (`consistency_warning` and its tables) at the
+end.
 """
 
 import itertools
+from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 import pandas as pd
@@ -195,11 +199,9 @@ def resolve_model_with_base_common(
         final_shift = merge_per_species_with_base(
             final_shift, base_shift, atomic_numbers, base_atomic_numbers
         )
-        if base_shift is None or not torch.equal(final_shift, base_shift):
-            warnings.warn(
-                f"Inconsistent `{k}`. Value in the pretrained model is "
-                f"{base_shift}, whereas the finetuning value is {final_shift}."
-            )
+        should_warn, message = consistency_warning(k, base_shift, final_shift)
+        if should_warn:
+            warnings.warn(message)
 
     # atomic_energy_scale: a null config value reuses the checkpoint; otherwise recompute
     # and warn on change.
@@ -216,11 +218,9 @@ def resolve_model_with_base_common(
             config["data"].get("target_names", []),
             fitted_energies,
         )
-        if base_scale is None or not bool(final_scale == base_scale):
-            warnings.warn(
-                f"Inconsistent `{k}`. Value in the pretrained model is {base_scale}, "
-                f"whereas the finetuning value is {final_scale}."
-            )
+        should_warn, message = consistency_warning(k, base_scale, final_scale)
+        if should_warn:
+            warnings.warn(message)
 
     # num_average_neigh: a null config value reuses the checkpoint; "auto" recomputes
     # from the dataset.
@@ -232,17 +232,11 @@ def resolve_model_with_base_common(
         final_num_average_neigh = base_num_average_neigh
     elif num_average_neigh == "auto":
         final_num_average_neigh = dataset.get_num_average_neigh()
-        if base_num_average_neigh is None or not bool(
-            final_num_average_neigh == base_num_average_neigh
-        ):
-            warnings.warn(
-                f"Inconsistent `{k}`. Value in the pretrained model is "
-                f"{base_num_average_neigh}, whereas the finetuning value is "
-                f"{final_num_average_neigh}. Changing `num_average_neigh` rescales the "
-                "neighbor "
-                f"aggregation normalization the pretrained weights were tuned for, which "
-                f"may lead to unstable finetuning."
-            )
+        should_warn, message = consistency_warning(
+            k, base_num_average_neigh, final_num_average_neigh
+        )
+        if should_warn:
+            warnings.warn(message)
     else:
         raise ValueError(f"`{k}` should be either `null` or `'auto'`.")
 
@@ -506,13 +500,9 @@ def resolve_magmom_cut_with_base(
     final_cutoff = merge_per_species_with_base(
         final_cutoff, base_cutoff, atomic_numbers
     )
-    if not torch.equal(final_cutoff, base_cutoff):
-        warnings.warn(
-            f"Inconsistent `{name}`. Value in the pretrained model is "
-            f"{base_cutoff}, whereas the finetuning value is {final_cutoff}. Changing "
-            "the magnetic basis normalization range the pretrained weights were tuned "
-            "for may lead to unstable finetuning."
-        )
+    should_warn, message = consistency_warning(name, base_cutoff, final_cutoff)
+    if should_warn:
+        warnings.warn(message)
 
     return final_cutoff
 
@@ -581,13 +571,9 @@ def _resolve_data_with_base(config: dict, base_config: dict) -> dict:
         final_r_cut = base_r_cut
     else:
         final_r_cut = r_cut
-    if r_cut is not None and r_cut != base_r_cut:
-        warnings.warn(
-            f"Inconsistent `{k}`. Value in the pretrained model is {base_r_cut}, "
-            f"whereas value from the config is {r_cut}. Changing `r_cut` changes the "
-            f"number of neighbors per atom, and thus the feature distribution the "
-            f"pretrained weights were tuned for, which may lead to unstable finetuning."
-        )
+    should_warn, message = consistency_warning(k, base_r_cut, final_r_cut)
+    if should_warn:
+        warnings.warn(message)
     data_config[k] = final_r_cut
     print(f"Updated data configs - `{k}`: {final_r_cut}")
 
@@ -814,3 +800,142 @@ def _resolve_atomic_energy_scale(
         )
     else:
         return dataset.get_std_residual_atomic_energy(fitted_energies)
+
+
+# --------------------------------------------------------------------------------------
+# finetuning consistency warnings
+# --------------------------------------------------------------------------------------
+#
+# When fine-tuning from a pretrained (base) model, several config values should match the
+# base for the pretrained weights to stay valid (and a few, like `atomic_energy_shift`,
+# are instead expected to adapt to the new dataset). Rather than scattering the warning
+# text across the resolvers, the expectation and reason for each parameter are centralized
+# here; every resolution site calls `consistency_warning` and issues the returned message
+# itself, so each warning is attributed to its own resolver rather than to this module.
+
+
+class WarningReason(str, Enum):
+    """Reason text for a finetuning-consistency warning."""
+
+    radial_cutoff = (
+        "Changing `r_cut` changes the number of neighbors per atom, and thus the feature "
+        "distribution the pretrained weights were tuned for, which may lead to unstable "
+        "finetuning."
+    )
+    energy_shift = (
+        "The atomic energy shift is the per-element energy reference and should track the "
+        "finetuning dataset's DFT settings (e.g. functional and accuracy), so it is "
+        "expected to differ from the pretrained model."
+    )
+    energy_scale = (
+        "Changing `atomic_energy_scale` rescales the energy target the pretrained weights "
+        "were tuned for, which may lead to unstable finetuning."
+    )
+    neighbor_normalization = (
+        "Changing `num_average_neigh` rescales the neighbor aggregation normalization the "
+        "pretrained weights were tuned for, which may lead to unstable finetuning."
+    )
+    magnetic_cutoff = (
+        "Changing the magnetic basis normalization range the pretrained weights were "
+        "tuned for may lead to unstable finetuning."
+    )
+    magmom_normalization = (
+        "Changing the magnetic-moment normalization the pretrained weights were tuned for "
+        "may lead to unstable finetuning."
+    )
+
+
+@dataclass(frozen=True)
+class ConsistencyRule:
+    """Whether a finetuning value should match the base value, and why.
+
+    Args:
+        expect_same: Whether the resolved (finetuning) value is expected to equal the base
+            value. ``True`` warns when it changed; ``False`` warns when it did *not* change
+            (e.g. `atomic_energy_shift`, which should adapt to the finetuning dataset).
+        reason: The `WarningReason` explaining the expectation.
+    """
+
+    expect_same: bool
+    reason: WarningReason
+
+
+# Per-parameter consistency expectation, keyed by config parameter name.
+_FINETUNE_CONSISTENCY: dict[str, ConsistencyRule] = {
+    "r_cut": ConsistencyRule(expect_same=True, reason=WarningReason.radial_cutoff),
+    "atomic_energy_shift": ConsistencyRule(
+        expect_same=False, reason=WarningReason.energy_shift
+    ),
+    "atomic_energy_scale": ConsistencyRule(
+        expect_same=True, reason=WarningReason.energy_scale
+    ),
+    "num_average_neigh": ConsistencyRule(
+        expect_same=True, reason=WarningReason.neighbor_normalization
+    ),
+    "m_cut": ConsistencyRule(expect_same=True, reason=WarningReason.magnetic_cutoff),
+    "m_min": ConsistencyRule(expect_same=True, reason=WarningReason.magnetic_cutoff),
+    "m_max": ConsistencyRule(expect_same=True, reason=WarningReason.magnetic_cutoff),
+    "magmom_scale": ConsistencyRule(
+        expect_same=True, reason=WarningReason.magmom_normalization
+    ),
+}
+
+
+def consistency_warning(name: str, base_value, final_value) -> tuple[bool, str]:
+    """Build the finetuning-consistency warning for a resolved value, if any.
+
+    Looks up ``name`` in `_FINETUNE_CONSISTENCY` for whether the finetuning value is
+    expected to equal the pretrained (base) value and the reason, and reports whether the
+    expectation is violated together with the message to issue. The caller issues the
+    warning itself (``warnings.warn``) so it is attributed to the real resolution site
+    rather than to this helper.
+
+    Args:
+        name: The config parameter name; must be a key of `_FINETUNE_CONSISTENCY`.
+        base_value: The value from the pretrained model (may be ``None`` if the
+            pretrained model did not set it).
+        final_value: The resolved finetuning value.
+
+    Returns:
+        ``(should_warn, message)``; ``message`` is empty when ``should_warn`` is False.
+    """
+    rule = _FINETUNE_CONSISTENCY[name]
+    if _values_equal(base_value, final_value) == rule.expect_same:
+        return False, ""
+
+    reason = rule.reason.value
+    if rule.expect_same:
+        message = (
+            f"Inconsistent `{name}`. Value in the pretrained model is {base_value}, "
+            f"whereas the finetuning value is {final_value}. {reason}"
+        )
+    else:
+        message = (
+            f"`{name}` matches the pretrained value ({base_value}), but it is expected "
+            f"to differ when fine-tuning. {reason}"
+        )
+
+    return True, message
+
+
+def _values_equal(a, b) -> bool:
+    """Compare two config values, treating ``None`` and tensors correctly.
+
+    A ``None`` is equal only to another ``None`` (a missing pretrained value never equals
+    a resolved one); tensors compare by shape and (tolerant) element closeness; everything
+    else compares with ``==``.
+
+    Tensors use ``allclose`` rather than exact equality because the ``auto`` recompute
+    paths can produce tiny floating-point differences (reduction order, dtype/device
+    casts) on otherwise identical data, which exact equality would flag as a spurious
+    inconsistency. The shape is still checked exactly, since ``allclose`` broadcasts.
+    """
+    if a is None or b is None:
+        return a is b
+    if isinstance(a, torch.Tensor) or isinstance(b, torch.Tensor):
+        a, b = torch.as_tensor(a), torch.as_tensor(b)
+        return a.shape == b.shape and torch.allclose(
+            a.to(torch.float64), b.to(torch.float64)
+        )
+
+    return bool(a == b)

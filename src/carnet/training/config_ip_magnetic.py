@@ -8,6 +8,7 @@ from carnet.data.dataset import DatasetIP
 from .config import (
     check_magnetic_forces,
     check_model_config_keys,
+    consistency_warning,
     merge_per_species_with_base,
     process_config_common,
     resolve_magmom_cut,
@@ -262,12 +263,10 @@ def _resolve_magmom_scale_with_base(
     final_magmom_scale = merge_per_species_with_base(
         final_magmom_scale, base_magmom_scale, atomic_numbers
     )
-    if not torch.equal(final_magmom_scale, base_magmom_scale):
-        warnings.warn(
-            "Inconsistent `magmom_scale`. Value in the pretrained model is "
-            f"{base_magmom_scale}, whereas the finetuning value is "
-            f"{final_magmom_scale}. Changing the magnetic-moment normalization the "
-            "pretrained weights were tuned for may lead to unstable finetuning."
-        )
+    should_warn, message = consistency_warning(
+        "magmom_scale", base_magmom_scale, final_magmom_scale
+    )
+    if should_warn:
+        warnings.warn(message)
 
     return final_magmom_scale
