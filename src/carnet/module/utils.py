@@ -9,7 +9,7 @@ def get_paths(
     mode: str = "full",
     level: int = None,
     polar_only: bool = False,
-    l2_even_parity: bool = False,
+    l2_even: bool = False,
     downward: bool = False,
 ) -> dict[int, list[tuple[int, int, int]]]:
     """Get the paths from L1 and L2 to L3.
@@ -70,42 +70,43 @@ def get_paths(
 
         level: level value for the `level` mode. Ignored for other modes.
 
-        polar_only: If `Ture`, only include paths that produce polar tensors. This
-            should be used together with `l2_even_parity` (see below).
+        polar_only: If `True`, only keep paths whose output stays in the even
+            (parity-conserving) sector. Use together with `l2_even` (see below). When
+            `False`, no parity constraint is applied and paths are determined solely by
+            `mode` (`l2_even` is ignored).
 
-        l2_even_parity: Whether the tensor associated with l2 is always of even
-            time reversal symmetry. This should be used together with `polar_only`.
+        l2_even: Parity of the rank-l2 component of the second input tensor under the
+            relevant Z2 symmetry. It is used when `polar_only=True`; ignored otherwise.
+            The parity is a function of rank:
+              - `False`: p2 = (-1)^l2  (standard alternating grading, i.e. polar)
+              - `True` : p2 = +1       (even at every rank)
+            This is a generic Z2 even/odd label asserted by the caller; the identical
+            bookkeeping applies to spatial inversion (polar/axial) and to time reversal
+            (T-even/T-odd). We use "polar" language below for concreteness. Examples,
+            for a polar vector v (e.g. position) and an axial vector m (e.g. a magnetic
+            moment) -- their rank-l2 polyadics under spatial inversion (P) and time
+            reversal (T):
 
-            `polar_only` and `l2_even_parity` together define the parity constraint on
-            the allowed paths.
+                            P (inversion)            T (time reversal)
+              v (polar)     v -> -v => (-1)^l2       v ->  v => +1
+                            => l2_even=False         => l2_even=True
+              m (axial)     m ->  m => +1            m -> -m => (-1)^l2
+                            => l2_even=True          => l2_even=False
 
-            When `polar_only` is `False`, (l2_even_parity` is ignored), no parity
-            constraint is applied and the paths are determined solely by the `mode`.
+            So v and m swap between the two cases when going from P to T.
 
-            When `polar_only=True` and `l2_even_parity=False`, we restrict the paths to
-            only those that produce polar tensors. In addition, `l2_even_parity=False`
-            indicates that l2 is associated with a tensor whose parity is (-1)^l2.
-            In this case, given that l1 and l2 are the ranks of two polar tensors,
-            their parities are p1 = (-1)^l1 and p2 = (-1)^l2. Then the parity of l3 is
-            p3 = p1 * p2 = (-1)^(l1+l2). If we want to stay in the polar tensor space,
-            we need p3 = (-1)^l3, which leads to the condition that l1 + l2 - l3 should
-            be even.
-            Note, l1+l2-l3 is even is always true for the `lite` and `camp` modes by
-            construction, so no additional paths are removed in these two modes.
-
-            When `polar_only=True` and `l2_even_parity=False`, we restrict the paths to
-            only those that produce polar tensors, In addition, `l2_even_parity=True`
-            indicates that is associated with a tensor whose parity is always even,
-            i.e. p2=1. In this case, l1 is still associated with a polar tensor,
-            whose parity is p1 = (-1)^l1. Then, the output parity is p3 = p1 * p2 =
-            (-1)^l1. And, of course, we want p3 = (-1)^l3. This leads to the condition
-            that l1 - l3 should be even.
+            Parity composition. When `polar_only=True` we assume the first input has the
+            standard (polar) grading, p1 = (-1)^l1. The output parity is p3 = p1 * p2,
+            and we keep only paths with p3 = (-1)^l3 (an even/polar output):
+              - l2_even=False: p2 = (-1)^l2 => p3 = p1 * p2 = (-1)^(l1+l2) => keep if l1+l2-l3 even.
+                (Always true for `lite` and `camp` modes by construction, so no paths are
+                removed there.)
+              - l2_even=True : p2 = +1  => p3 = p1 * p2 = (-1)^l1  => keep if l1-l3 even.
 
             To sum:
             - polar_only=False: no parity constraint.
-            - polar_only=True, l2_even_parity=False: l1 + l2 - l3 should be even. This
-              is automatically satisfied for `lite` and `camp` modes.
-            - polar_only=True, l2_even_parity=True: l1 - l3 should be even.
+            - polar_only=True, l2_even=False: l1 + l2 - l3 should be even.
+            - polar_only=True, l2_even=True : l1 - l3 should be even.
 
         downward: Only paths that go from higher-rank tensors to lower-rank tensors
             are allowed. This can be useful when the goal is to propagate information
@@ -120,8 +121,8 @@ def get_paths(
         tuple is a valid path from l1 and l2 to l3.
     """
 
-    def is_polar(l1, l2, l, l2_even_parity):
-        if l2_even_parity:
+    def is_polar(l1, l2, l, l2_even):
+        if l2_even:
             return (l1 + l) % 2 == 0
         else:
             return (l1 + l2 + l) % 2 == 0
@@ -167,7 +168,7 @@ def get_paths(
                     continue
 
                 # If polar_only, only keep paths that produce polar tensors
-                if polar_only and not is_polar(l1, l2, l, l2_even_parity):
+                if polar_only and not is_polar(l1, l2, l, l2_even):
                     continue
 
                 paths[l].append((l1, l2, l))
@@ -186,7 +187,7 @@ if __name__ == "__main__":
         for polar in [False, True]:
             print("\n" + "#" * 40)
 
-            for l2_even_parity in [False, True]:
+            for l2_even in [False, True]:
                 if mode in ["level"]:
                     level = L2
                 elif mode in ["level2"]:
@@ -200,14 +201,14 @@ if __name__ == "__main__":
                     mode,
                     level=level,
                     polar_only=polar,
-                    l2_even_parity=l2_even_parity,
+                    l2_even=l2_even,
                     downward=True,
                 )
 
                 print("\n" + "#" * 20)
                 print(f"mode: {mode}")
                 print(f"polar_only: {polar}")
-                print(f"l2_even_parity: {l2_even_parity}")
+                print(f"l2_even: {l2_even}")
                 print(f": {L1}")
                 print("Number of paths:", {k: len(v) for k, v in paths.items()})
                 pprint(paths)

@@ -690,8 +690,30 @@ class _TPMagmom(nn.Module):
         super().__init__()
         self.F = F
 
-        # x is the Nz=2 atom feature; y is the dense magmom polyadic. Weighted2
-        # routes per path via S_dep based on each path's l2-parity.
+        # x is the Nz=2 atom feature; y is the dense magmom polyadic (the l2 input).
+        # Weighted2 routes the Nz=2 time-reversal sector per path via S_dep based on
+        # each path's l2-parity.
+        #
+        # SPATIAL PARITY NOTE (easy to get lost here -- but this is CORRECT, and there is
+        # NO polar/axial mixing): Weighted2 builds its paths with get_paths(l2_even=False),
+        # i.e. the magmom polyadic is labeled POLAR under spatial inversion (p2 = (-1)^l2),
+        # even though a magnetic moment is physically AXIAL (p2 = +1 at every rank). This
+        # is deliberate and correct, not an oversight:
+        #   * NO polar/axial mixing. With polar_only, the kept paths satisfy
+        #     l1 + l2 + l3 = even, which preserves the invariant  p = (-1)^(l+s)  for every
+        #     feature (s = time-reversal sector). So each (rank l, sector s) slot carries a
+        #     single, well-defined parity: s=0 -> polar, s=1 -> axial. Polar and axial
+        #     contributions never land in the same slot -- the time-reversal sector keeps
+        #     them apart. (Equivalently, the model welds T-even<=>polar, T-odd<=>axial onto
+        #     one Z2; the off-diagonal sectors are unreachable.)
+        #   * Correct energy. It lives at (l=0, s=0) -> a true polar scalar, hence exactly
+        #     inversion- AND time-symmetric. Equivalently, for the even-moment terms the
+        #     energy is built from, time reversal absorbs the polar-vs-axial sign
+        #     (improper-invariance-with-m-polar + time reversal => the physical axial law).
+        #   * Keeping l2_even=False retains the linear exchange term m_i·m_j. Setting
+        #     l2_even=True together with polar_only would forbid axial rank-1 features and
+        #     drop m_i·m_j (leaving only |m| and (m_i·m_j)^2) -- worse for fitting.
+        # See the get_paths `l2_even` docstring for the parity bookkeeping.
         self.tp = TensorProductWeighted2(
             F,
             L_in,
@@ -700,6 +722,7 @@ class _TPMagmom(nn.Module):
             normalize="unity",
             path_mode=tp_path_mode,
             path_polar_only=tp_path_polar_only,
+            l2_even=False,  # magmom polyadic labeled polar on purpose -- see note above
             level=level,
         )
 
@@ -768,6 +791,10 @@ class _TPMagmomEdge(nn.Module):
     ):
         super().__init__()
         self.F = F
+        # y is the magmom polyadic (l2 input). Weighted3 uses get_paths(l2_even=False),
+        # treating it as POLAR under spatial inversion though a magnetic moment is
+        # physically AXIAL -- intentional; see the spatial-parity note in _TPMagmom and
+        # the get_paths `l2_even` docstring.
         self.tp = TensorProductWeighted3(
             F,
             L_in,
@@ -776,6 +803,7 @@ class _TPMagmomEdge(nn.Module):
             normalize="unity",
             path_mode=tp_path_mode,
             path_polar_only=tp_path_polar_only,
+            l2_even=False,  # magmom polyadic labeled polar on purpose -- see note above
             level=level,
         )
         n_paths = sum(len(v) for v in self.tp.paths.values())

@@ -80,6 +80,7 @@ class _TensorProductBase(nn.Module):
         normalize: str = "unity",
         path_mode: str = "full",
         path_polar_only: bool = False,
+        l2_even: bool = False,
         level: int = None,
     ):
         """
@@ -92,6 +93,8 @@ class _TensorProductBase(nn.Module):
             normalize: Normalisation for H tensors ("unity" or "none").
             path_mode: Path-selection strategy ("full", "camp", "lite", …).
             path_polar_only: Restrict paths to polar-only coupling.
+            l2_even: Parity convention of the second input under the constrained Z2
+                symmetry; only consulted when path_polar_only=True. See `get_paths`.
             level: Maximum level when path_mode="level".
         """
         super().__init__()
@@ -112,7 +115,7 @@ class _TensorProductBase(nn.Module):
             path_mode,
             level=level,
             polar_only=path_polar_only,
-            l2_even_parity=False,
+            l2_even=l2_even,
             downward=False,
         )
 
@@ -170,11 +173,14 @@ class TensorProduct(_TensorProductBase):
         normalize: str = "unity",
         path_mode: str = "full",
         path_polar_only: bool = False,
+        l2_even: bool = False,
         level: int = None,
         num_atom_types: int | None = None,
         path_weight_mode: str = "species_none",
     ):
-        super().__init__(F, L1, L2, L3, normalize, path_mode, path_polar_only, level)
+        super().__init__(
+            F, L1, L2, L3, normalize, path_mode, path_polar_only, l2_even, level
+        )
         self.Nz = Nz
         self.path_weight_mode = path_weight_mode
         self.num_atom_types = num_atom_types
@@ -312,9 +318,12 @@ class TensorProductWeighted1(_TensorProductBase):
         normalize: str = "unity",
         path_mode: str = "full",
         path_polar_only: bool = False,
+        l2_even: bool = False,
         level: int = None,
     ):
-        super().__init__(F, L1, L2, L3, normalize, path_mode, path_polar_only, level)
+        super().__init__(
+            F, L1, L2, L3, normalize, path_mode, path_polar_only, l2_even, level
+        )
         self.kernels = nn.ModuleList()
         self._l3_path_slices = []
         path_offset = 0
@@ -375,9 +384,12 @@ class TensorProductWeighted2(_TensorProductBase):
         normalize: str = "unity",
         path_mode: str = "full",
         path_polar_only: bool = False,
+        l2_even: bool = False,
         level: int = None,
     ):
-        super().__init__(F, L1, L2, L3, normalize, path_mode, path_polar_only, level)
+        super().__init__(
+            F, L1, L2, L3, normalize, path_mode, path_polar_only, l2_even, level
+        )
         self.kernels = nn.ModuleList()
         self._l3_path_slices = []
 
@@ -464,9 +476,12 @@ class TensorProductWeighted3(_TensorProductBase):
         normalize: str = "unity",
         path_mode: str = "full",
         path_polar_only: bool = False,
+        l2_even: bool = False,
         level: int = None,
     ):
-        super().__init__(F, L1, L2, L3, normalize, path_mode, path_polar_only, level)
+        super().__init__(
+            F, L1, L2, L3, normalize, path_mode, path_polar_only, l2_even, level
+        )
         self.kernels = nn.ModuleList()
         self._l3_path_slices = []
 

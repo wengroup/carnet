@@ -56,6 +56,7 @@ class TensorProduct(nn.Module):
         normalize: str = "unity",
         path_mode: str = "full",
         path_polar_only: bool = False,
+        l2_even: bool = False,
         level: int = None,
         for_atomic_moment: bool = False,
     ):
@@ -77,6 +78,8 @@ class TensorProduct(nn.Module):
                 `unity` or `none`. See `carnet.core.tp.tp_even`.
             path_mode: mode to construct the paths from L1 and L2 to L3. Options are:
                 `full`, `camp`, or `lite`. See `carnet.module.utils.get_paths`.
+            l2_even: Parity convention of the second input under the constrained Z2
+                symmetry; only consulted when path_polar_only=True. See `get_paths`.
             level: If path_mode is `level`, this is the maximum level of the paths.
             for_atomic_moment: If False, this is for a general tensor product,
                 which is simply a wrapper around the tp_even and tp_odd functions.
@@ -103,7 +106,7 @@ class TensorProduct(nn.Module):
             path_mode,
             level=level,
             polar_only=path_polar_only,
-            l2_even_parity=False,
+            l2_even=l2_even,
             downward=False,
         )
 
