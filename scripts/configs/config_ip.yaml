@@ -50,8 +50,8 @@ model:
   # tensors, whereas paths that generate axial tensors are discarded.
   # Note, `lite` or `camp` modes only generate polar tensors by construction, so when
   # they are used, `tp_path_polar_only` has no effect.
-  tp_path_mode: lite
-  tp_path_polar_only: false
+  tp_path_mode: full
+  tp_path_polar_only: true
   F: 8 # number of channels
   num_layers: 2 # number of layers
   num_average_neigh: auto # average number of neighbors (float), if `auto` determined automatically from training set
