@@ -1,3 +1,4 @@
+import pytest
 import torch
 
 from carnet.data.dataset import DatasetIP
@@ -13,6 +14,52 @@ def test_get_atomic_number(dataset):
     )
 
     assert torch.allclose(dataset.get_num_average_neigh(), torch.tensor(28.0))
+
+
+def test_dataset_ip_reads_mapped_json_columns(tmp_path):
+    filename = tmp_path / "mapped.json"
+    filename.write_text(
+        """
+[
+  {
+    "positions": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+    "atomic_number": [26, 26],
+    "energy": -1.0,
+    "magmom_ddec6": [[1.0, 0.0, 0.0], [0.0, 2.0, 0.0]]
+  }
+]
+""",
+        encoding="utf-8",
+    )
+
+    dataset = DatasetIP(
+        filename=filename,
+        target_names=("energy", "magmom"),
+        root=tmp_path / "dataset",
+        log=False,
+        column_names={"coords": "positions", "magmom": "magmom_ddec6"},
+    )
+
+    config = dataset[0]
+
+    assert torch.allclose(config.pos, torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]))
+    assert torch.allclose(
+        config.y["magmom"], torch.tensor([[1.0, 0.0, 0.0], [0.0, 2.0, 0.0]])
+    )
+
+
+def test_dataset_rejects_unknown_column_name_key(tmp_path):
+    filename = tmp_path / "mapped.json"
+    filename.write_text("[]", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="unsupported keys"):
+        DatasetIP(
+            filename=filename,
+            target_names=("energy",),
+            root=tmp_path / "dataset",
+            log=False,
+            column_names={"magmmo": "magmom_ddec6"},
+        )
 
 
 class _FakeConfig:

@@ -25,6 +25,7 @@ def get_dataset(
     atomic_number: list[int],
     r_cut: float,
     collinear: bool = False,
+    column_names: dict[str, str] | None = None,
 ):
     dataset = DatasetIP(
         filename=filename,
@@ -33,6 +34,7 @@ def get_dataset(
         transform=ConsecutiveAtomType(atomic_number),
         log=False,
         collinear=collinear,
+        column_names=column_names,
     )
 
     return dataset
@@ -93,10 +95,11 @@ def get_dataloaders(
     test_max_num_edges=None,
     collinear=False,
     target_names=("energy", "forces"),
+    column_names=None,
 ):
 
     trainset = get_dataset(
-        trainset_filename, target_names, atomic_number, r_cut, collinear
+        trainset_filename, target_names, atomic_number, r_cut, collinear, column_names
     )
     train_loader = build_dataloader(
         trainset,
@@ -106,7 +109,9 @@ def get_dataloaders(
         drop_last=True,
     )
 
-    valset = get_dataset(valset_filename, target_names, atomic_number, r_cut, collinear)
+    valset = get_dataset(
+        valset_filename, target_names, atomic_number, r_cut, collinear, column_names
+    )
     val_loader = build_dataloader(
         valset,
         batch_size=val_batch_size,
@@ -115,7 +120,7 @@ def get_dataloaders(
     )
 
     testset = get_dataset(
-        testset_filename, target_names, atomic_number, r_cut, collinear
+        testset_filename, target_names, atomic_number, r_cut, collinear, column_names
     )
     test_loader = build_dataloader(
         testset,

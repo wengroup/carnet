@@ -533,9 +533,13 @@ def _resolve_data_from_scratch(config: dict) -> dict:
 
     atomic_numbers = config["data"].get("atomic_number", None)
     if atomic_numbers is None:
-        filename = config["data"]["trainset_filename"]
+        data_config = config["data"]
+        filename = data_config["trainset_filename"]
+        atomic_number_column = data_config.get("column_names", {}).get(
+            "atomic_number", "atomic_number"
+        )
         df = pd.read_json(filename)
-        dataset_atomic_numbers = df["atomic_number"].to_list()
+        dataset_atomic_numbers = df[atomic_number_column].to_list()
         # Should be sorted, the lammps interfaces uses this
         atomic_numbers = sorted(
             set(itertools.chain.from_iterable(dataset_atomic_numbers))
@@ -597,8 +601,13 @@ def _resolve_data_with_base(config: dict, base_config: dict) -> dict:
     # not, the checkpoint is not pretrained on the dataset's species and finetuning
     # may not work well.
     filename = data_config["trainset_filename"]
+    atomic_number_column = data_config.get("column_names", {}).get(
+        "atomic_number", "atomic_number"
+    )
     df = pd.read_json(filename)
-    atomic_numbers = set(itertools.chain.from_iterable(df[k].to_list()))
+    atomic_numbers = set(
+        itertools.chain.from_iterable(df[atomic_number_column].to_list())
+    )
     if not atomic_numbers.issubset(set(base_atomic_numbers)):
         raise ValueError(
             "The pretrained model supports the following atomic numbers: "

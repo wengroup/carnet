@@ -1,7 +1,7 @@
 """PyG InMemoryDataset classes for interatomic potential and tensor property models."""
 
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Mapping, Sequence
 
 import numpy as np
 import pandas as pd
@@ -23,6 +23,18 @@ _MISSING_STRESS_WARNING = (
     "Storing a dummy zero stress for batching and setting has_stress=False -- these "
     "structures are filtered out of the stress loss during training."
 )
+
+_DEFAULT_COLUMN_NAMES = {
+    "coords": "coords",
+    "atomic_number": "atomic_number",
+    "energy": "energy",
+    "cell": "cell",
+    "pbc": "pbc",
+    "forces": "forces",
+    "stress": "stress",
+    "magmom": "magmom",
+    "magnetic_forces": "magnetic_forces",
+}
 
 
 class BaseDataset(InMemoryDataset):
@@ -56,6 +68,7 @@ class BaseDataset(InMemoryDataset):
         pre_transform=None,
         pre_filter=None,
         log: bool = True,
+        column_names: Mapping[str, str] | None = None,
     ):
         """
         Args:
@@ -65,11 +78,16 @@ class BaseDataset(InMemoryDataset):
                 be extracted from the dataframe and stored in the data object.
             atom_featurizer: a callable that featurize atoms, e.g. convert atomic number
                 to numerical values. If None, the atomic number is used.
+            column_names: Optional mapping from CARNET's standard data names to source
+                column names in the dataframe. For example,
+                ``{"magmom": "magmom_ddec6"}`` reads the source column
+                ``magmom_ddec6`` and stores it as ``magmom``.
         """
         self.filename = filename
         self.target_names = target_names
         self.r_cut = r_cut
         self.atom_featurizer = atom_featurizer
+        self.column_names = self._resolve_column_names(column_names)
 
         super().__init__(root, transform, pre_transform, pre_filter, log=log)
         self.load(self.processed_paths[0])
@@ -131,6 +149,29 @@ class BaseDataset(InMemoryDataset):
         # the `Config` class.
         fs.torch_save((data.to_dict(), slices), path)
 
+    def _get_column(self, row, name: str):
+        return row[self.column_names[name]]
+
+    def _has_column(self, row, name: str) -> bool:
+        return self.column_names[name] in row
+
+    @staticmethod
+    def _resolve_column_names(column_names: Mapping[str, str] | None) -> dict[str, str]:
+        if column_names is None:
+            return dict(_DEFAULT_COLUMN_NAMES)
+
+        invalid_keys = set(column_names) - set(_DEFAULT_COLUMN_NAMES)
+        if invalid_keys:
+            allowed_keys = ", ".join(sorted(_DEFAULT_COLUMN_NAMES))
+            invalid_keys = ", ".join(sorted(invalid_keys))
+            raise ValueError(
+                "`column_names` keys should be standard CARNET data names. "
+                f"Got unsupported keys: {invalid_keys}. "
+                f"Allowed keys are: {allowed_keys}."
+            )
+
+        return {**_DEFAULT_COLUMN_NAMES, **column_names}
+
 
 class DatasetIP(BaseDataset):
     """Dataset for interatomic potentials."""
@@ -147,6 +188,7 @@ class DatasetIP(BaseDataset):
         pre_filter=None,
         log: bool = True,
         collinear: bool = False,
+        column_names: Mapping[str, str] | None = None,
     ):
         """
         Args:
@@ -168,13 +210,14 @@ class DatasetIP(BaseDataset):
             pre_transform=pre_transform,
             pre_filter=pre_filter,
             log=log,
+            column_names=column_names,
         )
 
     def read_data(self, filename: str) -> list[Config]:
         df = pd.read_json(filename)
 
         def process_a_row(row):
-            y = {name: row[name] for name in self.target_names}
+            y = {name: self._get_column(row, name) for name in self.target_names}
             y = _to_numpy(y)
 
             y["energy"] = y["energy"].reshape(1)
@@ -187,15 +230,15 @@ class DatasetIP(BaseDataset):
                 if "magnetic_forces" in y:
                     y["magnetic_forces"] = y["magnetic_forces"][:, 0].reshape(-1)
 
-            if "cell" not in row:
+            if not self._has_column(row, "cell"):
                 cell = None
             else:
-                cell = np.asarray(row["cell"])
+                cell = np.asarray(self._get_column(row, "cell"))
 
-            if "pbc" not in row:
+            if not self._has_column(row, "pbc"):
                 pbc = False
             else:
-                pbc = row["pbc"]
+                pbc = self._get_column(row, "pbc")
 
             # stress can be a 3x3 array, or None (e.g. clusters and partially-periodic
             # structures, which carry no stress). _to_numpy passes None through.
@@ -212,8 +255,8 @@ class DatasetIP(BaseDataset):
                 y["has_stress"] = has_stress
 
             data = Config.from_points(
-                pos=np.asarray(row["coords"]),
-                atomic_number=np.asarray(row["atomic_number"]),
+                pos=np.asarray(self._get_column(row, "coords")),
+                atomic_number=np.asarray(self._get_column(row, "atomic_number")),
                 pbc=pbc,
                 cell=cell,
                 r_cut=self.r_cut,
