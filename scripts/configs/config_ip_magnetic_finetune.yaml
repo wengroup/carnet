@@ -16,9 +16,15 @@ data:
     - magnetic_forces
   # null reuses the pretrained cutoff; provide a number to override it.
   r_cut: null
+  # Batching supports two modes per split:
+  # - fixed structures per batch: set *_batch_size and leave *_max_num_edges null.
+  # - edge-budgeted dynamic batch: set *_batch_size null and set *_max_num_edges.
   train_batch_size: 4
   val_batch_size: 20
   test_batch_size: 20
+  train_max_num_edges: null
+  val_max_num_edges: null
+  test_max_num_edges: null
 
 # Dataset-derived settings default to the checkpoint values. Magnetic cutoffs accept
 # a float, per-species dict, `auto_global`, or `auto_per_species`; `null` reuses the

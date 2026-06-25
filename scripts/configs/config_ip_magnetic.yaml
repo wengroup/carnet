@@ -48,9 +48,15 @@ data:
   #    - magmom
 
   r_cut: 5.0
+  # Batching supports two modes per split:
+  # - fixed structures per batch: set *_batch_size and leave *_max_num_edges null.
+  # - edge-budgeted dynamic batch: set *_batch_size null and set *_max_num_edges.
   train_batch_size: 4
   val_batch_size: 20
   test_batch_size: 20
+  train_max_num_edges: null
+  val_max_num_edges: null
+  test_max_num_edges: null
 
 model:
   # General

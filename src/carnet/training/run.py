@@ -8,9 +8,10 @@ running a single fit/test/validate phase. A "phase" is one ``trainer.fit`` call.
 from pathlib import Path
 
 from lightning import Trainer
-from torch_geometric.loader.dataloader import DataLoader
+from torch_geometric.loader import DataLoader
 
 from carnet.data.dataset import DatasetIP
+from carnet.data.sampler import LengthAwareDynamicBatchSampler
 from carnet.data.transform import ConsecutiveAtomType
 from carnet.utils import timer
 
@@ -37,15 +38,59 @@ def get_dataset(
     return dataset
 
 
+def build_dataloader(
+    dataset,
+    batch_size: int | None = None,
+    max_num_edges: int | None = None,
+    shuffle: bool = False,
+    drop_last: bool = False,
+):
+    """Build a fixed-size or edge-budgeted PyG DataLoader.
+
+    Args:
+        dataset: PyG dataset of graph structures.
+        batch_size: Number of structures per fixed-size batch.
+        shuffle: Whether to shuffle structures before batching.
+        drop_last: Whether to drop the last incomplete fixed-size batch. Ignored for
+            edge-budgeted batching because PyG's dynamic sampler has no ``drop_last``.
+        max_num_edges: Maximum total directed edges per dynamic batch.
+
+    Returns:
+        A PyG DataLoader that yields fixed-size or variable-size graph batches.
+
+    Raises:
+        ValueError: If both ``batch_size`` and ``max_num_edges`` are provided, or if
+            neither is provided.
+    """
+    if (batch_size is None) == (max_num_edges is None):
+        raise ValueError(
+            "Exactly one of `batch_size` or `max_num_edges` should be provided."
+        )
+
+    if max_num_edges is None:
+        return DataLoader(
+            dataset, batch_size=batch_size, shuffle=shuffle, drop_last=drop_last
+        )
+
+    batch_sampler = LengthAwareDynamicBatchSampler(
+        dataset, max_num=max_num_edges, mode="edge", shuffle=shuffle
+    )
+
+    return DataLoader(dataset, batch_sampler=batch_sampler)
+
+
 def get_dataloaders(
     atomic_number,
     r_cut,
     trainset_filename,
     valset_filename,
     testset_filename,
-    train_batch_size,
-    val_batch_size,
-    test_batch_size,
+    train_batch_size=None,
+    val_batch_size=None,
+    test_batch_size=None,
+    train_max_num_edges=None,
+    val_max_num_edges=None,
+    test_max_num_edges=None,
     collinear=False,
     target_names=("energy", "forces"),
 ):
@@ -53,17 +98,31 @@ def get_dataloaders(
     trainset = get_dataset(
         trainset_filename, target_names, atomic_number, r_cut, collinear
     )
-    train_loader = DataLoader(
-        trainset, batch_size=train_batch_size, shuffle=True, drop_last=True
+    train_loader = build_dataloader(
+        trainset,
+        batch_size=train_batch_size,
+        max_num_edges=train_max_num_edges,
+        shuffle=True,
+        drop_last=True,
     )
 
     valset = get_dataset(valset_filename, target_names, atomic_number, r_cut, collinear)
-    val_loader = DataLoader(valset, batch_size=val_batch_size, shuffle=False)
+    val_loader = build_dataloader(
+        valset,
+        batch_size=val_batch_size,
+        max_num_edges=val_max_num_edges,
+        shuffle=False,
+    )
 
     testset = get_dataset(
         testset_filename, target_names, atomic_number, r_cut, collinear
     )
-    test_loader = DataLoader(testset, batch_size=test_batch_size, shuffle=False)
+    test_loader = build_dataloader(
+        testset,
+        batch_size=test_batch_size,
+        max_num_edges=test_max_num_edges,
+        shuffle=False,
+    )
 
     return train_loader, val_loader, test_loader
 
