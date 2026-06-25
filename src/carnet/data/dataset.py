@@ -150,7 +150,22 @@ class BaseDataset(InMemoryDataset):
         fs.torch_save((data.to_dict(), slices), path)
 
     def _get_column(self, row, name: str):
-        return row[self.column_names[name]]
+        source_name = self.column_names[name]
+        try:
+            return row[source_name]
+        except KeyError as exc:
+            row_index = getattr(row, "name", None)
+            available_columns = ", ".join(map(str, row.index))
+            standard_names = ", ".join(sorted(_DEFAULT_COLUMN_NAMES))
+            raise ValueError(
+                f"Trying to access {source_name!r} in the JSON data failed at "
+                f"row {row_index!r}. This column is used for the standard CarNet "
+                f"name {name!r}. Available columns in the JSON data are: "
+                f"{available_columns}. "
+                f"Standard CarNet names are: {standard_names}. If the JSON file "
+                "uses a different column name, pass `column_names` to map the "
+                "standard CarNet name to the source column."
+            ) from exc
 
     def _has_column(self, row, name: str) -> bool:
         return self.column_names[name] in row
@@ -165,7 +180,7 @@ class BaseDataset(InMemoryDataset):
             allowed_keys = ", ".join(sorted(_DEFAULT_COLUMN_NAMES))
             invalid_keys = ", ".join(sorted(invalid_keys))
             raise ValueError(
-                "`column_names` keys should be standard CARNET data names. "
+                "`column_names` keys should be standard CarNet data names. "
                 f"Got unsupported keys: {invalid_keys}. "
                 f"Allowed keys are: {allowed_keys}."
             )
