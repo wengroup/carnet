@@ -80,6 +80,9 @@ trainer:
     init_args:
       project: carnet_proj
   callbacks:
+    # Restores a progress-bar total/ETA for the length-less dynamic-batch loaders
+    # (batch_size_mode: edge/node); harmless for graph mode.
+    - class_path: carnet.training.progress.DynamicBatchProgressBar
     - class_path: lightning.pytorch.callbacks.ModelSummary
       init_args:
         max_depth: -1

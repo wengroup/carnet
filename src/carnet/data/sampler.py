@@ -1,17 +1,24 @@
-"""Batch samplers for edge- or node-budgeted dynamic batching.
+"""Edge- or node-budgeted dynamic batching for variable-size structures.
 
 When structures vary widely in size, a fixed number of structures per batch is a
-poor proxy for GPU memory; the number of *edges* is a much better one. PyG's
-:class:`~torch_geometric.loader.DynamicBatchSampler` provides this, but its
-``num_steps`` argument does double duty -- it is both the value returned by
-``__len__`` *and* a hard cap that truncates the epoch. That makes it awkward
-under PyTorch Lightning, which needs a finite, reasonably accurate ``__len__``
-for its progress bar and interval math, but must not silently drop training
-structures.
+poor proxy for GPU memory; the number of *edges* (or nodes) is a much better one.
+PyG's :class:`~torch_geometric.loader.DynamicBatchSampler` provides this budgeting
+but couples two concerns through its ``num_steps`` argument: ``num_steps`` is both
+the value returned by ``__len__`` *and* a hard cap on iteration. With
+``num_steps=None`` it iterates every structure each epoch (no truncation), but
+its ``__len__`` then raises ``ValueError`` -- which PyTorch Lightning does not
+handle, because the true batch count of a shuffled set varies each epoch and is
+not knowable ahead of time.
 
-:class:`LengthAwareDynamicBatchSampler` decouples the two: iteration is never
-capped (every structure is visited each epoch) while ``__len__`` returns a
-one-time estimate of the batch count.
+:class:`LengthlessDynamicBatchSampler` resolves this by keeping
+``num_steps=None`` (full epoch, no data dropped) and making ``__len__`` raise
+``NotImplementedError``. Lightning's ``sized_len`` catches that and treats the
+loader as length-less, so it sets ``num_training_batches`` and ``val_check_batch``
+to infinity. The training loop then runs to genuine ``StopIteration`` (every
+structure visited, none dropped) and end-of-epoch validation fires on the real
+last batch. This relies on ``Trainer(val_check_interval=1.0)`` (the default); a
+non-1.0 float ``val_check_interval`` is rejected by Lightning for length-less
+loaders.
 """
 
 import torch
@@ -78,22 +85,20 @@ def estimate_max_num(
     }
 
 
-class LengthAwareDynamicBatchSampler(DynamicBatchSampler):
-    """Edge-budgeted batch sampler that reports an accurate ``__len__``.
+class LengthlessDynamicBatchSampler(DynamicBatchSampler):
+    """Edge/node-budgeted batch sampler that deliberately reports no ``__len__``.
 
-    PyG's :class:`~torch_geometric.loader.DynamicBatchSampler` raises
-    ``ValueError`` from ``__len__`` unless ``num_steps`` is given, and
-    ``num_steps`` also caps iteration -- so supplying it to satisfy Lightning
-    would truncate the epoch and drop data. This subclass instead leaves the
-    iteration cap at ``len(dataset)`` (its default, which never truncates since
-    every batch consumes at least one structure) and overrides ``__len__`` with
-    an estimate of the batch count obtained by simulating the greedy packing
-    over per-graph sizes.
+    Iterates every structure each epoch (``num_steps=None``, so no truncation)
+    and raises ``NotImplementedError`` from ``__len__``. PyTorch Lightning's
+    ``sized_len`` catches that and treats the loader as length-less, which makes
+    it run the full epoch to ``StopIteration`` and fire end-of-epoch validation
+    on the genuine last batch -- avoiding both the data truncation and the
+    skipped-validation failure modes that an inaccurate fixed length causes for a
+    shuffled training set.
 
-    Under ``shuffle=True`` the exact batch count drifts by about ±1 between
-    epochs because packing waste depends on ordering. Lightning treats the
-    length of a ``batch_sampler`` purely as a progress/interval hint and never
-    uses it to gate iteration, so this small drift is harmless.
+    The trade-off is that ``len(loader)`` is unavailable (e.g. no progress-bar
+    total); a display-only ``estimated_num_batches`` is provided instead. Use only
+    with ``Trainer(val_check_interval=1.0)`` (the default).
 
     Args:
         dataset: PyG dataset to sample from.
@@ -104,6 +109,10 @@ class LengthAwareDynamicBatchSampler(DynamicBatchSampler):
             ``False``.
         skip_too_big: Whether to skip a structure that exceeds ``max_num`` on
             its own. Defaults to ``False``.
+        estimate_seed: Seed for the random permutations used to estimate
+            ``estimated_num_batches`` when ``shuffle=True``. Defaults to 0.
+        estimate_trials: Number of random permutations averaged for that estimate
+            when ``shuffle=True``. Defaults to 5.
     """
 
     def __init__(
@@ -113,6 +122,8 @@ class LengthAwareDynamicBatchSampler(DynamicBatchSampler):
         mode: str = "edge",
         shuffle: bool = False,
         skip_too_big: bool = False,
+        estimate_seed: int = 0,
+        estimate_trials: int = 5,
     ):
         super().__init__(
             dataset,
@@ -122,28 +133,70 @@ class LengthAwareDynamicBatchSampler(DynamicBatchSampler):
             skip_too_big=skip_too_big,
             num_steps=None,
         )
-        self._length = self._estimate_num_batches()
+        self.estimate_seed = estimate_seed
+        self.estimate_trials = estimate_trials
+        self.estimated_num_batches = self._estimate_num_batches()
 
     def __len__(self) -> int:
-        return self._length
+        # Raise NotImplementedError (not the parent's ValueError): Lightning's
+        # `sized_len` catches TypeError/NotImplementedError to detect a
+        # length-less loader, but lets ValueError propagate and crash.
+        raise NotImplementedError(
+            "LengthlessDynamicBatchSampler intentionally has no length."
+        )
 
     def _estimate_num_batches(self) -> int:
-        """Estimate the number of mini-batches by simulating the greedy packing.
+        """Estimate the per-epoch batch count by simulating the greedy packing.
 
-        Mirrors the packing logic in :meth:`DynamicBatchSampler.__iter__`: a
-        batch closes when the next structure would push the running size past
-        ``max_num`` (unless the batch is still empty). The estimate uses the
-        dataset order; shuffled epochs deviate only marginally.
+        Display-only: used to give progress bars a total/ETA (see
+        :class:`~carnet.training.progress.DynamicBatchProgressBar`). It is
+        deliberately *not* exposed through ``__len__``, so Lightning still treats
+        the loader as length-less.
+
+        With ``shuffle=False`` the dataset order is packed once (exact). With
+        ``shuffle=True`` the per-epoch count depends on ordering, so this averages
+        the packing over ``estimate_trials`` random permutations seeded by
+        ``estimate_seed`` -- a better estimate of the typical shuffled epoch than
+        packing the (possibly size-sorted) raw order. The result is reproducible
+        for a given seed and still only drives the progress bar, so any residual
+        drift is harmless.
 
         Returns:
-            Estimated number of mini-batches per epoch (at least 1 if the
-            dataset is non-empty).
+            Estimated number of mini-batches per epoch (at least 1 if the dataset
+            is non-empty).
         """
-        sizes = self._element_sizes()
+        key = "num_edges" if self.mode == "edge" else "num_nodes"
+        sizes = torch.tensor(
+            [getattr(self.dataset[i], key) for i in range(len(self.dataset))]
+        )
 
+        if not self.shuffle:
+            return max(1, self._pack(sizes.tolist()))
+
+        generator = torch.Generator().manual_seed(self.estimate_seed)
+        counts = []
+        for _ in range(self.estimate_trials):
+            order = torch.randperm(len(sizes), generator=generator)
+            counts.append(self._pack(sizes[order].tolist()))
+
+        return max(1, round(sum(counts) / len(counts)))
+
+    def _pack(self, sizes: list[int]) -> int:
+        """Count batches from a greedy single pass over ``sizes`` (in order).
+
+        Mirrors :meth:`DynamicBatchSampler.__iter__`: a batch closes when the next
+        structure would push the running total past ``max_num``, unless the batch
+        is still empty.
+
+        Args:
+            sizes: Per-structure node/edge counts in the order to pack.
+
+        Returns:
+            Number of mini-batches the greedy packing produces.
+        """
         n_batches = 0
         current = 0
-        for size in sizes.tolist():
+        for size in sizes:
             if current + size > self.max_num and current > 0:
                 n_batches += 1
                 current = 0
@@ -152,15 +205,3 @@ class LengthAwareDynamicBatchSampler(DynamicBatchSampler):
             n_batches += 1
 
         return n_batches
-
-    def _element_sizes(self) -> torch.Tensor:
-        """Return the per-structure size (node or edge count) used for packing.
-
-        Returns:
-            A 1-D ``torch.Tensor`` with one size per structure in the dataset.
-        """
-        key = "num_edges" if self.mode == "edge" else "num_nodes"
-
-        return torch.tensor(
-            [getattr(self.dataset[i], key) for i in range(len(self.dataset))]
-        )

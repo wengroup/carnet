@@ -11,7 +11,7 @@ from lightning import Trainer
 from torch_geometric.loader import DataLoader
 
 from carnet.data.dataset import DatasetIP
-from carnet.data.sampler import LengthAwareDynamicBatchSampler
+from carnet.data.sampler import LengthlessDynamicBatchSampler
 from carnet.data.transform import ConsecutiveAtomType
 from carnet.utils import timer
 
@@ -58,14 +58,16 @@ def build_dataloader(
             batches. Defaults to ``"graph"``.
         shuffle: Whether to shuffle structures before batching.
         drop_last: Whether to drop the last incomplete fixed-size batch. Ignored for
-            dynamic batching because PyG's dynamic sampler has no ``drop_last``.
+            dynamic batching, which never drops structures.
 
     Returns:
-        A PyG DataLoader that yields fixed-size or dynamic graph batches.
+        A PyG DataLoader that yields fixed-size or dynamic graph batches. The
+        dynamic modes use a length-less batch sampler (see
+        :class:`~carnet.data.sampler.LengthlessDynamicBatchSampler`); under
+        Lightning they require ``Trainer(val_check_interval=1.0)`` (the default).
 
     Raises:
-        ValueError: If ``batch_size`` is not provided or ``batch_size_mode`` is
-            unsupported.
+        ValueError: If ``batch_size_mode`` is unsupported.
     """
 
     if batch_size_mode == "graph":
@@ -73,7 +75,7 @@ def build_dataloader(
             dataset, batch_size=batch_size, shuffle=shuffle, drop_last=drop_last
         )
     elif batch_size_mode in ("edge", "node"):
-        batch_sampler = LengthAwareDynamicBatchSampler(
+        batch_sampler = LengthlessDynamicBatchSampler(
             dataset, max_num=batch_size, mode=batch_size_mode, shuffle=shuffle
         )
 
