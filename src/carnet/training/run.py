@@ -42,43 +42,47 @@ def get_dataset(
 
 def build_dataloader(
     dataset,
-    batch_size: int | None = None,
-    max_num_edges: int | None = None,
+    batch_size: int,
+    batch_size_mode: str = "graph",
     shuffle: bool = False,
     drop_last: bool = False,
 ):
-    """Build a fixed-size or edge-budgeted PyG DataLoader.
+    """Build a graph-, edge-, or node-budgeted PyG DataLoader.
 
     Args:
         dataset: PyG dataset of graph structures.
-        batch_size: Number of structures per fixed-size batch.
+        batch_size: Number of graphs, edges, or nodes per batch depending on
+            ``batch_size_mode``.
+        batch_size_mode: ``"graph"`` for fixed-size graph batches, ``"edge"`` for
+            edge-budgeted dynamic batches, or ``"node"`` for node-budgeted dynamic
+            batches. Defaults to ``"graph"``.
         shuffle: Whether to shuffle structures before batching.
         drop_last: Whether to drop the last incomplete fixed-size batch. Ignored for
-            edge-budgeted batching because PyG's dynamic sampler has no ``drop_last``.
-        max_num_edges: Maximum total directed edges per dynamic batch.
+            dynamic batching because PyG's dynamic sampler has no ``drop_last``.
 
     Returns:
-        A PyG DataLoader that yields fixed-size or variable-size graph batches.
+        A PyG DataLoader that yields fixed-size or dynamic graph batches.
 
     Raises:
-        ValueError: If both ``batch_size`` and ``max_num_edges`` are provided, or if
-            neither is provided.
+        ValueError: If ``batch_size`` is not provided or ``batch_size_mode`` is
+            unsupported.
     """
-    if (batch_size is None) == (max_num_edges is None):
-        raise ValueError(
-            "Exactly one of `batch_size` or `max_num_edges` should be provided."
-        )
 
-    if max_num_edges is None:
+    if batch_size_mode == "graph":
         return DataLoader(
             dataset, batch_size=batch_size, shuffle=shuffle, drop_last=drop_last
         )
+    elif batch_size_mode in ("edge", "node"):
+        batch_sampler = LengthAwareDynamicBatchSampler(
+            dataset, max_num=batch_size, mode=batch_size_mode, shuffle=shuffle
+        )
 
-    batch_sampler = LengthAwareDynamicBatchSampler(
-        dataset, max_num=max_num_edges, mode="edge", shuffle=shuffle
-    )
-
-    return DataLoader(dataset, batch_sampler=batch_sampler)
+        return DataLoader(dataset, batch_sampler=batch_sampler)
+    else:
+        raise ValueError(
+            "`batch_size_mode` should be 'graph', 'edge', or 'node' "
+            f"(got '{batch_size_mode}')."
+        )
 
 
 def get_dataloaders(
@@ -90,9 +94,7 @@ def get_dataloaders(
     train_batch_size=None,
     val_batch_size=None,
     test_batch_size=None,
-    train_max_num_edges=None,
-    val_max_num_edges=None,
-    test_max_num_edges=None,
+    batch_size_mode="graph",
     collinear=False,
     target_names=("energy", "forces"),
     column_names=None,
@@ -104,7 +106,7 @@ def get_dataloaders(
     train_loader = build_dataloader(
         trainset,
         batch_size=train_batch_size,
-        max_num_edges=train_max_num_edges,
+        batch_size_mode=batch_size_mode,
         shuffle=True,
         drop_last=True,
     )
@@ -115,7 +117,7 @@ def get_dataloaders(
     val_loader = build_dataloader(
         valset,
         batch_size=val_batch_size,
-        max_num_edges=val_max_num_edges,
+        batch_size_mode=batch_size_mode,
         shuffle=False,
     )
 
@@ -125,7 +127,7 @@ def get_dataloaders(
     test_loader = build_dataloader(
         testset,
         batch_size=test_batch_size,
-        max_num_edges=test_max_num_edges,
+        batch_size_mode=batch_size_mode,
         shuffle=False,
     )
 

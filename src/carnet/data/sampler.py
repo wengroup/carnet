@@ -1,4 +1,4 @@
-"""Batch samplers for edge-budgeted (dynamic) batching.
+"""Batch samplers for edge- or node-budgeted dynamic batching.
 
 When structures vary widely in size, a fixed number of structures per batch is a
 poor proxy for GPU memory; the number of *edges* is a much better one. PyG's

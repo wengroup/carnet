@@ -17,10 +17,11 @@ judge head-room yourself. The largest surviving budget is scaled by a safety
 factor and reported.
 
 This is a standalone calibration tool, deliberately decoupled from a training
-run -- you run it once for a (config, GPU) pair, then paste the reported value
-into the ``*_max_num_edges`` config fields. It reuses ``train_ip.py``'s build
-path (:func:`probe_from_config`) so the model, dataset, and loss exactly match
-what training would construct; only the batching budget is swept.
+run -- you run it once for a (config, GPU) pair, then set ``batch_size_mode`` to
+``"edge"`` or ``"node"`` and paste the reported value into the corresponding
+``*_batch_size`` config fields. It reuses ``train_ip.py``'s build path
+(:func:`probe_from_config`) so the model, dataset, and loss exactly match what
+training would construct; only the batching budget is swept.
 
 Reliability note: a plain allocation OOM is recoverable -- PyTorch raises before
 corrupting state, and the search clears the cache between probes -- so sweeping
