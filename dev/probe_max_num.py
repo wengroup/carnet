@@ -43,7 +43,7 @@ from typing import Any
 import torch
 from torch_geometric.loader import DataLoader
 
-from carnet.data.sampler import LengthAwareDynamicBatchSampler
+from carnet.data.sampler import LengthlessDynamicBatchSampler
 from carnet.model.ip import InteratomicPotentialMagnetic
 from carnet.training.config import read_config
 
@@ -148,6 +148,7 @@ def probe_from_config(
         atomic_number=data["atomic_number"],
         r_cut=data["r_cut"],
         collinear=data.get("collinear", False),
+        column_names=data.get("column_names", {}),
     )
 
     config = resolve_model_config(config, dataset)
@@ -493,7 +494,7 @@ def _probe_budget(
     largest: list[tuple[int, int, list[int]]] = []
     counter = 0
     for _ in range(MAX_SAMPLER_PASSES):
-        sampler = LengthAwareDynamicBatchSampler(
+        sampler = LengthlessDynamicBatchSampler(
             dataset, max_num=budget, mode=mode, shuffle=True
         )
         for indices in sampler:
@@ -654,7 +655,7 @@ if __name__ == "__main__":
         mode="edge",
         device="cuda",  # use `cpu` to do a mock test
         safety_factor=0.9,
-        num_trial_batches=3,
+        num_trial_batches=20,
         growth=2.0,
         rel_tol=0.05,
         seed=42,
