@@ -184,16 +184,17 @@ optimizer:
     weight_decay: 1.0e-8
 
 lr_scheduler:
-  monitor: val_ema/mae_f
-  class_path: torch.optim.lr_scheduler.ReduceLROnPlateau
+  class_path: torch.optim.lr_scheduler.CosineAnnealingLR
   init_args:
-    mode: min
-    factor: 0.8
-    patience: 100
+    T_max: 2 # should be equal to trainer.max_epochs
+    eta_min: 1.0e-6 # minimum learning rate
 #lr_scheduler:
-#  class_path: torch.optim.lr_scheduler.CosineAnnealingLR
+#  monitor: val_ema/mae_f
+#  class_path: torch.optim.lr_scheduler.ReduceLROnPlateau
 #  init_args:
-#    T_max: 5 # should be equal to trainer.max_epochs
+#    mode: min
+#    factor: 0.8
+#    patience: 100
 
 ema: # exponential moving average, https://github.com/lucidrains/ema-pytorch
   beta: 0.999
@@ -208,6 +209,8 @@ trainer:
   num_nodes: 1
   check_val_every_n_epoch: 1
   log_every_n_steps: 50
+  # On HPC, set to false to keep the output file small.
+  enable_progress_bar: true
   detect_anomaly: false
   inference_mode: false # Enable calculation of gradients (forces) in val/test step
   gradient_clip_val: 100.0
@@ -218,9 +221,6 @@ trainer:
       project: carnet_proj
 
   callbacks:
-    # Restores a progress-bar total/ETA for the length-less dynamic-batch loaders
-    # (batch_size_mode: edge/node); harmless for graph mode.
-    - class_path: carnet.training.progress.DynamicBatchProgressBar
     - class_path: lightning.pytorch.callbacks.ModelSummary
       init_args:
         max_depth: -1
@@ -239,5 +239,8 @@ trainer:
         mode: min
         patience: 200
         verbose: true
+    # Restores a progress-bar total/ETA for the length-less dynamic-batch loaders
+    # (batch_size_mode: edge/node); harmless for graph mode.
+    - class_path: carnet.training.progress.DynamicBatchProgressBar
 
 wandb_base_url: https://api.bandw.top
