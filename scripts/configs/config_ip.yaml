@@ -185,8 +185,6 @@ trainer:
   num_nodes: 1
   check_val_every_n_epoch: 1
   log_every_n_steps: 50
-  # On HPC, set to false to keep the output file small.
-  enable_progress_bar: true
   detect_anomaly: false
   inference_mode: false # Enable calculation of gradients (forces) in val/test step
   gradient_clip_val: 100.0
@@ -215,8 +213,8 @@ trainer:
         mode: min
         patience: 200
         verbose: true
-    # Restores a progress-bar total/ETA for the length-less dynamic-batch loaders
-    # (batch_size_mode: edge/node); harmless for graph mode.
-    - class_path: carnet.training.progress.DynamicBatchProgressBar
+    # Prints one compact summary line per epoch (epoch time + metrics); no
+    # per-step output, so log files stay small (e.g. on HPC).
+    - class_path: carnet.training.progress.EpochSummaryProgressBar
 
 wandb_base_url: https://api.bandw.top # https://api.wandb-cn.top

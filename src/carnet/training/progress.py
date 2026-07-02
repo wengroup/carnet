@@ -1,24 +1,33 @@
-"""Progress bar that restores a total/ETA for length-less dynamic-batch loaders.
+"""Progress-bar callbacks for training.
 
-:class:`~carnet.data.sampler.LengthlessDynamicBatchSampler` deliberately reports
-no length so PyTorch Lightning runs full epochs and triggers validation reliably.
-The side effect is that ``trainer.num_training_batches`` (and the val/test
-counts) become ``inf``, so the stock progress bar shows ``N/?`` with no
-percentage or ETA.
+Two callbacks are provided; add exactly one to a config's ``trainer.callbacks``
+(Lightning permits only a single progress bar):
 
-:class:`DynamicBatchProgressBar` is a drop-in :class:`TQDMProgressBar` that, when
-the real count is infinite, substitutes the sampler's cheap one-time estimate
-(``estimated_num_batches``) purely for display. It never touches
-``num_training_batches`` or any control-flow value, so it cannot reintroduce the
-truncation / skipped-validation behavior. The shown total/ETA drift by about ±1
-batch per epoch under shuffling.
+* :class:`DynamicBatchProgressBar` — a live per-batch :class:`TQDMProgressBar`.
+  :class:`~carnet.data.sampler.LengthlessDynamicBatchSampler` deliberately
+  reports no length so Lightning runs full epochs and triggers validation
+  reliably; the side effect is that ``trainer.num_training_batches`` (and the
+  val/test counts) become ``inf``, so the stock bar shows ``N/?`` with no
+  percentage or ETA. This drop-in substitutes the sampler's cheap one-time
+  estimate (``estimated_num_batches``) purely for display. It never touches
+  ``num_training_batches`` or any control-flow value, so it cannot reintroduce
+  the truncation / skipped-validation behavior. The shown total/ETA drift by
+  about ±1 batch per epoch under shuffling.
 
-Enable it by adding to a config's ``trainer.callbacks``::
+* :class:`EpochSummaryProgressBar` — prints a single compact line per epoch
+  (epoch time plus the progress-bar metrics) instead of a live bar. Intended for
+  HPC/SLURM, where a live bar's per-step refreshes are appended as thousands of
+  lines to the redirected log file. It emits no per-step output, so the log
+  stays small while still recording each epoch's wall-clock time and metrics.
 
-    - class_path: carnet.training.progress.DynamicBatchProgressBar
+Enable one by adding it to ``trainer.callbacks``, e.g.::
+
+    - class_path: carnet.training.progress.EpochSummaryProgressBar
 """
 
-from lightning.pytorch.callbacks import TQDMProgressBar
+import time
+
+from lightning.pytorch.callbacks import ProgressBar, TQDMProgressBar
 
 
 def _sampler_estimate(dataloader) -> int | None:
@@ -88,3 +97,79 @@ class DynamicBatchProgressBar(TQDMProgressBar):
             return loaders[idx] if idx < len(loaders) else None
 
         return loaders
+
+
+class EpochSummaryProgressBar(ProgressBar):
+    """Print one summary line per training epoch instead of a live bar.
+
+    At the end of each training epoch (after validation, on the global-zero rank
+    only) this prints a single line with the epoch's wall-clock time followed by
+    the progress-bar metrics (everything logged with ``prog_bar=True``, plus the
+    logger ``v_num``). It produces no per-step output, which keeps redirected log
+    files small on HPC/SLURM while still recording epoch time and metrics.
+
+    Enable it in a config's ``trainer.callbacks`` (keep
+    ``trainer.enable_progress_bar: true``; Lightning raises if a progress-bar
+    callback is present while the flag is ``false``)::
+
+        - class_path: carnet.training.progress.EpochSummaryProgressBar
+
+    Args:
+        metrics_format: Python format spec applied to numeric metric values;
+            defaults to ``.4g`` (4 significant figures, switching to scientific
+            notation for very small/large values). String metrics are printed
+            verbatim.
+    """
+
+    def __init__(self, metrics_format: str = ".4g") -> None:
+        super().__init__()
+        self._metrics_format = metrics_format
+        self._enabled = True
+        self._epoch_start_time: float | None = None
+
+    def enable(self) -> None:
+        self._enabled = True
+
+    def disable(self) -> None:
+        self._enabled = False
+
+    def on_train_epoch_start(self, trainer, pl_module) -> None:
+        self._epoch_start_time = time.perf_counter()
+
+    def on_train_epoch_end(self, trainer, pl_module) -> None:
+        if not self._enabled:
+            return
+
+        if self._epoch_start_time is None:
+            elapsed = float("nan")
+        else:
+            elapsed = time.perf_counter() - self._epoch_start_time
+
+        # current_epoch is still the just-finished epoch's 0-based index here (it
+        # increments only after these hooks), so +1 gives the human epoch number.
+        epoch = trainer.current_epoch + 1
+        max_epochs = trainer.max_epochs
+        header = "    "
+        header += f"Epoch {epoch}/{max_epochs}" if max_epochs else f"Epoch {epoch}"
+
+        metrics = self._format_metrics(self.get_metrics(trainer, pl_module))
+        line = f"{header} | time {elapsed:.1f}s"
+        if metrics:
+            line += " | " + " ".join(metrics)
+
+        self.print(line)
+
+    def _format_metrics(self, metrics: dict) -> list[str]:
+        """Render each metric as ``name: value``, formatting numeric values."""
+        rendered = []
+        for name, value in metrics.items():
+            if isinstance(value, str):
+                text = value
+            else:
+                try:
+                    text = f"{value:{self._metrics_format}}"
+                except (TypeError, ValueError):
+                    text = str(value)
+            rendered.append(f"{name}: {text}")
+
+        return rendered
