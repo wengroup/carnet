@@ -139,4 +139,4 @@ trainer:
         patience: 200
         verbose: true
 
-wandb_base_url: https://api.bandw.top  # https://api.wandb-cn.top
+wandb_base_url: https://api.bandw.top # https://api.wandb-cn.top

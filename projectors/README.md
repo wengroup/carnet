@@ -1,7 +1,7 @@
 # unit_vector_projector.yaml
 
-This file contains the symbolic and numerical values of the projector H to construct 
-natural tensors from a unit vector. 
+This file contains the symbolic and numerical values of the projector H to construct
+natural tensors from a unit vector.
 
 The data is organized in the following way:
 
@@ -19,7 +19,7 @@ The data is organized in the following way:
 
 # tensor_product_projector.yaml
 
-This file contains the symbolic and numerical values of the projector H that performs 
+This file contains the symbolic and numerical values of the projector H that performs
 the tensor product of two natural tensors to get a new natural tensor.
 
 The data is organized in the following way:
@@ -38,7 +38,7 @@ The data is organized in the following way:
 
 # decomposition_and_reconstruction_projector.yaml
 
-This file contains the symbolic and numerical values of the projector G and H to 
+This file contains the symbolic and numerical values of the projector G and H to
 decompose and reconstruct physical tensors into and from natural tensors.
 
 The data is organized in the following way:
@@ -47,18 +47,18 @@ The data is organized in the following way:
     {"rank": rank of the physical tensor,
      "symmetry": symmetry of the physical tensor,
      "GHS":
-        weight: 
+        weight:
             {"G": [{"symbolic": symbolic expression for the projector G,
                    "numerical": numerical values of the projector G }],
              "H": [{"symbolic": symbolic expression for the projector H,
                    "numerical": numerical values of the projector H }],
              "S": [{"symbolic": symbolic expression for the projector S,]
                    "numerical": numerical values of the projector S }]
-            }   
-    }    
+            }
+    }
 }
 
 - "physical_tensor_name" is the name of the physical tensor, such as "polarizability" "
 elasticity".
-- "weight" is the weight of the natural tensor in the decomposition of the physical 
+- "weight" is the weight of the natural tensor in the decomposition of the physical
   tensor, which is a positive integer.

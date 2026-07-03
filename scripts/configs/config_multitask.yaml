@@ -29,7 +29,7 @@ data:
       1: 1
       2: 1
   target_symmetry:
-#    dipole_moment_tensor: i # For rank-0 dipole moment, we don't need to convert
+    # dipole_moment_tensor: i # For rank-0 dipole moment, we don't need to convert
     polarizability_tensor: ij=ji
     shielding_tensor: ij
   trainset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/ethanol_tensor/20250730/ethanol_n20.json
@@ -157,4 +157,4 @@ trainer:
         patience: 200
         verbose: true
 
-wandb_base_url: https://api.bandw.top  # https://api.wandb-cn.top
+wandb_base_url: https://api.bandw.top # https://api.wandb-cn.top

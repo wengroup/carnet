@@ -8,4 +8,4 @@ The below notation are used (as much as possible) to denote different tensors:
 - x, y, z: natural tensor (symmetric and traceless)
 - a, b, c: rank-1 tensors (vectors)
 
-## Shape 
+## Shape

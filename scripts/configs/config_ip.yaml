@@ -3,7 +3,6 @@ default_dtype: float32
 # If null, train from scratch; otherwise, resume training from this checkpoint.
 restore_checkpoint: null
 
-
 data:
   trainset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
   valset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json

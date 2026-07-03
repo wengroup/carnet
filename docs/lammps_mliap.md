@@ -108,7 +108,7 @@ make install-python
 
 ## 4. Install CarNet
 
-Finally, install the CarNet package itself from the source directory. 
+Finally, install the CarNet package itself from the source directory.
 
 ```bash
 # Navigate to the carnet source directory
@@ -121,4 +121,3 @@ pip install -e .
 ## 5. Test the Installation
 
 To verify that the installation is successful and CarNet works with LAMMPS, please refer to the examples provided in the [example/](../example/) directory.
-

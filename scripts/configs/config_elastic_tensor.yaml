@@ -67,8 +67,8 @@ model:
 
 loss:
   type: mse
-#  type: huber
-#  delta: 0.01
+  #  type: huber
+  #  delta: 0.01
   # ratio of the loss for each rank of natural tensor
   # The loss is: \sum w_i (y_i - \hat y_i)^2,
   # where y_i is the model prediction for natural tensor of rank i, and \hat y_i is corresponding target;
@@ -143,4 +143,4 @@ trainer:
         patience: 200
         verbose: true
 
-wandb_base_url: https://api.bandw.top  # https://api.wandb-cn.top
+wandb_base_url: https://api.bandw.top # https://api.wandb-cn.top
