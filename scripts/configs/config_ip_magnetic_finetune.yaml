@@ -24,7 +24,8 @@ data:
     - stress
     - magmom
     - magnetic_forces
-  # null reuses the pretrained cutoff; provide a number to override it.
+
+  # null reuses the pretrained cutoff; provide a number to override it
   r_cut: null
   batch_size_mode: graph # `graph`: by graphs; `edge`: by edges; `node`: by nodes.
   train_batch_size: 4
@@ -45,26 +46,42 @@ model:
   atomic_energy_scale: null
 
 loss:
-  type: huber
+  type: huber # options are `mse` `mae` and `huber`
+  # Huber delta, only used if type is `huber`. Must be a dict keyed by property
+  # (`energy`, `forces`, `stress`, `magnetic_forces`). Each value is either a scalar
+  # delta, or a stepwise schedule `{threshold: [...], delta: [...]}`: `threshold` gives
+  # N increasing edges t1 < t2 < ... < tN and `delta` gives N+1 per-bin deltas
+  # d1, ..., d(N+1); the bin is chosen by the absolute reference value of each loss
+  # element. For example, with N=3, a reference value x (e.g. a force component) uses
+  # delta:
+  #     d1 if        |x| < t1   (bin 0)
+  #     d2 if  t1 <= |x| < t2   (bin 1)
+  #     d3 if  t2 <= |x| < t3   (bin 2)
+  #     d4 if  t3 <= |x|        (bin 3)
+  # A smaller delta narrows the quadratic (L2) region (which is |error| <= delta), so that
+  # element crosses into the linear (L1) regime sooner and its gradient is capped at the
+  # (smaller) delta. A scalar (like energy/stress) is the special case of a single bin.
   delta:
     energy: 0.01
     forces: 0.01
+    # To use a stepwise schedule for forces instead, replace the scalar above with a dict
+    # (fill in your own numeric values for the placeholders):
+    # forces:
+    #   threshold: [t1, t2, t3]      # N increasing edges
+    #   delta: [d1, d2, d3, d4]      # N+1 per-bin deltas
+    stress: 0.01
     magnetic_forces: 0.01
   energy_ratio: 1.0
   forces_ratio: 1.0
+  # If stress ratio is 0 or not set, stress is not used in training
+  stress_ratio: 1.0
+  # If magnetic_forces_ratio is 0 or not set, magnetic forces are not used in training
   magnetic_forces_ratio: 1.0
-  normalize: true
+  normalize: true # normalize energy by number of atoms
 
 metrics:
   type: mae
-  normalize: true
-
-ema:
-  beta: 0.999
-  update_after_step: 1000
-  update_every: 1
-  power: 0.75
-  include_online_model: false
+  normalize: true # normalize energy by number of atoms
 
 optimizer:
   class_path: torch.optim.AdamW
@@ -75,11 +92,25 @@ optimizer:
 lr_scheduler:
   class_path: torch.optim.lr_scheduler.CosineAnnealingLR
   init_args:
-    T_max: 100 # should be equal to trainer.max_epochs
+    T_max: 10 # should be equal to trainer.max_epochs
     eta_min: 1.0e-6 # minimum learning rate
+#lr_scheduler:
+#  monitor: val_ema/mae_f
+#  class_path: torch.optim.lr_scheduler.ReduceLROnPlateau
+#  init_args:
+#    mode: min
+#    factor: 0.8
+#    patience: 100
+
+ema: # exponential moving average, https://github.com/lucidrains/ema-pytorch
+  beta: 0.999
+  update_after_step: 1000
+  update_every: 1
+  power: 0.75
+  include_online_model: false
 
 trainer:
-  max_epochs: 2
+  max_epochs: 10
   accelerator: cpu
   num_nodes: 1
   check_val_every_n_epoch: 1
