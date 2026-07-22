@@ -5,6 +5,7 @@ and fine-tuning: building the datasets/dataloaders, constructing the LightningMo
 running a single fit/test/validate phase. A "phase" is one ``trainer.fit`` call.
 """
 
+import re
 from pathlib import Path
 
 from lightning import Trainer
@@ -279,3 +280,165 @@ def run_phase(
     print("Best model val results:", out)
 
     return trainer
+
+
+def freeze_parameters(model, freeze_config: dict | None) -> list[str]:
+    """Freeze selected parameters of a LightningModule's wrapped model.
+
+    Frozen parameters get ``requires_grad = False``, so they keep their pretrained values
+    for the whole run. Typical fine-tuning practice is to freeze the early (more
+    transferable) parts of the network -- the atom embedding and the first interaction
+    layers -- and only adapt the later layers and the readout.
+
+    A per-parameter table of what is frozen and what is optimized is printed, so the
+    effect of a selection can be checked against the model before a long run starts.
+
+    The config selects parameters by name (as reported by ``model.model
+    .named_parameters()``, e.g. ``backbone.layers.0.linear.weight``):
+
+    - ``embedding``: freeze the atom-type embedding.
+    - ``layers``: interaction layers to freeze -- a list of indices (negatives count from
+      the last layer) or the string ``"all"``.
+    - ``readout``: freeze the readout head.
+    - ``patterns``: extra regular expressions, matched with ``re.search`` against the
+      parameter names, for anything the shorthands do not cover (e.g.
+      ``backbone\\.layers\\.\\d+\\.atomic_moment\\..*radial_mlp`` for the radial MLPs
+      only). Note the radial *bases* themselves hold no learnable parameters.
+
+    Args:
+        model: The LightningModule whose ``.model`` attribute holds the pure model.
+        freeze_config: The ``freeze`` config section, or ``None``/empty to freeze nothing.
+
+    Returns:
+        The names of the parameters that were frozen.
+
+    Raises:
+        ValueError: If the config has an unknown key, ``layers`` is malformed, or a
+            selection matches no parameter (usually a typo or a wrong layer index).
+    """
+    if not freeze_config:
+        return []
+
+    allowed_keys = {"embedding", "layers", "readout", "patterns"}
+    unknown = set(freeze_config) - allowed_keys
+    if unknown:
+        raise ValueError(
+            f"Unknown key(s) in the `freeze` config section: {sorted(unknown)}. "
+            f"Allowed keys are {sorted(allowed_keys)}."
+        )
+
+    pure_model = model.model
+    num_layers = len(pure_model.backbone.layers)
+
+    selections: list[tuple[str, str]] = []  # (description, regex)
+    if freeze_config.get("embedding"):
+        selections.append(("embedding", r"^backbone\.atom_embedding\."))
+    if freeze_config.get("readout"):
+        selections.append(("readout", r"^readout\."))
+
+    layers = freeze_config.get("layers")
+    if layers == "all":
+        layers = list(range(num_layers))
+    elif layers is None:
+        layers = []
+    elif not isinstance(layers, list):
+        raise ValueError(
+            f"`freeze.layers` should be a list of layer indices or 'all'; got {layers}."
+        )
+    for i in layers:
+        index = i + num_layers if i < 0 else i
+        if not 0 <= index < num_layers:
+            raise ValueError(
+                f"`freeze.layers` index {i} is out of range for a model with "
+                f"{num_layers} layers."
+            )
+        selections.append((f"layer {index}", rf"^backbone\.layers\.{index}\."))
+
+    for pattern in freeze_config.get("patterns") or []:
+        selections.append((f"pattern '{pattern}'", pattern))
+
+    named_params = list(pure_model.named_parameters())
+    frozen: list[str] = []
+    for description, pattern in selections:
+        matched = [name for name, _ in named_params if re.search(pattern, name)]
+        if not matched:
+            raise ValueError(
+                f"`freeze` selection for {description} (regex '{pattern}') matched no "
+                "model parameter."
+            )
+        frozen.extend(matched)
+
+    frozen = sorted(set(frozen))
+    if not frozen:
+        return []
+
+    frozen_set = set(frozen)
+    for name, param in named_params:
+        if name in frozen_set:
+            param.requires_grad_(False)
+
+    print(_format_freeze_summary(named_params, frozen_set))
+
+    return frozen
+
+
+def _format_freeze_summary(named_params: list, frozen_set: set[str]) -> str:
+    """Render the freeze/train status of every parameter as a table.
+
+    Rows are parameters rather than modules, since freezing acts per parameter, and keep
+    ``named_parameters()`` order so the table reads top-down through the network.
+
+    Args:
+        named_params: ``(name, parameter)`` pairs from the model.
+        frozen_set: Names of the parameters that were frozen.
+
+    Returns:
+        The formatted table, including a totals footer.
+    """
+
+    rows = [
+        (
+            str(i),
+            name,
+            str(tuple(param.shape)),
+            _human_count(param.numel()),
+            "frozen" if name in frozen_set else "train",
+        )
+        for i, (name, param) in enumerate(named_params)
+    ]
+    headers = ("", "Name", "Shape", "Params", "Mode")
+    widths = [max(len(r[i]) for r in (headers, *rows)) for i in range(len(headers))]
+
+    def render(cells) -> str:
+        # The index column is padded but not separated, matching ModelSummary.
+        body = " | ".join(c.ljust(w) for c, w in zip(cells[1:], widths[1:]))
+
+        return f"{cells[0].ljust(widths[0])} | {body}"
+
+    header = render(headers)
+    lines = [header, "-" * len(header)]
+    lines.extend(render(r) for r in rows)
+
+    num_total = sum(p.numel() for _, p in named_params)
+    num_frozen = sum(p.numel() for n, p in named_params if n in frozen_set)
+    num_trainable = num_total - num_frozen
+    lines.extend(
+        [
+            "-" * len(header),
+            f"{_human_count(num_trainable)}    Trainable params",
+            f"{_human_count(num_frozen)}    Frozen params",
+            f"{_human_count(num_total)}    Total params",
+            f"{num_frozen / num_total:.1%}    Fraction of params frozen",
+        ]
+    )
+
+    return "\n".join(lines)
+
+
+def _human_count(num: int) -> str:
+    """Format a parameter count compactly, e.g. ``16``, ``2.4 K``, ``1.2 M``."""
+    for threshold, suffix in ((1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")):
+        if num >= threshold:
+            return f"{num / threshold:.1f} {suffix}"
+
+    return str(num)

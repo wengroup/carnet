@@ -7,6 +7,10 @@ cutoffs may be explicitly recomputed from the finetuning dataset. The positional
 cutoff may also be explicitly overridden. In all cases, ``null`` reuses the pretrained
 value; ``atomic_energy_shift`` additionally accepts a path to a file.
 
+The optional ``freeze`` config section keeps part of the pretrained model fixed (e.g. the
+embedding and the early interaction layers), so only the remaining parameters are
+optimized. Omit the section to finetune all parameters.
+
 Select the model variant and matching config file at the bottom of the file,
 mirroring ``train_ip.py``.
 """
@@ -25,7 +29,12 @@ from carnet.model.ip import InteratomicPotentialMagnetic
 # from carnet.training.config_ip_collinear import process_config, resolve_model_config
 from carnet.training.config import read_config
 from carnet.training.config_ip_magnetic import process_config, resolve_model_config
-from carnet.training.run import get_dataloaders, load_warm_started_model, run_phase
+from carnet.training.run import (
+    freeze_parameters,
+    get_dataloaders,
+    load_warm_started_model,
+    run_phase,
+)
 from carnet.utils import timer
 
 
@@ -54,7 +63,12 @@ def main(config: dict, model_class):
     config = resolve_model_config(config, train_loader.dataset, base_config=config_ckpt)
 
     # Warm-start from the checkpoint, overriding all hyperparameters from the config
+    freeze_config = config.get("freeze")
     model = load_warm_started_model(checkpoint, config, model_class, reset_ema=True)
+
+    # Freeze the selected pretrained parameters (must come before `run_phase`, which
+    # builds the optimizer over the trainable parameters only)
+    freeze_parameters(model, freeze_config)
 
     # Train, then test/validate the best model. ckpt_path is None: finetuning starts a
     # fresh phase rather than resuming the pretrained optimizer/scheduler state.

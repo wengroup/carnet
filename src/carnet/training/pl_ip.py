@@ -558,8 +558,10 @@ class InteratomicPotentialLitModule(LightningModule):
     def configure_optimizers(self):
         # optimizer
         # use self.model.parameters() instead of self.parameters() because the latter
-        # also includes the ema model parameters
-        model_params = self.model.parameters()
+        # also includes the ema model parameters. Frozen parameters (requires_grad
+        # False, e.g. set by `freeze_parameters` when finetuning) are excluded so the
+        # optimizer does not track state for them.
+        model_params = [p for p in self.model.parameters() if p.requires_grad]
         optimizer = instantiate_class(model_params, self.optimizer_hparams)
 
         # lr scheduler

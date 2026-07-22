@@ -2,7 +2,7 @@ seed_everything: 35
 default_dtype: float32
 
 # Checkpoint for the pretrained magnetic interatomic potential.
-restore_checkpoint: null
+restore_checkpoint: ./last_epoch.ckpt # path to checkpoint to restore from; if `null`, train from scratch
 
 data:
   # Dataset must include:
@@ -42,8 +42,28 @@ model:
   m_cut: null
   magmom_scale: null
   num_average_neigh: null
-  atomic_energy_shift: null
-  atomic_energy_scale: null
+  atomic_energy_shift: auto
+  atomic_energy_scale: auto
+
+# Optionally keep part of the pretrained model fixed, so only the remaining parameters
+# are optimized. Frozen parameters are excluded from the optimizer. Common practice is to
+# freeze the early, more transferable parts (embedding, first interaction layers) and
+# adapt only the later layers and the readout. Remove or comment out this whole section
+# (or set every entry to false/empty) to finetune all parameters.
+freeze:
+  embedding: true # the atom-type embedding
+  readout: false # the readout head
+  # Interaction layers to freeze: a list of indices (negative counts from the last
+  # layer, e.g. -1 is the last one), or `all`. Empty list / null freezes none.
+  # For example, `[0, 1]` freezes the first two layers.
+  layers: [0, 1]
+  # Extra regular expressions matched (with `re.search`) against parameter names, such
+  # as `backbone.layers.0.linear.weight`, for anything the shorthands above do not
+  # cover. Each pattern must match at least one parameter. For example, to freeze the
+  # radial MLPs of every layer but nothing else (the radial bases themselves hold no
+  # learnable parameters):
+  #   patterns: ['^backbone\.layers\.\d+\.atomic_moment\..*radial_mlp\.']
+  patterns: []
 
 loss:
   type: huber # options are `mse` `mae` and `huber`
