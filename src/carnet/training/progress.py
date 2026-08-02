@@ -157,7 +157,7 @@ class EpochSummaryProgressBar(ProgressBar):
         if metrics:
             line += " | " + " ".join(metrics)
 
-        self.print(line)
+        print(line, flush=True)
 
     def _format_metrics(self, metrics: dict) -> list[str]:
         """Render each metric as ``name: value``, formatting numeric values."""
