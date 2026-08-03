@@ -236,8 +236,12 @@ class InteratomicPotentialLitModule(LightningModule):
                 e_pred, pos, magmom, self.training
             )
             s_pred = None
-        else:
+        elif self.need_forces:
             f_pred = compute_forces(e_pred, pos, self.training)
+            s_pred = None
+            mf_pred = None
+        else:
+            f_pred = None
             s_pred = None
             mf_pred = None
 
@@ -426,21 +430,22 @@ class InteratomicPotentialLitModule(LightningModule):
             f_loss = self.loss_hparams["forces_ratio"] * self.forces_loss_fn(
                 f_pred, f_ref
             )
-            loss += f_loss
+            # out-of-place, so `loss` does not alias and mutate the per-property losses
+            loss = loss + f_loss
             losses["train/loss_forces"] = f_loss
 
         if self.need_stress:
             s_loss = self.loss_hparams["stress_ratio"] * self.stress_loss_fn(
                 s_pred, s_ref
             )
-            loss += s_loss
+            loss = loss + s_loss
             losses["train/loss_stress"] = s_loss
 
         if self.need_magnetic_forces:
             mf_loss = self.loss_hparams[
                 "magnetic_forces_ratio"
             ] * self.magnetic_forces_loss_fn(mf_pred, mf_ref)
-            loss += mf_loss
+            loss = loss + mf_loss
             losses["train/loss_magnetic_forces"] = mf_loss
 
         losses["train/loss_total"] = loss
