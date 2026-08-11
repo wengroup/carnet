@@ -9,7 +9,10 @@ value; ``atomic_energy_shift`` additionally accepts a path to a file.
 
 The optional ``freeze`` config section keeps part of the pretrained model fixed (e.g. the
 embedding and the early interaction layers), so only the remaining parameters are
-optimized. Omit the section to finetune all parameters.
+optimized. Omit the section to finetune all parameters. Its ``element_bias`` entry also
+decides whether the readout gains per-element energy biases: ``false`` adds them when the
+pretrained model has none and trains them, while ``null`` and ``true`` leave the
+architecture as the checkpoint had it.
 
 Select the model variant and matching config file at the bottom of the file,
 mirroring ``train_ip.py``.

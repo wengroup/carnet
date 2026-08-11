@@ -8,7 +8,9 @@ running a single fit/test/validate phase. A "phase" is one ``trainer.fit`` call.
 import re
 from pathlib import Path
 
+import torch
 from lightning import Trainer
+from torch import nn
 from torch_geometric.loader import DataLoader
 
 from carnet.data.dataset import DatasetIP
@@ -182,6 +184,11 @@ def load_warm_started_model(
     params) are loaded from the checkpoint, while the loss/metrics/ema/optimizer/
     lr_scheduler sections and the recorded config come from ``config``.
 
+    Setting ``freeze.element_bias`` to ``false`` additionally gives the readout
+    per-element energy biases when the pretrained model has none (see
+    :func:`add_element_bias`); ``null`` or ``true`` leave the architecture alone. The
+    parameters themselves are frozen separately, by :func:`freeze_parameters`.
+
     Args:
         checkpoint: Path to the checkpoint to warm-start from.
         config: The resolved config whose sections override the checkpoint's hparams; the
@@ -191,8 +198,9 @@ def load_warm_started_model(
         reset_ema: Whether to reset the EMA step counter (see :func:`load_model`).
 
     Returns:
-        The loaded LightningModule.
+        The loaded LightningModule, with per-element biases added if asked for.
     """
+    freeze_element_bias = (config.get("freeze") or {}).get("element_bias")
     names = {
         "loss": "loss_hparams",
         "metrics": "metrics_hparams",
@@ -203,7 +211,7 @@ def load_warm_started_model(
     overrides = {v: config.pop(k) for k, v in names.items()}
     overrides["other_hparams"] = config
 
-    return load_model(
+    model = load_model(
         InteratomicPotentialLitModule,
         model_class,
         checkpoint,
@@ -212,6 +220,74 @@ def load_warm_started_model(
         params_load_mode="ema",
         reset_ema=reset_ema,
     )
+    if freeze_element_bias is False:
+        add_element_bias(model)
+
+    return model
+
+
+def add_element_bias(model) -> bool:
+    """Give the readout per-element biases if the pretrained model has none.
+
+    The bias is a learnable per-species energy offset added on top of
+    ``atomic_energy_shift``, which lets fine-tuning absorb a constant per-element
+    difference between the pretrained and the fine-tuning reference energies without
+    spending network capacity on it. Checkpoints trained with ``element_bias: false``
+    have no such parameter, so it is created here rather than at construction time: the
+    model is built to match the checkpoint exactly, keeping the checkpoint load strict.
+
+    The new bias is zero-initialized, so the model predicts exactly what the pretrained
+    model did until training updates it. It is therefore only worth adding when it will
+    train: :func:`load_warm_started_model` calls this only for
+    ``freeze.element_bias: false``, since a frozen zero bias would contribute nothing.
+
+    Args:
+        model: The LightningModule loaded from the pretrained checkpoint, modified in
+            place.
+
+    Returns:
+        Whether a bias was added; ``False`` if the pretrained model already had one.
+    """
+    readout = model.model.readout
+    if readout.element_bias is not None:
+        return False
+
+    # The readout always has the out-layer weights, so match their dtype and device.
+    reference = next(readout.parameters())
+
+    def bias() -> nn.Parameter:
+        return nn.Parameter(
+            torch.zeros(
+                readout.num_atom_types,
+                dtype=reference.dtype,
+                device=reference.device,
+            )
+        )
+
+    # `EMA` holds the online model by reference (directly, or in a list when
+    # `include_online_model` is false), so assigning to `model.model` covers it; only
+    # `ema_model`, a deepcopy, needs its own. Both slots already exist (as `None`) from
+    # `register_parameter`, so assigning keeps `named_parameters()` order. The EMA copy
+    # is never optimized, matching the rest of its parameters.
+    readout.element_bias = bias()
+    ema = model.ema
+    ema_bias = bias()
+    ema_bias.requires_grad_(False)
+    ema.ema_model.readout.element_bias = ema_bias
+
+    # `EMA` snapshots the names it averages at construction and skips anything missing
+    # from that set, so a parameter added afterwards would never be updated or copied.
+    # Rebuild the snapshot the way `EMA.__init__` does.
+    ema.parameter_names = {
+        name
+        for name, param in ema.ema_model.named_parameters()
+        if torch.is_floating_point(param) or torch.is_complex(param)
+    }
+
+    # Record it so checkpoints written during finetuning rebuild the parameter.
+    model.hparams["other_hparams"]["model"]["element_bias"] = True
+
+    return True
 
 
 def run_phase(
@@ -299,7 +375,11 @@ def freeze_parameters(model, freeze_config: dict | None) -> list[str]:
     - ``embedding``: freeze the atom-type embedding.
     - ``layers``: interaction layers to freeze -- a list of indices (negatives count from
       the last layer) or the string ``"all"``.
-    - ``readout``: freeze the readout head.
+    - ``readout``: freeze the readout head except ``element_bias``.
+    - ``element_bias``: freeze the per-element bias independently of the other readout
+      parameters. Ignored when the model has no such bias. Note ``false`` does more than
+      leave it trainable: during fine-tuning it also creates the bias if the pretrained
+      model lacks one (see :func:`load_warm_started_model`), whereas ``null`` does not.
     - ``patterns``: extra regular expressions, matched with ``re.search`` against the
       parameter names, for anything the shorthands do not cover (e.g.
       ``backbone\\.layers\\.\\d+\\.atomic_moment\\..*radial_mlp`` for the radial MLPs
@@ -315,11 +395,12 @@ def freeze_parameters(model, freeze_config: dict | None) -> list[str]:
     Raises:
         ValueError: If the config has an unknown key, ``layers`` is malformed, or a
             selection matches no parameter (usually a typo or a wrong layer index).
+            ``element_bias`` is exempt: a model without one is a no-op, not an error.
     """
     if not freeze_config:
         return []
 
-    allowed_keys = {"embedding", "layers", "readout", "patterns"}
+    allowed_keys = {"embedding", "layers", "readout", "element_bias", "patterns"}
     unknown = set(freeze_config) - allowed_keys
     if unknown:
         raise ValueError(
@@ -334,7 +415,12 @@ def freeze_parameters(model, freeze_config: dict | None) -> list[str]:
     if freeze_config.get("embedding"):
         selections.append(("embedding", r"^backbone\.atom_embedding\."))
     if freeze_config.get("readout"):
-        selections.append(("readout", r"^readout\."))
+        selections.append(("readout", r"^readout\.(?!element_bias$)"))
+    if (
+        freeze_config.get("element_bias") is True
+        and pure_model.readout.element_bias is not None
+    ):
+        selections.append(("element bias", r"^readout\.element_bias$"))
 
     layers = freeze_config.get("layers")
     if layers == "all":

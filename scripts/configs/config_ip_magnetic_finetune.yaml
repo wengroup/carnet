@@ -50,9 +50,14 @@ model:
 # freeze the early, more transferable parts (embedding, first interaction layers) and
 # adapt only the later layers and the readout. Remove or comment out this whole section
 # (or set every entry to false/empty) to finetune all parameters.
+#
+# `element_bias: null` (or omitting it) leaves the pretrained model unchanged. `false`
+# adds zero-initialized per-element energy biases when missing and keeps them trainable;
+# `true` freezes existing biases but does not add them when missing.
 freeze:
   embedding: true # the atom-type embedding
-  readout: false # the readout head
+  readout: false # the readout head, excluding element_bias
+  element_bias: null # controlled independently from the rest of the readout
   # Interaction layers to freeze: a list of indices (negative counts from the last
   # layer, e.g. -1 is the last one), or `all`. Empty list / null freezes none.
   # For example, `[0, 1]` freezes the first two layers.
