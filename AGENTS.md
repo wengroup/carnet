@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to AI coding agents when working with code in this repository.
 
 ## Commands
 
@@ -75,7 +75,7 @@ For rank `l`, the component slice is indexed as `[..., (3^lâˆ’1)//2 : (3^(l+1)âˆ
 | `"none"` | 1 | `Backbone` / `Layer` | No symmetry |
 | `"parity"` | 2 | `Backbone` / `Layer` | Spatial inversion (polar=sector 0, axial=sector 1) |
 | `"time_reversal"` | 2 | `BackboneMagnetic` / `LayerMagnetic` | Noncollinear magnetic (3D magmom) |
-| `"collinear"` | 1 | `BackboneCollinear` / `LayerCollinear` | Collinear magnetic (scalar magmom gating) |
+| `"collinear"` | 2 | `BackboneCollinear` / `LayerCollinear` | Collinear magnetic (signed scalar magmom; time-even/odd sectors, gated by `1` and `m/m0`) |
 
 ### Core tensor product (`src/carnet/core/`)
 
