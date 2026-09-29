@@ -2,20 +2,25 @@
 
 import torch
 
+from carnet import warnings
 from carnet.data.dataset import DatasetIP
 
 from .config import (
     check_magnetic_forces,
     check_model_config_keys,
+    consistency_warning,
+    merge_per_species_with_base,
     process_config_common,
-    resolve_magmom_cut,
-    resolve_magmom_cut_with_base,
     resolve_model_from_scratch_common,
     resolve_model_with_base_common,
 )
 
-# Signed lower/upper bounds and the dataset ``bound`` each maps to.
-_CUTOFF_BOUNDS = {"m_min": "lower", "m_max": "upper"}
+# The magnetic cutoff and moment scale are resolved exactly as for the vector model.
+from .config_ip_magnetic import (
+    _resolve_m_cut,
+    _resolve_m_cut_with_base,
+    _resolve_magmom_scale,
+)
 
 
 def process_config(config: dict, base_config: dict | None = None) -> dict:
@@ -46,9 +51,12 @@ def resolve_model_config(
 ) -> dict:
     """Finalize the ``model`` config for a collinear magnetic potential.
 
-    Resolves the signed lower/upper moment bounds ``m_min``/``m_max``, then delegates
-    the remaining shared fields to the common resolver. Handles both training from
-    scratch (``base_config=None``) and fine-tuning against a checkpoint.
+    Resolves the moment magnitude cutoff ``m_cut`` and the carrier scale
+    ``magmom_scale`` (from ``magmom_scale_mode``), then delegates the remaining shared
+    fields to the common resolver. Handles both training from scratch
+    (``base_config=None``) and fine-tuning against a checkpoint; when fine-tuning, each
+    magnetic field defaults to the checkpoint value and is recomputed from the dataset
+    only on request.
 
     Args:
         config: The full config dict; its ``model`` section is finalized in place.
@@ -61,146 +69,110 @@ def resolve_model_config(
     """
     if base_config is None:
         atomic_numbers = config["data"]["atomic_number"]
-        m_bounds = {name: config["model"][name] for name in _CUTOFF_BOUNDS}
-        m_bounds = _resolve_m_bounds(m_bounds, dataset, atomic_numbers)
+        m_cut = _resolve_m_cut(config["model"]["m_cut"], dataset, atomic_numbers)
+        # The mode is a resolver option, not a model argument; fine-tuning recovers
+        # it from the shape of the resolved scale.
+        mode = config["model"].pop("magmom_scale_mode", "by_dataset")
+        magmom_scale = _resolve_magmom_scale(mode, dataset, atomic_numbers)
+        if magmom_scale is None:
+            raise ValueError(
+                "`magmom_scale_mode` must be 'by_dataset' or 'by_species'; got "
+                f"{mode!r}."
+            )
 
         return resolve_model_from_scratch_common(
             config,
             dataset,
-            resolved_values=m_bounds,
-            one_body_m_cut=_get_one_body_m_cut(m_bounds),
+            resolved_values={"m_cut": m_cut, "magmom_scale": magmom_scale},
+            one_body_m_cut=m_cut,
+            one_body_squared=True,
         )
     else:
         allowed_model_keys = [
             "atomic_energy_shift",
             "atomic_energy_scale",
             "num_average_neigh",
-            "m_min",
-            "m_max",
+            "m_cut",
+            "magmom_scale",
         ]
         check_model_config_keys(config["model"], allowed_model_keys)
 
-        # Pop the magnetic bounds before resolving the remaining common keys.
+        # Pop the magnetic keys before resolving the remaining common keys.
         model_config = config["model"]
         base_model_config = base_config["model"]
         base_atomic_numbers = config["data"]["atomic_number"]
-        m_bounds = {name: model_config.pop(name, None) for name in _CUTOFF_BOUNDS}
-        final_m_bounds = _resolve_m_bounds_with_base(
-            m_bounds, base_model_config, dataset, base_atomic_numbers
+        resolved_values = {}
+
+        # m_cut: a null value reuses the base cutoff; otherwise resolve and merge the
+        # cutoff using the finetuning dataset.
+        m_cut = model_config.pop("m_cut", None)
+        final_m_cut = _resolve_m_cut_with_base(
+            m_cut, base_model_config, dataset, base_atomic_numbers
         )
+        resolved_values["m_cut"] = final_m_cut
+
+        # magmom_scale: a null value leaves the base scale unchanged; "auto" resolves
+        # and merges a new scale from the finetuning dataset.
+        magmom_scale = model_config.pop("magmom_scale", None)
+        final_magmom_scale = _resolve_magmom_scale_with_base(
+            magmom_scale, base_model_config, dataset, base_atomic_numbers
+        )
+        if final_magmom_scale is not None:
+            resolved_values["magmom_scale"] = final_magmom_scale
 
         return resolve_model_with_base_common(
             config,
             dataset,
             base_config,
-            resolved_values=final_m_bounds,
-            one_body_m_cut=_get_one_body_m_cut(final_m_bounds),
+            resolved_values=resolved_values,
+            one_body_m_cut=final_m_cut,
+            one_body_squared=True,
         )
 
 
-def _resolve_m_bounds(
-    m_bounds: dict, dataset: DatasetIP, atomic_numbers: list[int]
-) -> dict[str, torch.Tensor]:
-    """Resolve the signed moment bounds ``m_min``/``m_max`` from the config and dataset.
-
-    Args:
-        m_bounds: The config ``{m_min, m_max}`` values, each a vocabulary entry of
-            :func:`resolve_magmom_cut`.
-        dataset: The training dataset, used to compute moment statistics for the
-            ``auto_*`` modes.
-        atomic_numbers: Atomic numbers supported by the model.
-
-    Returns:
-        The resolved ``{m_min, m_max}`` cutoff tensors.
-    """
-    stats = dataset.get_magmom_value_range(atomic_numbers, collinear=True)
-    resolved_m_bounds = {
-        name: resolve_magmom_cut(m_bounds[name], bound, stats, atomic_numbers)
-        for name, bound in _CUTOFF_BOUNDS.items()
-    }
-    _validate_m_bounds_shape(resolved_m_bounds)
-
-    return resolved_m_bounds
-
-
-def _resolve_m_bounds_with_base(
-    m_bounds: dict,
+def _resolve_magmom_scale_with_base(
+    magmom_scale,
     base_model_config: dict,
     dataset: DatasetIP,
     base_atomic_numbers: list[int],
-) -> dict[str, torch.Tensor]:
-    """Resolve the signed moment bounds ``m_min``/``m_max`` for fine-tuning.
+) -> torch.Tensor | None:
+    """Resolve the carrier scale ``magmom_scale`` for fine-tuning.
 
-    For each bound, a ``null`` value in the config reuses the pretrained (checkpoint)
-    bound, while any other value (float, dict, or ``auto_*``) is recomputed from the
-    finetuning dataset. Dataset statistics are computed only when at least one bound is
-    overridden.
+    A ``null`` scale reuses the pretrained scale, returning ``None`` so the caller
+    leaves the checkpoint value untouched. ``"auto"`` recomputes it from the finetuning
+    dataset with the pretrained mode, which the scale's shape encodes: a 0-D scale was
+    resolved ``"by_dataset"`` and a per-species scale ``"by_species"``.
 
     Args:
-        m_bounds: The config ``{m_min, m_max}`` values (already popped from ``model``);
-            each is a vocabulary entry of :func:`resolve_magmom_cut`, or ``None`` to
-            reuse the checkpoint.
+        magmom_scale: The ``magmom_scale`` config value (``None`` or ``"auto"``).
         base_model_config: The pretrained model's ``model`` config section.
         dataset: The finetuning training dataset.
         base_atomic_numbers: All atomic numbers supported by the pretrained model.
 
     Returns:
-        The resolved ``{m_min, m_max}`` cutoff tensors.
-    """
-    for name in _CUTOFF_BOUNDS:
-        if name not in base_model_config:
-            raise ValueError(f"This pretrained model does not support `model.{name}`.")
-
-    stats = (
-        dataset.get_magmom_value_range(base_atomic_numbers, collinear=True)
-        if any(v is not None for v in m_bounds.values())
-        else None
-    )
-    atomic_numbers = list(dataset.get_atomic_number())
-    final_m_bounds = {
-        name: resolve_magmom_cut_with_base(
-            name,
-            m_bounds[name],
-            base_model_config[name],
-            stats,
-            base_atomic_numbers,
-            atomic_numbers,
-            bound,
-        )
-        for name, bound in _CUTOFF_BOUNDS.items()
-    }
-    _validate_m_bounds_shape(final_m_bounds)
-
-    return final_m_bounds
-
-
-def _validate_m_bounds_shape(m_bounds: dict[str, torch.Tensor]) -> None:
-    """Require lower and upper bounds to share a shape.
-
-    Args:
-        m_bounds: The resolved ``{m_min, m_max}`` cutoff tensors.
+        The resolved scale tensor, or ``None`` to leave the checkpoint scale untouched.
 
     Raises:
-        ValueError: If ``m_min`` and ``m_max`` have different shapes (one shared and one
-            per-species).
+        ValueError: If ``magmom_scale`` is neither ``None`` nor ``"auto"``.
     """
-    if m_bounds["m_min"].shape != m_bounds["m_max"].shape:
-        raise ValueError(
-            "`m_min` and `m_max` must both be shared or both per-species; got "
-            f"{m_bounds['m_min'].shape} and {m_bounds['m_max'].shape}."
-        )
+    if magmom_scale is None:
+        return None
+    if magmom_scale != "auto":
+        raise ValueError("`magmom_scale` should be either `null` or `'auto'`.")
 
+    base_magmom_scale = base_model_config["magmom_scale"]
+    mode = "by_species" if base_magmom_scale.ndim else "by_dataset"
+    final_magmom_scale = _resolve_magmom_scale(mode, dataset, base_atomic_numbers).to(
+        dtype=base_magmom_scale.dtype, device=base_magmom_scale.device
+    )
+    atomic_numbers = list(dataset.get_atomic_number())
+    final_magmom_scale = merge_per_species_with_base(
+        final_magmom_scale, base_magmom_scale, atomic_numbers
+    )
+    should_warn, message = consistency_warning(
+        "magmom_scale", base_magmom_scale, final_magmom_scale
+    )
+    if should_warn:
+        warnings.warn(message)
 
-def _get_one_body_m_cut(m_bounds: dict[str, torch.Tensor]) -> torch.Tensor:
-    """Return the magnitude cutoff used by the one-body energy fit.
-
-    The one-body magnetic energy expands over moment magnitude, so it needs a single
-    magnitude cutoff: the larger absolute value of the signed lower/upper bounds.
-
-    Args:
-        m_bounds: The resolved ``{m_min, m_max}`` cutoff tensors.
-
-    Returns:
-        The elementwise maximum of ``|m_min|`` and ``|m_max|``.
-    """
-    return torch.maximum(m_bounds["m_min"].abs(), m_bounds["m_max"].abs())
+    return final_magmom_scale

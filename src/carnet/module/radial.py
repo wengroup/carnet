@@ -6,68 +6,6 @@ import torch
 from torch import Tensor, nn
 
 
-class MagneticCollinearBasis(nn.Module):
-    """Magnetic basis functions using Chebyshev polynomials of scalar magnetic moments.
-
-    Unlike :class:`RadialBasis`, this is not distance-dependent and uses
-    species-dependent learnable weights. Intended for collinear magnetic systems where
-    magnetic moments are scalars (the component along the collinear axis).
-    """
-
-    def __init__(
-        self,
-        radial_basis_degree: int,
-        m_min: Tensor,
-        m_max: Tensor,
-        num_atom_types: int,
-    ):
-        """
-        Args:
-            radial_basis_degree: Max degree of the Chebyshev polynomial. Total number
-                of basis functions is ``radial_basis_degree + 1``.
-            m_min: Minimum magnetic moment value for normalization. A 0-D tensor or a
-                per-species 1-D tensor of shape ``(max_Z+1,)`` indexed by atomic number.
-            m_max: Maximum magnetic moment value for normalization. 0-D or per-species
-                ``(max_Z+1,)`` tensor, like ``m_min``.
-            num_atom_types: Number of atom types.
-        """
-        super().__init__()
-        self.num_atom_types = num_atom_types
-        self.radial_basis_degree = radial_basis_degree
-        self.output_dim = radial_basis_degree + 1
-
-        self.basis = ChebyshevBasis(
-            degree=radial_basis_degree, r_max=m_max, r_min=m_min
-        )
-
-        # Species-dependent learnable weights: shape (num_atom_types, degree+1)
-        self.c = nn.Parameter(torch.empty(num_atom_types, radial_basis_degree + 1))
-        k = (1 / (radial_basis_degree + 1)) ** 0.5
-        nn.init.uniform_(self.c, -k, k)
-
-    def forward(
-        self, magmom: Tensor, atom_type: Tensor, atomic_number: Tensor = None
-    ) -> Tensor:
-        """
-        Args:
-            magmom: Scalar magnetic moments per atom. Shape (Na,).
-            atom_type: Atom types (consecutive 0..num_atom_types-1). Shape (Na,).
-                Selects the learnable per-species weights ``c``.
-            atomic_number: Atomic number of each atom. Shape (Na,). Selects the
-                per-species normalization bounds (m_min/m_max); only required when
-                these are per-species tensors (ignored for scalar bounds).
-
-        Returns:
-            Magnetic basis functions. Shape (Na, radial_basis_degree + 1).
-        """
-        radial = self.basis(magmom, idx=atomic_number)  # (Na, degree+1)
-
-        # Species-dependent linear combination
-        c = self.c[atom_type]  # (Na, degree+1)
-
-        return radial * c
-
-
 class RadialBasis(nn.Module):
     r"""Radial basis functions.
 

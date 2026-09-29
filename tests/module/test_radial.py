@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from carnet.module.radial import ChebyshevBasis, MagneticCollinearBasis
+from carnet.module.radial import ChebyshevBasis
 
 # ChebyshevBasis maps r ∈ [r_min, r_max] → x ∈ [0, 1] via
 #   x = (r - r_min) / (r_max - r_min)
@@ -106,20 +106,3 @@ def test_chebyshev_rejects_higher_rank_bound():
     """A 2-D bound is a usage error and must fail at construction."""
     with pytest.raises(ValueError, match="0-D.*1-D"):
         ChebyshevBasis(degree=1, r_max=torch.tensor([[2.0, 4.0]]))
-
-
-def test_magnetic_collinear_basis_per_species_bounds():
-    """MagneticCollinearBasis uses atomic_number for bounds, atom_type for weights."""
-    torch.manual_seed(0)
-    # Two species; per-species bounds indexed by atomic number (max_Z=2).
-    m_min = torch.tensor([0.0, -2.0, -4.0])
-    m_max = torch.tensor([0.0, 2.0, 4.0])
-    module = MagneticCollinearBasis(
-        radial_basis_degree=2, m_min=m_min, m_max=m_max, num_atom_types=2
-    )
-    magmom = torch.tensor([1.0, 1.0])
-    atom_type = torch.tensor([0, 1])
-    atomic_number = torch.tensor([1, 2])
-    out = module(magmom, atom_type, atomic_number)
-    assert out.shape == (2, 3)
-    assert not out.isnan().any()

@@ -56,6 +56,8 @@ class StructureScalar(nn.Module):
             ``(max_Z+1,)`` tensor indexed by atomic number.
         m_one_body_degree: Chebyshev degree passed to :class:`OneBodyMagneticEnergy`;
             only used when ``atomic_energy_shift_mode`` is "magnetic".
+        m_one_body_squared: ``squared`` flag passed to :class:`OneBodyMagneticEnergy`;
+            only used when ``atomic_energy_shift_mode`` is "magnetic".
     """
 
     def __init__(
@@ -70,6 +72,7 @@ class StructureScalar(nn.Module):
         atomic_energy_shift_mode: str = None,
         m_cut: Tensor | None = None,
         m_one_body_degree: int = 0,
+        m_one_body_squared: bool = False,
     ):
         super().__init__()
         self.num_layers = num_layers
@@ -101,7 +104,10 @@ class StructureScalar(nn.Module):
                 self.register_module(
                     "one_body_magnetic",
                     OneBodyMagneticEnergy(
-                        degree=m_one_body_degree, m_cut=m_cut, W=atomic_shift
+                        degree=m_one_body_degree,
+                        m_cut=m_cut,
+                        W=atomic_shift,
+                        squared=m_one_body_squared,
                     ),
                 )
             else:
@@ -185,8 +191,8 @@ class StructureScalar(nn.Module):
 class OneBodyMagneticEnergy(nn.Module):
     """One-body magnetic energy as a function of magnetic moment magnitude.
 
-    Computes E_{0,z_i}(|m_i|) = Σ_n W[z_i, n] · T_n(|m_i|), where T_n are
-    Chebyshev polynomials normalized over [0, m_cut].
+    Computes E_{0,z_i}(|m_i|) = Σ_n W[z_i, n] · T_n(x_i), where T_n are Chebyshev
+    polynomials and x_i = |m_i| / m_cut, or (|m_i| / m_cut)^2 when ``squared``.
 
     W is a frozen (non-trainable) buffer set from the result of
     linear_fit_atomic_energy_magnetic() before training.
@@ -199,9 +205,11 @@ class OneBodyMagneticEnergy(nn.Module):
             indexed by atomic number (aligned with ``W``).
         W: Fitted coefficient tensor of shape ``(max_Z+1, degree+1)``.
            W[z, n] is the weight for species z and basis function T_n.
+        squared: If True, expand in ``(|m| / m_cut)^2``, which is smooth at ``m = 0``.
+            Must match the ``squared`` setting of the fit that produced ``W``.
     """
 
-    def __init__(self, degree: int, m_cut: Tensor, W: Tensor):
+    def __init__(self, degree: int, m_cut: Tensor, W: Tensor, squared: bool = False):
         super().__init__()
         if W.ndim != 2 or W.shape[1] != degree + 1:
             raise ValueError(
@@ -212,7 +220,10 @@ class OneBodyMagneticEnergy(nn.Module):
         # out of the state dict lets the value used to construct a restored model take
         # effect instead of being overwritten by the checkpoint.
         self.register_buffer("W", W, persistent=False)
-        self.basis = ChebyshevBasis(degree=degree, r_max=m_cut)
+        self.squared = squared
+        # Expanding |m|^2 over [0, m_cut^2] is the same as expanding (|m|/m_cut)^2
+        # over [0, 1].
+        self.basis = ChebyshevBasis(degree=degree, r_max=m_cut**2 if squared else m_cut)
 
     def forward(self, magmom_magnitude: Tensor, atomic_number: Tensor) -> Tensor:
         """
@@ -224,7 +235,8 @@ class OneBodyMagneticEnergy(nn.Module):
         Returns:
             Per-atom one-body energy. Shape (n_atoms,).
         """
-        T = self.basis(magmom_magnitude, idx=atomic_number)  # (n_atoms, degree+1)
+        x = magmom_magnitude**2 if self.squared else magmom_magnitude
+        T = self.basis(x, idx=atomic_number)  # (n_atoms, degree+1)
 
         return (self.W[atomic_number] * T).sum(-1)
 

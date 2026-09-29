@@ -121,7 +121,7 @@ def resolve_model_config(
 def _resolve_m_cut(
     m_cut, dataset: DatasetIP, atomic_numbers: list[int]
 ) -> torch.Tensor:
-    """Resolve the vector-magnetic moment cutoff ``m_cut`` from the config and dataset.
+    """Resolve the magnetic-moment magnitude cutoff ``m_cut`` from config and dataset.
 
     Args:
         m_cut: The ``m_cut`` config value (a vocabulary entry of
@@ -133,7 +133,7 @@ def _resolve_m_cut(
     Returns:
         The resolved ``m_cut`` cutoff tensor.
     """
-    stats = dataset.get_magmom_value_range(atomic_numbers, collinear=False)
+    stats = dataset.get_magmom_value_range(atomic_numbers)
 
     return resolve_magmom_cut(m_cut, "upper", stats, atomic_numbers)
 
@@ -164,9 +164,7 @@ def _resolve_m_cut_with_base(
         raise ValueError("This pretrained model does not support `model.m_cut`.")
 
     stats = (
-        None
-        if m_cut is None
-        else dataset.get_magmom_value_range(base_atomic_numbers, collinear=False)
+        None if m_cut is None else dataset.get_magmom_value_range(base_atomic_numbers)
     )
     atomic_numbers = list(dataset.get_atomic_number())
 

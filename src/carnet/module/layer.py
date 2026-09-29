@@ -170,7 +170,8 @@ class LayerBase(nn.Module):
                 independent weights.
             residual: Whether to add a residual (skip) connection.
             layer_index: Index of this layer (used by subclasses to select first-layer AM class).
-            Nz: Z2 sector count. 1 for z2_sym_mode="none", 2 for "parity"/"time_reversal".
+            Nz: Z2 sector count. 1 for z2_sym_mode="none", 2 for "parity",
+                "time_reversal", and "collinear".
         """
         super().__init__()
 
@@ -545,8 +546,9 @@ class LayerCollinear(LayerBase):
     """
     Interaction layer for z2_sym_mode="collinear".
 
-    Uses :class:`AtomicMomentCollinear` with scalar magnetic moment gating.
-    Feature tensors have Nz=1 (no Z2 sectors).
+    Uses :class:`AtomicMomentCollinear`, in which the signed scalar moment gates the
+    neighbour features and the aggregated message. Feature tensors always have Nz=2
+    (time-even sector 0, time-odd sector 1).
     """
 
     def __init__(
@@ -578,8 +580,8 @@ class LayerCollinear(LayerBase):
     ):
         """
         Args:
-            m_radial_output_dim: Output dimension of the magnetic basis (from MagneticCollinearBasis).
-            m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLP.
+            m_radial_output_dim: Output dimension of the magnetic basis.
+            m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLPs.
             For all other args, see :class:`LayerBase`.
         """
         super().__init__(
@@ -605,7 +607,7 @@ class LayerCollinear(LayerBase):
             hyper_moment_weight_mode=hyper_moment_weight_mode,
             residual=residual,
             layer_index=layer_index,
-            Nz=1,
+            Nz=2,
         )
         self.atomic_moment = AtomicMomentCollinear(
             F=self.F,
@@ -630,7 +632,8 @@ class LayerCollinear(LayerBase):
         atom_type: Tensor,
         atom_feats: Tensor,
         radial_basis: Tensor,
-        magnetic_basis: Tensor,
+        magmom_radial: Tensor,
+        magmom_scaled: Tensor,
         polyadics: Optional[Tensor] = None,
         lammps_natoms: Tuple[int, int] = (0, 0),
         lammps_class: Optional[Any] = None,
@@ -641,16 +644,18 @@ class LayerCollinear(LayerBase):
             edge_vector: Edge vectors. Shape (n_edges, 3).
             edge_idx: Center/neighbour atom index pairs. Shape (2, n_edges).
             atom_type: Atom types. Shape (Na,).
-            atom_feats: Shape (Na, 1, F, T1).
+            atom_feats: Shape (Na, 2, F, T1).
             radial_basis: Precomputed radial basis. Shape (n_edges, radial_output_dim).
-            magnetic_basis: Precomputed scalar magnetic basis. Shape (Na, m_radial_output_dim).
-            polyadics: Precomputed position polyadics. Shape (n_edges, 1, T2).
+            magmom_radial: Precomputed time-even magnetic basis.
+                Shape (Na, m_radial_output_dim).
+            magmom_scaled: Scaled signed moment ``m / m0``. Shape (Na,).
+            polyadics: Precomputed position polyadics. Shape (n_edges, T2).
             lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
             lammps_class: The LAMMPS MLIAP Python object.
             first_layer: Whether this is the first interaction layer.
 
         Returns:
-            Updated atom feats. Shape (Na, 1, F, T').
+            Updated atom feats. Shape (Na, 2, F, T').
         """
         am = self._pre_am(atom_feats, lammps_class, lammps_natoms, first_layer)
         am = self.atomic_moment(
@@ -659,7 +664,8 @@ class LayerCollinear(LayerBase):
             atom_type,
             am,
             radial_basis,
-            magnetic_basis,
+            magmom_radial,
+            magmom_scaled,
             polyadics,
         )
         return self._post_am(am, atom_feats, atom_type, lammps_class, lammps_natoms)

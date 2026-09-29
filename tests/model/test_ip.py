@@ -137,13 +137,14 @@ def _make_collinear_model_kwargs(num_atom_types):
         polyadics_max_L=1,
         num_atom_types=num_atom_types,
         r_cut=5.0,
-        num_layers=1,
+        num_layers=2,
         num_average_neigh=5.0,
         max_degree=2,
         radial_basis_degree=4,
-        m_min=-4.0,
-        m_max=4.0,
+        m_cut=4.0,
+        magmom_scale=torch.tensor(1.5),
         m_radial_basis_degree=4,
+        tp_path_polar_only=True,
         element_bias=False,
     )
 
@@ -184,53 +185,48 @@ def test_InteratomicPotentialCollinear_shift_degree0(batched_config_info):
     assert e_atom.shape == (n_atoms,)
 
 
-def test_InteratomicPotentialCollinear_abs_not_norm(batched_config_info):
-    """Collinear magmom is 1D; the shift must use abs(m), not norm(m).
+def test_InteratomicPotentialCollinear_one_body_in_m_squared(batched_config_info):
+    """The one-body shift is expanded per atom in (m / m_cut)^2.
 
-    If the bug were present (using norm on a 1D tensor), the result would be a
-    single scalar applied to all atoms identically. With abs(), per-atom magnitudes
-    differ, so atoms with different |m| get different shift contributions.
-    We verify that with a non-trivial degree=1 shift, different atoms indeed get
-    different per-atom energies when their |m| values differ.
+    With zero network weights and W[z, 1] = 1, each atom's energy is
+    T_1((m / m_cut)^2) = (m / m_cut)^2.
     """
     _, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = batched_config_info
     n_atoms = int(num_atoms.sum())
     atomic_number = atom_type + 1
 
-    # Non-trivial W: T1 coefficient non-zero so energy depends on |m|
     W = torch.zeros(3, 2)  # degree=1; max_Z=2
-    W[:, 1] = 1.0  # W[z, 1] * T1(|m| / m_max) differs between atoms
+    W[:, 1] = 1.0
 
     model = InteratomicPotentialCollinear(
         **_make_collinear_model_kwargs(num_atom_types),
         atomic_energy_shift=W,
         atomic_energy_shift_basis_degree=1,
     )
-    # Zero MLP weights so e_atom comes purely from the shift
     for p in model.parameters():
         p.data.zero_()
 
-    # Give atoms distinct |m| values so per-atom shifts are distinct
     magmom = torch.linspace(-3.0, 3.0, n_atoms)
     _, e_atom = model(
         edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number=atomic_number
     )
 
-    # With distinct |m| and a non-zero T1 coefficient, not all per-atom energies
-    # should be equal. If abs() were replaced by norm() they'd all be equal (same scalar).
-    assert not torch.allclose(e_atom, e_atom[0].expand_as(e_atom))
+    torch.testing.assert_close(e_atom, (magmom / 4.0) ** 2)
 
 
-def test_InteratomicPotentialCollinear_per_species_bounds(batched_config_info):
-    """Per-atomic-number m_min/m_max tensors: forward runs without NaN."""
+def test_InteratomicPotentialCollinear_per_species_cutoff_and_scale(
+    batched_config_info,
+):
+    """Per-atomic-number m_cut and magmom_scale tensors: forward runs without NaN."""
     _, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = batched_config_info
     n_atoms = int(num_atoms.sum())
     atomic_number = atom_type + 1  # Z in {1, 2}; max_Z = 2
     magmom = torch.rand(n_atoms) * 4 - 2
 
     kwargs = _make_collinear_model_kwargs(num_atom_types)
-    kwargs["m_min"] = torch.tensor([-1.0, -2.0, -4.0])  # indexed by atomic number
-    kwargs["m_max"] = torch.tensor([1.0, 2.0, 4.0])
+    kwargs["m_cut"] = torch.tensor([1.0, 2.0, 4.0])  # indexed by atomic number
+    kwargs["magmom_scale"] = torch.tensor([1.0, 0.5, 2.0])
+    kwargs["magnetic_basis_weight_mode"] = "species_scale"
     model = InteratomicPotentialCollinear(**kwargs)
     energy, e_atom = model(
         edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number=atomic_number
@@ -238,6 +234,59 @@ def test_InteratomicPotentialCollinear_per_species_bounds(batched_config_info):
 
     assert not energy.isnan().any()
     assert e_atom.shape == (n_atoms,)
+
+
+def _collinear_energy_and_grads(model, edge_vector, edge_idx, atom_type, magmom):
+    """Energy and its gradients w.r.t. the edge vectors and the moments."""
+    edge_vector = edge_vector.detach().clone().requires_grad_(True)
+    magmom = magmom.detach().clone().requires_grad_(True)
+    num_atoms = torch.tensor([len(atom_type)])
+    energy, _ = model(edge_vector, edge_idx, atom_type, num_atoms, magmom)
+    d_edge, d_magmom = torch.autograd.grad(energy.sum(), [edge_vector, magmom])
+
+    return energy.detach(), d_edge, d_magmom
+
+
+def _make_collinear_symmetry_model(num_atom_types):
+    torch.manual_seed(0)
+    model = InteratomicPotentialCollinear(
+        **_make_collinear_model_kwargs(num_atom_types)
+    )
+
+    return model.double()
+
+
+def test_InteratomicPotentialCollinear_time_reversal(config_info):
+    """E and positional derivatives are even, magnetic forces odd, under m -> -m."""
+    _, atom_type, edge_vector, edge_idx, _, num_atom_types = config_info
+    model = _make_collinear_symmetry_model(num_atom_types)
+    ev = edge_vector.detach().double()
+    magmom = torch.tensor([2.0, -1.5, 0.3, -2.2], dtype=torch.float64)
+
+    e, d_edge, d_m = _collinear_energy_and_grads(model, ev, edge_idx, atom_type, magmom)
+    e_tr, d_edge_tr, d_m_tr = _collinear_energy_and_grads(
+        model, ev, edge_idx, atom_type, -magmom
+    )
+
+    torch.testing.assert_close(e_tr, e)
+    torch.testing.assert_close(d_edge_tr, d_edge)
+    torch.testing.assert_close(d_m_tr, -d_m)
+
+
+def test_InteratomicPotentialCollinear_smooth_at_zero_moment(config_info):
+    """The magnetic force is continuous as one moment crosses zero."""
+    _, atom_type, edge_vector, edge_idx, _, num_atom_types = config_info
+    model = _make_collinear_symmetry_model(num_atom_types)
+    ev = edge_vector.detach().double()
+
+    grads = []
+    for t in [1e-7, -1e-7]:
+        magmom = torch.tensor([t, -1.5, 0.3, -2.2], dtype=torch.float64)
+        _, _, d_m = _collinear_energy_and_grads(model, ev, edge_idx, atom_type, magmom)
+        grads.append(d_m[0])
+
+    # A kink would make the two one-sided slopes differ by ~|dE/dm| (~1e-4 at init).
+    torch.testing.assert_close(grads[0], grads[1], atol=1e-9, rtol=0)
 
 
 # ---------------------------------------------------------------------------

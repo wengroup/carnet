@@ -507,15 +507,22 @@ class AtomicMomentMagnetic(nn.Module):
 class AtomicMomentCollinear(nn.Module):
     """Atomic moment for collinear magnetic mode (z2_sym_mode="collinear").
 
-    Extends the standard AtomicMoment with multiplicative gating by a scalar
-    magnetic basis. The magnetic basis (precomputed by BackboneCollinear from
-    scalar magmom values) is passed through a small MLP to produce per-atom
-    magnetic scaling factors M. Gating is applied at two points:
+    The collinear counterpart of :class:`AtomicMomentMagnetic`, with the magnetic
+    natural tensors replaced by two rank-0 carriers: ``1`` (time-even) and the scaled
+    signed moment ``m / m0`` (time-odd). Features carry Nz=2 time-reversal sectors
+    (sector 0 even, sector 1 odd). As with ``tp_mag_pre`` / ``tp_mag_post`` in
+    :class:`AtomicMomentMagnetic`, the moment enters before the position tensor
+    product (neighbour, ``mag_pre``) and after aggregation (central atom,
+    ``mag_post``)::
 
-    - Per-edge: ``R_all *= M_j``  (neighbour magnetic scaling of radial weights)
-    - Per-atom: ``msg *= M``      (centre-atom magnetic scaling of output)
+        [(x_j ⊗ Mag_j) ⊗ Pos_poly] ⊗ Mag_i
 
-    Always uses Nz=1 (no Z2 sectors).
+    With rank-0 carriers each magnetic product reduces to a channel-wise
+    multiplication: the even factor keeps the sector and the odd factor swaps it. The
+    time-reversal sector is therefore routed explicitly rather than inferred from the
+    rank, and no tensor product between the moment and the position polyadics occurs.
+    The energy read out from sector 0 is exactly invariant under reversal of all
+    moments.
 
     Args:
         F: Channel dimension.
@@ -527,7 +534,8 @@ class AtomicMomentCollinear(nn.Module):
         radial_output_dim: Output dimension of the precomputed radial basis.
         m_radial_output_dim: Output dimension of the precomputed magnetic basis.
         radial_mlp_hidden_layers: Hidden layer sizes for the radial MLP.
-        m_radial_mlp_hidden_layers: Hidden layer sizes for the magnetic MLP.
+        m_radial_mlp_hidden_layers: Hidden layer sizes for the magnetic MLPs of
+            ``mag_pre`` and ``mag_post``.
         tp_path_mode: Path-selection strategy for the tensor product.
         tp_path_polar_only: Restrict coupling paths to polar-only.
         level: Maximum level when tp_path_mode="level".
@@ -558,10 +566,10 @@ class AtomicMomentCollinear(nn.Module):
         self.tp_path_mode = tp_path_mode
         self.level = level
 
-        # Polyadics returns dense (..., T); collinear mode has no Z2 sectors.
+        # Position polyadics are time-even; the TP keeps each sector of x separate.
         self.polyadics_module = Polyadics(L2, normalize="unity")
 
-        self.tp = TensorProductWeighted1(
+        self.tp_pos = TensorProductWeighted1(
             F,
             L1,
             L2,
@@ -574,21 +582,27 @@ class AtomicMomentCollinear(nn.Module):
 
         if isinstance(radial_mlp_hidden_layers, int):
             radial_mlp_hidden_layers = [F] * radial_mlp_hidden_layers
-        self.all_paths = [str(p) for paths in self.tp.paths.values() for p in paths]
-        self.radial_mlp = MLP(
+        self._n_paths_pos = sum(len(v) for v in self.tp_pos.paths.values())
+        self.pos_radial_mlp = MLP(
             in_features=radial_output_dim,
-            out_features=F * len(self.all_paths),
+            out_features=F * self._n_paths_pos,
             hidden_features=radial_mlp_hidden_layers,
             out_activation=False,
         )
 
-        if isinstance(m_radial_mlp_hidden_layers, int):
-            m_radial_mlp_hidden_layers = [F] * m_radial_mlp_hidden_layers
-        self.magnetic_mlp = MLP(
-            in_features=m_radial_output_dim,
-            out_features=F,
-            hidden_features=m_radial_mlp_hidden_layers,
-            out_activation=False,
+        # Separate neighbour (pre) and central (post) magnetic products, as in
+        # AtomicMomentMagnetic.
+        self.mag_pre = _MagmomProductCollinear(
+            F=F,
+            ranks=list(range(L1 + 1)),
+            radial_output_dim=m_radial_output_dim,
+            radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+        )
+        self.mag_post = _MagmomProductCollinear(
+            F=F,
+            ranks=list(self.tp_pos.L3),
+            radial_output_dim=m_radial_output_dim,
+            radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
         )
 
         self.register_buffer(
@@ -604,7 +618,8 @@ class AtomicMomentCollinear(nn.Module):
         atom_type: Tensor,
         atom_feats: Tensor,
         radial_basis: Tensor,
-        magnetic_basis: Tensor,
+        magmom_radial: Tensor,
+        magmom_scaled: Tensor,
         polyadics: Optional[Tensor] = None,
     ) -> Tensor:
         """
@@ -612,13 +627,16 @@ class AtomicMomentCollinear(nn.Module):
             edge_vector: Edge vectors. Shape (n_edges, 3).
             edge_idx: Indices of center and neighbor atoms. Shape (2, n_edges).
             atom_type: Atom types. Shape (Na,).
-            atom_feats: Shape (Na, 1, F, T1).
+            atom_feats: Shape (Na, 2, F, T1).
             radial_basis: Precomputed radial basis. Shape (n_edges, radial_output_dim).
-            magnetic_basis: Precomputed magnetic basis. Shape (Na, m_radial_output_dim).
-            polyadics: Optional precomputed polyadics. Shape (n_edges, 1, T2).
+            magmom_radial: Precomputed time-even magnetic basis.
+                Shape (Na, m_radial_output_dim).
+            magmom_scaled: Scaled signed moment ``m / m0``, the time-odd carrier.
+                Shape (Na,).
+            polyadics: Optional precomputed polyadics. Shape (n_edges, T2).
 
         Returns:
-            Updated atom feats. Shape (Na, 1, F, T3).
+            Updated atom feats. Shape (Na, 2, F, T3).
         """
         assert atom_feats.shape[-1] == (3 ** (self.L1 + 1) - 1) // 2, (
             "Invalid atom feats shape."
@@ -632,29 +650,103 @@ class AtomicMomentCollinear(nn.Module):
                 nn.functional.normalize(edge_vector, p=2.0, dim=-1)
             )
 
-        # Magnetic gating factors
-        M = self.magnetic_mlp(magnetic_basis)  # (Na, F)
-        M_j = M[j_idx]  # (n_edges, F)
+        # Neighbour magnetic product, evaluated per atom and gathered to the edges;
+        # (Na, 2, F, T1)
+        am_pre = self.mag_pre(atom_feats, magmom_radial, magmom_scaled)
 
         # Radial params; (n_edges, n_paths, F)
-        R_all = self.radial_mlp(radial_basis).view(-1, len(self.all_paths), self.F)
+        R_pos = self.pos_radial_mlp(radial_basis).view(-1, self._n_paths_pos, self.F)
 
-        # Gate radial weights by neighbour magnetic moment: (n_edges, 1, F) * (n_edges, n_paths, F)
-        R_all = M_j.unsqueeze(1) * R_all
+        # (n_edges, 2, F, T3)
+        product = self.tp_pos(am_pre[j_idx], polyadics, R_pos)
 
-        # (n_edges, 1, F, T3)
-        product = self.tp(atom_feats[j_idx], polyadics, R_all)
-
-        # Aggregate; (Na, 1, F, T3)
+        # Aggregate; (Na, 2, F, T3)
         msg = (
             scatter(product, i_idx, reduce="sum", dim=0, dim_size=atom_feats.shape[0])
             * self.inv_sqrt_num_average_neigh
         )
 
-        # Gate output by centre-atom magnetic moment: (Na, 1, F, 1) * (Na, 1, F, T3)
-        msg = M.unsqueeze(1).unsqueeze(-1) * msg
+        return self.mag_post(msg, magmom_radial, magmom_scaled)
 
-        return msg
+
+class _MagmomProductCollinear(nn.Module):
+    """Per-atom product of Nz=2 features with the rank-0 collinear magnetic carriers.
+
+    The collinear counterpart of :class:`_TPMagmom`. For a feature ``x`` of rank ``l`` and sector ``s``, the output is::
+
+        out[s] = K[s, +] * S[+, l] * x[s] + K[1-s, -] * S[-, l] * (m/m0) * x[1-s]
+
+    ``S`` is a magnetic MLP of the time-even basis, one output per carrier, rank, and
+    channel; ``K`` is a learnable constant per input sector, carrier, rank, and
+    channel. Together they play the role of the radial weight times path kernel of
+    :class:`~carnet.module.product.TensorProductWeighted2` in the vector model.
+
+    Args:
+        F: Channel dimension.
+        ranks: Ranks present in the feature tensor, in storage order.
+        radial_output_dim: Size of the precomputed magnetic basis.
+        radial_mlp_hidden_layers: Hidden layers of the magnetic MLP. If int, that many
+            hidden layers of size F are used.
+    """
+
+    def __init__(
+        self,
+        F: int,
+        ranks: list[int],
+        radial_output_dim: int,
+        radial_mlp_hidden_layers: list[int] | int = 2,
+    ):
+        super().__init__()
+        self.F = F
+        self.num_ranks = len(ranks)
+
+        if isinstance(radial_mlp_hidden_layers, int):
+            radial_mlp_hidden_layers = [F] * radial_mlp_hidden_layers
+        self.radial_mlp = MLP(
+            in_features=radial_output_dim,
+            out_features=2 * self.num_ranks * F,
+            hidden_features=radial_mlp_hidden_layers,
+            out_activation=False,
+        )
+
+        # kernel[input sector, carrier, rank, channel]; each output collects two
+        # terms (even and odd carrier), hence the 1/sqrt(2) init bound.
+        self.kernel = nn.Parameter(torch.empty(2, 2, self.num_ranks, F))
+        k = 1 / 2**0.5
+        nn.init.uniform_(self.kernel, -k, k)
+
+        # Rank slot of each packed tensor component, e.g. [0, 1, 1, 1, 2, ...].
+        rank_index = torch.cat(
+            [torch.full((3**l,), i, dtype=torch.long) for i, l in enumerate(ranks)]
+        )
+        self.register_buffer("rank_index", rank_index, persistent=False)
+
+    def forward(self, x: Tensor, magmom_radial: Tensor, magmom_scaled: Tensor):
+        """
+        Args:
+            x: Feature tensor. Shape (N, 2, F, T).
+            magmom_radial: Time-even magnetic basis. Shape (N, radial_output_dim).
+            magmom_scaled: Scaled signed moment ``m / m0``. Shape (N,).
+
+        Returns:
+            Gated feature tensor. Shape (N, 2, F, T).
+        """
+        # (N, carrier, rank, F)
+        S = self.radial_mlp(magmom_radial).view(-1, 2, self.num_ranks, self.F)
+
+        # Attach the carriers: 1 for the even factor, m/m0 for the odd factor.
+        carrier = torch.stack([torch.ones_like(magmom_scaled), magmom_scaled], dim=-1)
+        phi = S * carrier[:, :, None, None]
+
+        # (N, input sector, carrier, rank, F) -> (N, input sector, carrier, F, T)
+        W = self.kernel * phi[:, None]
+        W = W.transpose(-1, -2)[..., self.rank_index]
+
+        # The even carrier keeps the sector; the odd carrier swaps it.
+        same = W[:, :, 0] * x
+        cross = W[:, :, 1] * x
+
+        return same + cross.flip(1)
 
 
 class _TPMagmom(nn.Module):

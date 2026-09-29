@@ -69,6 +69,7 @@ def resolve_model_from_scratch_common(
     dataset: DatasetIP,
     resolved_values: dict | None = None,
     one_body_m_cut: torch.Tensor | None = None,
+    one_body_squared: bool = False,
 ) -> dict:
     """Fill the ``model`` config with the dataset-derived fields common to all families.
 
@@ -82,6 +83,8 @@ def resolve_model_from_scratch_common(
             average neighbors.
         resolved_values: Family-specific values already resolved by the caller.
         one_body_m_cut: Magnetic magnitude cutoff used by the one-body energy fit.
+        one_body_squared: Whether the one-body energy is expanded in
+            ``(|m|/m_cut)^2`` instead of ``|m|/m_cut``.
 
     Returns:
         The updated config dict.
@@ -113,6 +116,7 @@ def resolve_model_from_scratch_common(
             config["data"]["atomic_number"],
             one_body_m_cut,
             model_config.get("atomic_energy_shift_basis_degree", 0),
+            one_body_squared,
         )
 
     # atomic_energy_scale: a null config value leaves the model unscaled; otherwise a
@@ -150,6 +154,7 @@ def resolve_model_with_base_common(
     base_config: dict,
     resolved_values: dict | None = None,
     one_body_m_cut: torch.Tensor | None = None,
+    one_body_squared: bool = False,
 ) -> dict:
     """Reconcile the common ``model`` fields against a checkpoint for fine-tuning.
 
@@ -166,6 +171,8 @@ def resolve_model_with_base_common(
             model.
         resolved_values: Family-specific values already resolved by the caller.
         one_body_m_cut: Magnetic magnitude cutoff used by the one-body energy fit.
+        one_body_squared: Whether the one-body energy is expanded in
+            ``(|m|/m_cut)^2`` instead of ``|m|/m_cut``.
 
     Returns:
         The updated config dict.
@@ -200,6 +207,7 @@ def resolve_model_with_base_common(
             dataset_atomic_numbers,
             one_body_m_cut,
             base_shift_degree,
+            one_body_squared,
         )
 
         final_shift = merge_per_species_with_base(
@@ -644,6 +652,7 @@ def _resolve_atomic_energy_shift(
     dataset_atomic_numbers: list[int],
     one_body_m_cut: torch.Tensor | None,
     basis_degree: int,
+    one_body_squared: bool = False,
 ) -> tuple[torch.Tensor, torch.Tensor | None]:
     """Resolve a non-null atomic-energy shift from a dataset or file.
 
@@ -656,6 +665,8 @@ def _resolve_atomic_energy_shift(
             A shift file must provide all of these species.
         one_body_m_cut: Magnetic magnitude cutoff, or ``None`` for a non-magnetic model.
         basis_degree: Degree of the magnetic one-body Chebyshev expansion.
+        one_body_squared: Whether the magnetic one-body expansion is in
+            ``(|m|/m_cut)^2`` instead of ``|m|/m_cut``.
 
     Returns:
         A ``(shift, fitted_energies)`` pair. ``fitted_energies`` holds the per-config
@@ -673,7 +684,7 @@ def _resolve_atomic_energy_shift(
         # the shift over the magnetic-moment basis.
         if magnetic_shift:
             return dataset.get_linear_fit_atomic_energy_magnetic(
-                basis_degree, one_body_m_cut
+                basis_degree, one_body_m_cut, squared=one_body_squared
             )
         else:
             return dataset.get_linear_fit_atomic_energy()
@@ -885,8 +896,6 @@ _FINETUNE_CONSISTENCY: dict[str, ConsistencyRule] = {
         expect_same=True, reason=WarningReason.neighbor_normalization
     ),
     "m_cut": ConsistencyRule(expect_same=True, reason=WarningReason.magnetic_cutoff),
-    "m_min": ConsistencyRule(expect_same=True, reason=WarningReason.magnetic_cutoff),
-    "m_max": ConsistencyRule(expect_same=True, reason=WarningReason.magnetic_cutoff),
     "magmom_scale": ConsistencyRule(
         expect_same=True, reason=WarningReason.magmom_normalization
     ),

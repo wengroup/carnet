@@ -8,7 +8,7 @@ from carnet.module.atomic_moment import (
     AtomicMomentMagnetic,
     AtomicMomentMagneticFirst,
 )
-from carnet.module.radial import MagneticCollinearBasis, RadialBasis
+from carnet.module.radial import ChebyshevBasis, RadialBasis
 from carnet.utils import smooth_norm, smooth_normalize
 
 from ..conftest import create_feature_tensors
@@ -158,17 +158,12 @@ def test_AtomicMomentCollinear(config_info):
     F = 5
     L1 = L2 = L3 = 2
     T1 = (3 ** (L1 + 1) - 1) // 2
-    x = torch.randn(Na, 1, F, T1)
+    x = torch.randn(Na, 2, F, T1)
 
-    # Scalar magnetic moments (collinear)
+    # Signed scalar magnetic moments (collinear)
     magmom = torch.randn(Na)
-    mag_basis_module = MagneticCollinearBasis(
-        radial_basis_degree=2,
-        m_min=torch.tensor(-4.0),
-        m_max=torch.tensor(4.0),
-        num_atom_types=num_atom_types,
-    )
-    magnetic_basis = mag_basis_module(magmom, atom_type)
+    mag_basis_module = ChebyshevBasis(degree=2, r_max=torch.tensor(16.0))
+    magmom_radial = mag_basis_module(magmom**2)
 
     # Position radial
     radial_pos = RadialBasis(8, torch.tensor(5.0), basis_type="bessel")
@@ -185,5 +180,5 @@ def test_AtomicMomentCollinear(config_info):
         m_radial_output_dim=mag_basis_module.output_dim,
     )
 
-    out = am(edge_vector, edge_idx, atom_type, x, radial_basis, magnetic_basis)
-    assert out.shape == (Na, 1, F, (3 ** (L3 + 1) - 1) // 2)
+    out = am(edge_vector, edge_idx, atom_type, x, radial_basis, magmom_radial, magmom)
+    assert out.shape == (Na, 2, F, (3 ** (L3 + 1) - 1) // 2)

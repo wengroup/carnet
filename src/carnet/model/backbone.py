@@ -7,7 +7,7 @@ from torch import Tensor, nn
 
 from carnet.core.unit_vector import Polyadics
 from carnet.module.layer import Layer, LayerCollinear, LayerMagnetic
-from carnet.module.radial import ChebyshevBasis, MagneticCollinearBasis, RadialBasis
+from carnet.module.radial import ChebyshevBasis, RadialBasis
 from carnet.module.rank_defaults import resolve_backbone_rank_default
 
 
@@ -290,7 +290,7 @@ class BackboneMagnetic(BackboneBase):
         magmom_scale: Tensor = None,
         #
         tp_path_mode: str = "lite",
-        tp_path_polar_only: bool = False,
+        tp_path_polar_only: bool = True,
         level: int = None,
         # optional layers
         use_linear_channel_input: bool = False,
@@ -477,23 +477,31 @@ class BackboneCollinear(BackboneBase):
     """
     Backbone for z2_sym_mode="collinear".
 
-    Accepts per-atom scalar magnetic moments (``magmom``) and encodes them
-    via :class:`~carnet.module.radial.MagneticCollinearBasis` (Chebyshev polynomials of
-    the scalar moment with species-dependent weights).  The basis is passed to
-    each :class:`~carnet.module.layer.LayerCollinear` as a multiplicative gate.
-
-    Feature tensors have Nz=1 (no Z2 sectors).
+    Accepts per-atom signed scalar magnetic moments (``magmom``), the collinear
+    counterpart of :class:`BackboneMagnetic`. The moment is encoded by a time-even
+    Chebyshev basis of ``(m / m_cut)^2`` and by the time-odd carrier ``m / m0``; both
+    are passed to each
+    :class:`~carnet.module.layer.LayerCollinear`. Feature tensors carry Nz=2 sectors
+    (time-even=0, time-odd=1), so energies read from sector 0 are exactly invariant
+    under reversal of all moments.
 
     Args:
-        m_min: Minimum magnetic moment value for the Chebyshev basis. A 0-D tensor
-            or a per-species ``(max_Z+1,)`` tensor indexed by atomic number. Defaults
-            to ``-4``.
-        m_max: Maximum magnetic moment value for the Chebyshev basis. 0-D or
-            per-species ``(max_Z+1,)`` tensor, like ``m_min``. Defaults to ``4``.
+        m_cut: Magnitude cutoff of the moment for the magnetic basis. A 0-D tensor or
+            a per-species ``(max_Z+1,)`` tensor indexed by atomic number.
+        magmom_scale: Scale ``m0`` of the time-odd carrier ``m / m0``. A 0-D tensor or
+            a per-species ``(max_Z+1,)`` tensor indexed by atomic number, typically the
+            dataset RMS moment. If None, ``m0 = 1``.
         m_radial_basis_degree: Polynomial degree for the magnetic basis.
-        m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLP in
+        m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLPs in
             each layer's AtomicMomentCollinear.
+        magnetic_basis_weight_mode: Species conditioning of the magnetic basis.
+            ``"species_none"``: the same basis for all species. ``"species_scale"``:
+            each basis function is multiplied by a learnable per-species weight,
+            initialized to one.
         For all other args, see :class:`BackboneBase`.
+
+    Raises:
+        ValueError: If ``magnetic_basis_weight_mode`` is not supported.
     """
 
     def __init__(
@@ -505,10 +513,11 @@ class BackboneCollinear(BackboneBase):
         r_cut: Tensor,
         num_layers: int,
         num_average_neigh: float,
-        m_min: Tensor,
-        m_max: Tensor,
+        m_cut: Tensor,
+        magmom_scale: Tensor | None = None,
         m_radial_basis_degree: int = 2,
         m_radial_mlp_hidden_layers: list[int] | int = 2,
+        magnetic_basis_weight_mode: str = "species_none",
         # angular
         final_output_max_L: int = None,
         atomic_moment_max_L: int = None,
@@ -520,7 +529,7 @@ class BackboneCollinear(BackboneBase):
         radial_mlp_hidden_layers: list[int] | int = 2,
         #
         tp_path_mode: str = "lite",
-        tp_path_polar_only: bool = False,
+        tp_path_polar_only: bool = True,
         level: int = None,
         # optional layers
         use_linear_channel_input: bool = False,
@@ -547,12 +556,25 @@ class BackboneCollinear(BackboneBase):
 
         self.polyadics_module = Polyadics(polyadics_max_L, normalize="unity")
 
-        self.magnetic_module = MagneticCollinearBasis(
-            radial_basis_degree=m_radial_basis_degree,
-            m_min=m_min,
-            m_max=m_max,
-            num_atom_types=num_atom_types,
+        # Time-even magnetic basis: expanding m^2 over [0, m_cut^2] is the same as
+        # expanding (m / m_cut)^2 over [0, 1]. The vector model expands |m| / m_cut.
+        self.magmom_radial_module = ChebyshevBasis(
+            degree=m_radial_basis_degree, r_max=m_cut**2
         )
+        if magnetic_basis_weight_mode == "species_scale":
+            self.magmom_radial_species_scale = nn.Parameter(
+                torch.ones(num_atom_types, m_radial_basis_degree + 1)
+            )
+        elif magnetic_basis_weight_mode == "species_none":
+            self.register_parameter("magmom_radial_species_scale", None)
+        else:
+            raise ValueError(
+                "`magnetic_basis_weight_mode` must be 'species_none' or "
+                f"'species_scale'; got {magnetic_basis_weight_mode!r}."
+            )
+
+        magmom_scale = torch.as_tensor(1.0 if magmom_scale is None else magmom_scale)
+        self.register_buffer("magmom_scale", magmom_scale, persistent=False)
 
         self.layers = nn.ModuleList()
         for i in range(num_layers):
@@ -569,7 +591,7 @@ class BackboneCollinear(BackboneBase):
                     num_atom_types=num_atom_types,
                     num_average_neigh=num_average_neigh,
                     radial_output_dim=self.radial_module.output_dim,
-                    m_radial_output_dim=self.magnetic_module.output_dim,
+                    m_radial_output_dim=self.magmom_radial_module.output_dim,
                     radial_mlp_hidden_layers=radial_mlp_hidden_layers,
                     m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
                     out_max_L=out_max_L,
@@ -608,9 +630,9 @@ class BackboneCollinear(BackboneBase):
             edge_idx: Edge index tensor. Shape (2, n_edges).
             atom_type: Atom types. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
-            magmom: Per-atom scalar magnetic moments. Shape (n_atoms,).
+            magmom: Per-atom signed scalar magnetic moments. Shape (n_atoms,).
             atomic_number: Atomic number of each atom. Shape (n_atoms,). Selects
-                per-species magmom cutoffs when configured.
+                per-species magmom cutoffs and scales when configured.
             return_all: If True, return features from every layer; otherwise only
                 the last layer.
             scalar_only: If True, return only scalar (rank-0) features.
@@ -618,16 +640,21 @@ class BackboneCollinear(BackboneBase):
             lammps_class: The LAMMPS MLIAP Python object.
 
         Returns:
-            List of atom-feature tensors. Shape of each: (Na, 1, F, T') where
+            List of atom-feature tensors. Shape of each: (Na, 2, F, T') where
             T' = (3^(final_output_max_L+1) - 1) / 2 (or 1 if scalar_only).
         """
-        atom_feats = self._embed_atoms(atom_type, Nz=1)
+        # Nz=2: sector 0 = time-even embedding, sector 1 = 0
+        atom_feats = self._embed_atoms(atom_type, Nz=2)
 
         unit_vecs = nn.functional.normalize(edge_vector, p=2.0, dim=-1)
         polyadics = self.polyadics_module(unit_vecs)
         radial_basis = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
 
-        magnetic_basis = self.magnetic_module(magmom, atom_type, atomic_number)
+        # Time-even basis of m^2 and time-odd carrier m / m0
+        magmom_radial = self.magmom_radial_module(magmom**2, idx=atomic_number)
+        if self.magmom_radial_species_scale is not None:
+            magmom_radial = magmom_radial * self.magmom_radial_species_scale[atom_type]
+        magmom_scaled = self._scale_magmom(magmom, atomic_number)
 
         output = []
         for i, layer in enumerate(self.layers):
@@ -637,7 +664,8 @@ class BackboneCollinear(BackboneBase):
                 atom_type,
                 atom_feats,
                 radial_basis,
-                magnetic_basis,
+                magmom_radial,
+                magmom_scaled,
                 polyadics,
                 lammps_natoms=lammps_natoms,
                 lammps_class=lammps_class,
@@ -647,3 +675,20 @@ class BackboneCollinear(BackboneBase):
                 output.append(self._select_output(atom_feats, scalar_only))
 
         return output
+
+    def _scale_magmom(self, magmom: Tensor, atomic_number: Tensor | None) -> Tensor:
+        """Return the time-odd carrier ``m / m0``.
+
+        Raises:
+            ValueError: If ``magmom_scale`` is per-species and ``atomic_number`` is
+                None.
+        """
+        if self.magmom_scale.ndim == 0:
+            return magmom / self.magmom_scale
+        if atomic_number is None:
+            raise ValueError(
+                "BackboneCollinear has a per-species `magmom_scale`; pass "
+                "`atomic_number` to forward()."
+            )
+
+        return magmom / self.magmom_scale[atomic_number]

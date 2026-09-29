@@ -308,19 +308,22 @@ class DatasetIP(BaseDataset):
         return linear_fit_atomic_energy(atomic_numbers, energies)
 
     def get_linear_fit_atomic_energy_magnetic(
-        self, degree: int, m_cut: Tensor
+        self, degree: int, m_cut: Tensor, squared: bool = False
     ) -> tuple[Tensor, Tensor]:
-        """Fit one-body magnetic energy E_{0,z}(|m|) via Chebyshev linear regression.
+        """Fit the one-body magnetic energy E_{0,z}(|m|) via Chebyshev linear regression.
 
-        Handles both non-collinear (magmom shape (Na, 3), magnitude = 2-norm) and
-        collinear (magmom shape (Na,), magnitude = abs) datasets automatically.
+        Works for both vector (Na, 3) and collinear scalar (Na,) moments; ``|m|`` is the
+        per-atom magnitude in either case.
 
         Args:
             degree: Max Chebyshev polynomial degree.
-            m_cut: Magnitude cutoff for Chebyshev normalization ([0, m_cut]). A 0-D
-                tensor or a per-species ``(max_Z+1,)`` tensor indexed by atomic number;
-                per-species values keep the fit's normalization consistent with the
-                model's :class:`OneBodyMagneticEnergy`.
+            m_cut: Magnitude cutoff of the moment. A 0-D tensor or a per-species
+                ``(max_Z+1,)`` tensor indexed by atomic number; per-species values keep
+                the fit's normalization consistent with the model's
+                :class:`OneBodyMagneticEnergy`.
+            squared: If True, expand in ``(|m|/m_cut)^2`` instead of ``|m|/m_cut``, which
+                makes the energy smooth at ``m = 0``. Must match the ``squared`` setting
+                of the model's :class:`OneBodyMagneticEnergy`.
 
         Returns:
             W: Tensor of shape (max_Z+1, degree+1).
@@ -330,10 +333,14 @@ class DatasetIP(BaseDataset):
         atomic_numbers, magmom_magnitudes, energies = [], [], []
         for config in self:
             atomic_numbers.append(config["atomic_number"].tolist())
-            m = config.y["magmom"]
-            # 1D: collinear scalar moment → use abs; 2D: 3-vector → use 2-norm
-            magmom_magnitudes.append(m.abs() if m.ndim == 1 else m.norm(dim=-1))
+            magnitude = _magmom_magnitude(config.y["magmom"])
+            magmom_magnitudes.append(magnitude**2 if squared else magnitude)
             energies.append(config.y["energy"].item())
+
+        # Expanding |m|^2 over [0, m_cut^2] is the same as expanding (|m|/m_cut)^2
+        # over [0, 1].
+        if squared:
+            m_cut = m_cut**2
 
         return linear_fit_atomic_energy_magnetic(
             atomic_numbers, magmom_magnitudes, energies, degree, m_cut
@@ -369,6 +376,9 @@ class DatasetIP(BaseDataset):
         """Global RMS ||magmom|| as a scalar, averaged across all atoms and species.
 
         Returns a scalar tensor.  Use this for ``magmom_polyadics_mode="by_dataset"``.
+
+        Raises:
+            ValueError: If all magnetic moments in the dataset are zero.
         """
         sq_sum = torch.tensor(0.0)
         count = 0
@@ -378,7 +388,10 @@ class DatasetIP(BaseDataset):
                 2
             ).sum()  # sum of all squared components = sum of ||m_i||^2
             count += magmom.shape[0]
-        return (sq_sum / count).sqrt()
+        rms = (sq_sum / count).sqrt()
+        _check_nonzero_magmom_rms(rms)
+
+        return rms
 
     def get_magmom_rms_per_species(
         self,
@@ -400,6 +413,9 @@ class DatasetIP(BaseDataset):
 
         Returns:
             Tensor of shape ``(max(atomic_numbers)+1,)``.
+
+        Raises:
+            ValueError: If all magnetic moments in the dataset are zero.
         """
         max_z = max(atomic_numbers)
         present_z = torch.tensor(atomic_numbers, dtype=torch.long)
@@ -407,8 +423,7 @@ class DatasetIP(BaseDataset):
         sq_sum = torch.zeros(max_z + 1)
         counts = torch.zeros(max_z + 1)
         for config in self:
-            magmom = config.y["magmom"]  # (Na, 3)
-            norms_sq = magmom.pow(2).sum(-1)  # (Na,)
+            norms_sq = _magmom_magnitude(config.y["magmom"]) ** 2  # (Na,)
             atomic_number = config["atomic_number"]
             sq_sum.scatter_add_(0, atomic_number, norms_sq)
             counts.scatter_add_(0, atomic_number, torch.ones(len(atomic_number)))
@@ -418,6 +433,7 @@ class DatasetIP(BaseDataset):
 
         # Global RMS weighted by counts (same formula as get_magmom_rms).
         global_rms = (sq_sum[present_z].sum() / counts[present_z].sum()).sqrt()
+        _check_nonzero_magmom_rms(global_rms)
         rms_per_species.clamp_(min=global_rms * floor_fraction)
 
         return rms_per_species
@@ -425,23 +441,15 @@ class DatasetIP(BaseDataset):
     def get_magmom_value_range(
         self,
         atomic_numbers: list[int],
-        collinear: bool,
         fill_absent_with_global: bool = False,
     ) -> dict:
-        """Per-species and global min/max of the magnetic moment over the dataset.
+        """Per-species and global min/max of the moment magnitude over the dataset.
 
-        The ``collinear`` flag selects what the returned min/max refer to:
-
-        - ``collinear=True`` (signed scalar moment per atom): the range is over the
-          **signed** moment, so ``min`` may be negative and ``max`` positive.
-        - ``collinear=False`` (3-vector moment per atom): the range is over the
-          **magnitude** ``‖m‖ ≥ 0``, so both ``min`` and ``max`` are non-negative.
+        The range is over the per-atom magnitude ``|m| >= 0``, for both vector (Na, 3)
+        and collinear scalar (Na,) moments.
 
         Args:
             atomic_numbers: Ordered list of unique atomic numbers.
-            collinear: Whether the dataset's moments are collinear scalars. Must match
-                how the dataset was loaded; it selects whether the range is taken over
-                the signed moment (collinear) or its magnitude (non-collinear).
             fill_absent_with_global: If True, slots in the per-species tensors for
                 atomic numbers not present in the dataset are filled with
                 ``global_min`` / ``global_max`` instead of the ``-inf`` / ``+inf``
@@ -461,9 +469,7 @@ class DatasetIP(BaseDataset):
         per_species_min = torch.full((max_z + 1,), float("inf"))
         per_species_max = torch.full((max_z + 1,), float("-inf"))
         for config in self:
-            magmom = config.y["magmom"]
-            # collinear → signed scalar moment; non-collinear → magnitude ‖m‖
-            vals = magmom if collinear else magmom.norm(dim=-1)  # (Na,)
+            vals = _magmom_magnitude(config.y["magmom"])  # (Na,)
             per_species_min.scatter_reduce_(
                 0, config["atomic_number"], vals, reduce="amin", include_self=True
             )
@@ -845,6 +851,28 @@ def _get_tensor_shifts_and_scales(self, name):
         shifts = {}
 
     return shifts, scales
+
+
+def _magmom_magnitude(magmom: Tensor) -> Tensor:
+    """Per-atom moment magnitude for vector (Na, 3) or collinear scalar (Na,) moments.
+
+    Returns:
+        Tensor of shape (Na,).
+    """
+    return magmom.reshape(magmom.shape[0], -1).norm(dim=-1)
+
+
+def _check_nonzero_magmom_rms(rms: Tensor) -> None:
+    """Reject a zero RMS moment, for which a dataset-derived scale is undefined.
+
+    Raises:
+        ValueError: If ``rms`` is zero.
+    """
+    if rms == 0:
+        raise ValueError(
+            "All magnetic moments in the dataset are zero; a dataset-derived "
+            "`magmom_scale` is undefined."
+        )
 
 
 if __name__ == "__main__":

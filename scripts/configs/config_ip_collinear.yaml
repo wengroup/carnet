@@ -47,9 +47,8 @@ model:
 
   # atomic energy shift and scale
   # Final energy = scale*e + shift + element_bias (if element_bias is True)
-  # atomic_energy_shift: `auto` fits E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_cut), where the
-  #   one-body magnitude cutoff is m_cut = max(|m_min|, |m_max|) (the shift depends on |m|,
-  #   so it spans the full magnitude range, not the signed m_max).
+  # atomic_energy_shift: `auto` fits E_{0,z}(m) = Σ_n W[z,n] T_n((m/m_cut)^2), which is
+  #   even in m and smooth at m = 0.
   #   degree = atomic_energy_shift_basis_degree (0 = per-element constant only).
   #   `null` disables the shift.
   atomic_energy_scale: auto
@@ -62,19 +61,27 @@ model:
   radial_basis_degree: 8
   radial_basis_type: chebyshev # `chebyshev` or `bessel`
 
-  # collinear magnetic basis (scalar magnetic moments).
-  # m_min/m_max are the lower/upper bounds for Chebyshev normalization of the signed
-  # scalar moment. Each accepts four forms:
-  #   - a float            : one value shared by all species, e.g. m_max: 3.8
+  # collinear magnetic basis (signed scalar magnetic moments).
+  # The moment enters through the time-even basis T_n((m/m_cut)^2) and the time-odd
+  # carrier m/m0, so the energy is exactly invariant under reversal of all moments.
+  # m_cut: magnitude cutoff of the moment. Four forms are accepted:
+  #   - a float            : one value shared by all species, e.g. `3.8`
   #   - a dict             : per-species value keyed by element symbol or atomic number,
   #                          e.g. {Fe: 3.8, Al: 0.5}
-  #   - `auto_global`      : one value from the data; m_max = 1.1*max(m)+0.1,
-  #                          m_min = 1.1*min(m)-0.1 (over all atoms)
-  #   - `auto_per_species` : same formulas computed per species
-  m_min: auto_per_species
-  m_max: auto_per_species
+  #   - `auto_global`      : one value computed from the data = 1.1 * max(|m|) + 0.1
+  #   - `auto_per_species` : per-species value = 1.1 * max(|m|) + 0.1 (max per species)
+  m_cut: auto_per_species
   m_radial_basis_degree: 2 # number of Chebyshev basis functions = degree + 1
   m_radial_mlp_hidden_layers: 2
+  # magmom_scale_mode: how the carrier scale m0 is computed from the training set
+  #   "by_dataset" : one RMS moment over all atoms/species
+  #   "by_species" : per-species RMS moment (nearly nonmagnetic species such as O are
+  #                  floored at 0.1 * the global RMS to avoid near-zero division)
+  magmom_scale_mode: by_dataset
+  # magnetic_basis_weight_mode: species conditioning of the magnetic basis
+  #   `species_none` : the same basis for all species
+  #   `species_scale`: each basis function is scaled by a learnable per-species weight
+  magnetic_basis_weight_mode: species_none
 
   # How the weight is represented in eq. 6. Options are (z denotes atomic species):
   # `species_none`: W_FF'z = W_FF'; a single shared weight used for all species

@@ -88,9 +88,7 @@ def test_resolve_with_base_overrides_magnetic_shift(tmp_path):
         def get_atomic_number(self):
             return [13]
 
-        def get_magmom_value_range(
-            self, atomic_numbers, collinear, fill_absent_with_global=False
-        ):
+        def get_magmom_value_range(self, atomic_numbers, fill_absent_with_global=False):
             return {"global_max": 2.0}
 
     shift_path = tmp_path / "shift.json"
@@ -131,7 +129,7 @@ def test_resolve_with_base_recomputes_per_species_m_cut():
         def get_atomic_number(self):
             return [13]
 
-        def get_magmom_value_range(self, atomic_numbers, collinear):
+        def get_magmom_value_range(self, atomic_numbers):
             per_species_max = torch.full((27,), 2.0)
             per_species_max[13] = 1.0
             per_species_max[26] = 2.0

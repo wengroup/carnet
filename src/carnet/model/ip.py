@@ -226,7 +226,7 @@ class InteratomicPotentialMagnetic(nn.Module):
         magmom_scale: Tensor = None,
         #
         tp_path_mode: str = "full",
-        tp_path_polar_only: bool = False,
+        tp_path_polar_only: bool = True,
         level: int = None,
         # optional layers
         use_linear_channel_input: bool = False,
@@ -403,10 +403,10 @@ class InteratomicPotentialCollinear(nn.Module):
     """
     Interatomic potential for collinear magnetic systems (z2_sym_mode="collinear").
 
-    Accepts per-atom scalar magnetic moments (``magmom``).  The scalar moment is
-    encoded via :class:`~carnet.module.radial.MagneticCollinearBasis` (species-dependent
-    Chebyshev polynomials) and applied as a multiplicative gate in each interaction
-    layer.
+    Accepts per-atom signed scalar magnetic moments (``magmom``), the component of each
+    moment along a common axis. The energy is exactly invariant under reversal of all
+    moments, ``E(r, -m) = E(r, m)``, and smooth at ``m = 0``; see
+    :class:`~carnet.model.backbone.BackboneCollinear`.
 
     For non-collinear (general 3D) magnetic moments use
     :class:`InteratomicPotentialMagnetic` instead.
@@ -429,14 +429,15 @@ class InteratomicPotentialCollinear(nn.Module):
         radial_basis_type: str = "chebyshev",
         radial_basis_degree: int = 8,
         radial_mlp_hidden_layers: list[int] | int = 2,
-        # magnetic: 0-D or per-species (max_Z+1,) tensor (indexed by atomic number)
-        m_min: Tensor | None = None,
-        m_max: Tensor | None = None,
+        # magnetic: 0-D or per-species (max_Z+1,) tensors (indexed by atomic number)
+        m_cut: Tensor | None = None,
+        magmom_scale: Tensor | None = None,
         m_radial_basis_degree: int = 2,
         m_radial_mlp_hidden_layers: list[int] | int = 2,
+        magnetic_basis_weight_mode: str = "species_none",
         #
         tp_path_mode: str = "full",
-        tp_path_polar_only: bool = False,
+        tp_path_polar_only: bool = True,
         level: int = None,
         # optional layers
         use_linear_channel_input: bool = False,
@@ -458,20 +459,21 @@ class InteratomicPotentialCollinear(nn.Module):
     ):
         """
         Args:
-            m_min: Minimum magnetic moment value for the Chebyshev basis. A 0-D tensor
-                or a per-species ``(max_Z+1,)`` tensor indexed by atomic number.
-                Defaults to ``-4``.
-            m_max: Maximum magnetic moment value for the Chebyshev basis. 0-D or
-                per-species ``(max_Z+1,)`` tensor, like ``m_min``. Defaults to ``4``.
+            m_cut: Magnitude cutoff of the moment, used by the magnetic basis and the
+                one-body energy. A 0-D tensor or a per-species ``(max_Z+1,)`` tensor
+                indexed by atomic number. Defaults to ``4``.
+            magmom_scale: Scale ``m0`` of the time-odd carrier ``m / m0``. A 0-D tensor
+                or a per-species ``(max_Z+1,)`` tensor indexed by atomic number. If
+                None, ``m0 = 1``.
             m_radial_basis_degree: Polynomial degree for the magnetic basis.
-            m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLP.
+            m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLPs.
+            magnetic_basis_weight_mode: Species conditioning of the magnetic basis,
+                ``"species_none"`` or ``"species_scale"``.
             atomic_energy_shift: Pre-fitted coefficient tensor of shape
                 ``(max_Z+1, atomic_energy_shift_basis_degree+1)`` for a Chebyshev
-                expansion E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_cut) via
-                :class:`~carnet.model.readout.OneBodyMagneticEnergy`, where the one-body
-                magnitude cutoff is ``m_cut = max(|m_min|, |m_max|)`` (the shift depends
-                on |m|, so it spans the full magnitude range, not the signed ``m_max``).
-                If ``None``, no shift is applied.
+                expansion E_{0,z}(m) = Σ_n W[z,n] T_n((m/m_cut)^2) via
+                :class:`~carnet.model.readout.OneBodyMagneticEnergy`. If ``None``, no
+                shift is applied.
             atomic_energy_shift_basis_degree: Chebyshev degree for the one-body energy
                 expansion. Must match ``atomic_energy_shift.shape[1] - 1`` when
                 ``atomic_energy_shift`` is provided.
@@ -479,8 +481,7 @@ class InteratomicPotentialCollinear(nn.Module):
         """
         super().__init__()
         r_cut = as_cutoff_tensor(r_cut, "r_cut")
-        m_min = as_cutoff_tensor(-4.0 if m_min is None else m_min, "m_min")
-        m_max = as_cutoff_tensor(4.0 if m_max is None else m_max, "m_max")
+        m_cut = as_cutoff_tensor(4.0 if m_cut is None else m_cut, "m_cut")
 
         self.backbone = BackboneCollinear(
             F=F,
@@ -490,10 +491,11 @@ class InteratomicPotentialCollinear(nn.Module):
             r_cut=r_cut,
             num_layers=num_layers,
             num_average_neigh=num_average_neigh,
-            m_min=m_min,
-            m_max=m_max,
+            m_cut=m_cut,
+            magmom_scale=magmom_scale,
             m_radial_basis_degree=m_radial_basis_degree,
             m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+            magnetic_basis_weight_mode=magnetic_basis_weight_mode,
             final_output_max_L=0,
             atomic_moment_max_L=atomic_moment_max_L,
             hyper_moment_max_L=hyper_moment_max_L,
@@ -513,12 +515,6 @@ class InteratomicPotentialCollinear(nn.Module):
             residual=residual,
         )
 
-        # The one-body magnetic energy shift is a function of |m|, whose magnitude
-        # reaches max(|m_min|, |m_max|); use that (not the signed m_max) as the
-        # Chebyshev cutoff so the readout matches the fit normalization in
-        # scripts/train_ip.py.
-        one_body_m_cut = torch.maximum(m_min.abs(), m_max.abs())
-
         self.readout = StructureScalar(
             num_layers=num_layers,
             in_features=F,
@@ -528,8 +524,9 @@ class InteratomicPotentialCollinear(nn.Module):
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
             atomic_energy_shift_mode="magnetic",
-            m_cut=one_body_m_cut,
+            m_cut=m_cut,
             m_one_body_degree=atomic_energy_shift_basis_degree,
+            m_one_body_squared=True,
         )
 
         if use_zbl:
@@ -555,7 +552,7 @@ class InteratomicPotentialCollinear(nn.Module):
             edge_idx: Edge index tensor. Shape (2, n_edges).
             atom_type: Atom type of each atom. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
-            magmom: Scalar magnetic moment per atom. Shape (n_atoms,).
+            magmom: Signed scalar magnetic moment per atom. Shape (n_atoms,).
             atomic_number: Atomic number of each atom. Shape (n_atoms,).
             batch: Configuration index of each atom. Shape (n_atoms,).
             lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
@@ -595,7 +592,7 @@ class InteratomicPotentialCollinear(nn.Module):
             atomic_number,
             num_atoms,
             batch,
-            magmom_magnitude=magmom.abs(),  # scalar moments → abs; not norm(dim=-1) which would collapse to a scalar
+            magmom_magnitude=magmom.abs(),
         )
 
         if self.zbl is not None:
