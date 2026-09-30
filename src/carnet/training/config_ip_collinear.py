@@ -20,6 +20,7 @@ from .config_ip_magnetic import (
     _resolve_m_cut,
     _resolve_m_cut_with_base,
     _resolve_magmom_scale,
+    _resolve_magmom_scale_from_scratch,
 )
 
 
@@ -52,11 +53,11 @@ def resolve_model_config(
     """Finalize the ``model`` config for a collinear magnetic potential.
 
     Resolves the moment magnitude cutoff ``m_cut`` and the carrier scale
-    ``magmom_scale`` (from ``magmom_scale_mode``), then delegates the remaining shared
-    fields to the common resolver. Handles both training from scratch
-    (``base_config=None``) and fine-tuning against a checkpoint; when fine-tuning, each
-    magnetic field defaults to the checkpoint value and is recomputed from the dataset
-    only on request.
+    ``magmom_scale`` (from ``magmom_scale_mode``, or a number given in the config), then
+    delegates the remaining shared fields to the common resolver. Handles both training
+    from scratch (``base_config=None``) and fine-tuning against a checkpoint; when
+    fine-tuning, each magnetic field defaults to the checkpoint value and is recomputed
+    from the dataset only on request.
 
     Args:
         config: The full config dict; its ``model`` section is finalized in place.
@@ -73,7 +74,9 @@ def resolve_model_config(
         # The mode is a resolver option, not a model argument; fine-tuning recovers
         # it from the shape of the resolved scale.
         mode = config["model"].pop("magmom_scale_mode", "by_dataset")
-        magmom_scale = _resolve_magmom_scale(mode, dataset, atomic_numbers)
+        magmom_scale = _resolve_magmom_scale_from_scratch(
+            config["model"].pop("magmom_scale", None), mode, dataset, atomic_numbers
+        )
         if magmom_scale is None:
             raise ValueError(
                 "`magmom_scale_mode` must be 'by_dataset' or 'by_species'; got "

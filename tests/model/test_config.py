@@ -4,7 +4,10 @@ import torch
 
 from carnet.training.config import check_config
 from carnet.training.config_ip import resolve_model_config as resolve_model_config_ip
-from carnet.training.config_ip_magnetic import resolve_model_config
+from carnet.training.config_ip_magnetic import (
+    _resolve_magmom_scale_from_scratch,
+    resolve_model_config,
+)
 
 
 def test_check_config_rejects_ratio_without_target():
@@ -218,3 +221,16 @@ def test_resolve_with_base_recomputes_magmom_scale():
     expected[13] = 1.5
     torch.testing.assert_close(updated["model"]["magmom_scale"], expected)
     torch.testing.assert_close(updated["model"]["m_cut"], torch.ones(27))
+
+
+def test_from_scratch_numeric_magmom_scale_skips_dataset_statistics():
+    """A numeric `magmom_scale` is used as given; all-zero moments would give scale 0."""
+
+    class ZeroMagmomDataset:
+        def get_magmom_rms(self):
+            raise ValueError("All magnetic moments in the dataset are zero")
+
+    scale = _resolve_magmom_scale_from_scratch(
+        1.0, "by_dataset", ZeroMagmomDataset(), [26]
+    )
+    torch.testing.assert_close(scale, torch.tensor(1.0))

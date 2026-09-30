@@ -66,7 +66,9 @@ def resolve_model_config(
         m_cut = _resolve_m_cut(config["model"]["m_cut"], dataset, atomic_numbers)
         resolved_values = {"m_cut": m_cut}
         mode = config["model"].get("magmom_polyadics_mode")
-        magmom_scale = _resolve_magmom_scale(mode, dataset, atomic_numbers)
+        magmom_scale = _resolve_magmom_scale_from_scratch(
+            config["model"].pop("magmom_scale", None), mode, dataset, atomic_numbers
+        )
         if magmom_scale is not None:
             resolved_values["magmom_scale"] = magmom_scale
 
@@ -204,6 +206,53 @@ def _resolve_magmom_scale(
         return dataset.get_magmom_rms_per_species(atomic_numbers)
     else:
         return None
+
+
+def _resolve_magmom_scale_from_scratch(
+    magmom_scale, mode, dataset: DatasetIP, atomic_numbers: list[int]
+) -> torch.Tensor | None:
+    """Resolve ``magmom_scale`` when training from scratch.
+
+    ``null`` (or omitted) and ``"auto"`` derive the scale from the dataset according to
+    ``mode`` (see :func:`_resolve_magmom_scale`). A positive number is used as given, as
+    a single shared scale, and no dataset statistics are computed; this is required when
+    the moments carry no scale information (for example all-zero moments, whose RMS is
+    zero).
+
+    Args:
+        magmom_scale: The ``magmom_scale`` config value: ``None``, ``"auto"``, or a
+            positive number.
+        mode: The moment normalization mode (``"by_dataset"``, ``"by_species"``, or any
+            other value, which yields ``None`` for the dataset-derived scale).
+        dataset: The training dataset, used only for the dataset-derived scale.
+        atomic_numbers: Atomic numbers supported by the model.
+
+    Returns:
+        The scale tensor, or ``None`` when the mode uses a fixed scale and no value was
+        given.
+
+    Raises:
+        ValueError: If ``magmom_scale`` is not ``None``, ``"auto"``, or a positive
+            number, or is a number while ``mode`` is ``"by_species"``.
+    """
+    if magmom_scale is None or magmom_scale == "auto":
+        return _resolve_magmom_scale(mode, dataset, atomic_numbers)
+    if (
+        isinstance(magmom_scale, bool)
+        or not isinstance(magmom_scale, (int, float))
+        or not magmom_scale > 0
+    ):
+        raise ValueError(
+            f"`magmom_scale` must be null, 'auto', or a positive number; got "
+            f"{magmom_scale!r}."
+        )
+    if mode == "by_species":
+        raise ValueError(
+            "A numeric `magmom_scale` is a single shared scale and cannot be used with "
+            "the per-species mode 'by_species'; use 'auto' or `by_dataset`."
+        )
+
+    return torch.tensor(float(magmom_scale))
 
 
 def _resolve_magmom_scale_with_base(
