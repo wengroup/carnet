@@ -708,24 +708,31 @@ def _build_atomic_energy_shift_from_file(
     magnetic_shift: bool,
     basis_degree: int,
 ) -> torch.Tensor:
-    """Build a per-element atomic-energy shift from a file of constants.
+    """Build a per-element atomic-energy shift from a file of coefficients.
+
+    The ``energy`` column is the constant (degree-0) energy of each element. A magnetic
+    shift of degree ``d`` additionally needs the columns ``energy_1`` ... ``energy_d``,
+    the coefficients of the Chebyshev expansion in the moment magnitude (the same layout
+    as the fitted shift ``W[z, n]``).
 
     Args:
-        path: Path to a JSON file with ``atomic_number`` and ``energy`` columns.
+        path: Path to a JSON file with ``atomic_number`` and ``energy`` columns, plus
+            ``energy_1`` ... ``energy_<basis_degree>`` for a magnetic shift of that
+            degree.
         base_atomic_numbers: Atomic numbers supported by the model.
         dataset_atomic_numbers: Atomic numbers present in the current training dataset.
             Every one must appear in the file.
         magnetic_shift: Whether the model expands the shift over a magnetic basis.
-        basis_degree: Degree of the magnetic basis (must be 0 for a file shift, since a
-            file supplies only one constant per element).
+        basis_degree: Degree of the magnetic basis.
 
     Returns:
         A ``(max(Z) + 1,)`` tensor, or ``(max(Z) + 1, basis_degree + 1)`` for a
-        magnetic model, with the file constant placed in the degree-0 slot.
+        magnetic model.
 
     Raises:
-        ValueError: If the file contains species not supported by the model or omits a
-            species present in the dataset.
+        ValueError: If the file contains species not supported by the model, omits a
+            species present in the dataset, or its coefficient columns do not match the
+            degree of the shift.
     """
     df = _read_atomic_energy_file(path)
 
@@ -742,20 +749,26 @@ def _build_atomic_energy_shift_from_file(
             "Atomic-energy shift file does not provide values for dataset species: "
             f"{sorted(missing)}."
         )
-    if magnetic_shift and basis_degree != 0:
+
+    degree = basis_degree if magnetic_shift else 0
+    columns = ["energy"] + [f"energy_{n}" for n in range(1, degree + 1)]
+    extra = [c for c in df.columns if c.startswith("energy") and c not in columns]
+    missing_columns = [c for c in columns if c not in df.columns]
+    if missing_columns or extra:
         raise ValueError(
-            "A file-based `atomic_energy_shift` provides only one constant per "
-            "element and therefore requires `atomic_energy_shift_basis_degree: 0`."
+            f"A `atomic_energy_shift` file for a shift of degree {degree} must have "
+            f"the coefficient columns {columns}; found missing {missing_columns} and "
+            f"unexpected {extra}."
         )
 
     if magnetic_shift:
-        shift = torch.zeros(max(base_atomic_numbers) + 1, basis_degree + 1)
+        shift = torch.zeros(max(base_atomic_numbers) + 1, degree + 1)
     else:
         shift = torch.zeros(max(base_atomic_numbers) + 1)
     for _, row in df.iterrows():
         z = int(row["atomic_number"])
         if magnetic_shift:
-            shift[z, 0] = row["energy"]
+            shift[z] = torch.tensor([row[c] for c in columns], dtype=shift.dtype)
         else:
             shift[z] = row["energy"]
 

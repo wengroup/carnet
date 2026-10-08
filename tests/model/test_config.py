@@ -2,7 +2,10 @@ import pandas as pd
 import pytest
 import torch
 
-from carnet.training.config import check_config
+from carnet.training.config import (
+    _build_atomic_energy_shift_from_file,
+    check_config,
+)
 from carnet.training.config_ip import resolve_model_config as resolve_model_config_ip
 from carnet.training.config_ip_magnetic import (
     _resolve_magmom_scale_from_scratch,
@@ -234,3 +237,22 @@ def test_from_scratch_numeric_magmom_scale_skips_dataset_statistics():
         1.0, "by_dataset", ZeroMagmomDataset(), [26]
     )
     torch.testing.assert_close(scale, torch.tensor(1.0))
+
+
+def test_shift_file_reads_magnetic_coefficients(tmp_path):
+    """A degree-1 magnetic shift file supplies the linear coefficient of each element."""
+    shift_path = tmp_path / "shift.json"
+    pd.DataFrame({"atomic_number": [26], "energy": [-7.0], "energy_1": [0.5]}).to_json(
+        shift_path
+    )
+
+    shift = _build_atomic_energy_shift_from_file(
+        str(shift_path), [13, 26], [26], True, 1
+    )
+
+    assert shift.shape == (27, 2)
+    torch.testing.assert_close(shift[26], torch.tensor([-7.0, 0.5]))
+    torch.testing.assert_close(shift[13], torch.zeros(2))
+
+    with pytest.raises(ValueError, match="energy_1"):
+        _build_atomic_energy_shift_from_file(str(shift_path), [13, 26], [26], True, 0)
