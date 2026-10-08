@@ -17,6 +17,7 @@ from .config import (
 
 # The magnetic cutoff and moment scale are resolved exactly as for the vector model.
 from .config_ip_magnetic import (
+    _fixed_magmom_scale_with_base,
     _resolve_m_cut,
     _resolve_m_cut_with_base,
     _resolve_magmom_scale,
@@ -144,10 +145,12 @@ def _resolve_magmom_scale_with_base(
     A ``null`` scale reuses the pretrained scale, returning ``None`` so the caller
     leaves the checkpoint value untouched. ``"auto"`` recomputes it from the finetuning
     dataset with the pretrained mode, which the scale's shape encodes: a 0-D scale was
-    resolved ``"by_dataset"`` and a per-species scale ``"by_species"``.
+    resolved ``"by_dataset"`` and a per-species scale ``"by_species"``. A positive number
+    sets a single shared scale without reading the dataset.
 
     Args:
-        magmom_scale: The ``magmom_scale`` config value (``None`` or ``"auto"``).
+        magmom_scale: The ``magmom_scale`` config value (``None``, ``"auto"``, or a
+            positive number).
         base_model_config: The pretrained model's ``model`` config section.
         dataset: The finetuning training dataset.
         base_atomic_numbers: All atomic numbers supported by the pretrained model.
@@ -156,12 +159,13 @@ def _resolve_magmom_scale_with_base(
         The resolved scale tensor, or ``None`` to leave the checkpoint scale untouched.
 
     Raises:
-        ValueError: If ``magmom_scale`` is neither ``None`` nor ``"auto"``.
+        ValueError: If ``magmom_scale`` is not ``None``, ``"auto"``, or a positive
+            number, or a number is given for a per-species pretrained scale.
     """
     if magmom_scale is None:
         return None
     if magmom_scale != "auto":
-        raise ValueError("`magmom_scale` should be either `null` or `'auto'`.")
+        return _fixed_magmom_scale_with_base(magmom_scale, base_model_config)
 
     base_magmom_scale = base_model_config["magmom_scale"]
     mode = "by_species" if base_magmom_scale.ndim else "by_dataset"

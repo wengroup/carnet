@@ -208,6 +208,23 @@ def _resolve_magmom_scale(
         return None
 
 
+def _check_magmom_scale_number(magmom_scale) -> None:
+    """Require a fixed ``magmom_scale`` to be a positive number.
+
+    Raises:
+        ValueError: If ``magmom_scale`` is not a positive int or float (bool excluded).
+    """
+    if (
+        isinstance(magmom_scale, bool)
+        or not isinstance(magmom_scale, (int, float))
+        or not magmom_scale > 0
+    ):
+        raise ValueError(
+            "`magmom_scale` must be null, 'auto', or a positive number; got "
+            f"{magmom_scale!r}."
+        )
+
+
 def _resolve_magmom_scale_from_scratch(
     magmom_scale, mode, dataset: DatasetIP, atomic_numbers: list[int]
 ) -> torch.Tensor | None:
@@ -237,15 +254,7 @@ def _resolve_magmom_scale_from_scratch(
     """
     if magmom_scale is None or magmom_scale == "auto":
         return _resolve_magmom_scale(mode, dataset, atomic_numbers)
-    if (
-        isinstance(magmom_scale, bool)
-        or not isinstance(magmom_scale, (int, float))
-        or not magmom_scale > 0
-    ):
-        raise ValueError(
-            f"`magmom_scale` must be null, 'auto', or a positive number; got "
-            f"{magmom_scale!r}."
-        )
+    _check_magmom_scale_number(magmom_scale)
     if mode == "by_species":
         raise ValueError(
             "A numeric `magmom_scale` is a single shared scale and cannot be used with "
@@ -253,6 +262,47 @@ def _resolve_magmom_scale_from_scratch(
         )
 
     return torch.tensor(float(magmom_scale))
+
+
+def _fixed_magmom_scale_with_base(
+    magmom_scale, base_model_config: dict
+) -> torch.Tensor:
+    """Use a numeric ``magmom_scale`` for fine-tuning, in place of the checkpoint value.
+
+    The number is a single shared scale, so it can replace only a shared (0-D)
+    pretrained scale.
+
+    Args:
+        magmom_scale: A positive number.
+        base_model_config: The pretrained model's ``model`` config section.
+
+    Returns:
+        The scale tensor, with the pretrained dtype and device.
+
+    Raises:
+        ValueError: If ``magmom_scale`` is not a positive number, or the pretrained
+            scale is per-species.
+    """
+    _check_magmom_scale_number(magmom_scale)
+    base_magmom_scale = base_model_config["magmom_scale"]
+    if base_magmom_scale.ndim:
+        raise ValueError(
+            "A numeric `magmom_scale` is a single shared scale and cannot replace the "
+            f"pretrained per-species scale of shape {tuple(base_magmom_scale.shape)}; "
+            "use 'auto' or null."
+        )
+    final_magmom_scale = torch.tensor(
+        float(magmom_scale),
+        dtype=base_magmom_scale.dtype,
+        device=base_magmom_scale.device,
+    )
+    should_warn, message = consistency_warning(
+        "magmom_scale", base_magmom_scale, final_magmom_scale
+    )
+    if should_warn:
+        warnings.warn(message)
+
+    return final_magmom_scale
 
 
 def _resolve_magmom_scale_with_base(
@@ -266,11 +316,12 @@ def _resolve_magmom_scale_with_base(
     A ``null`` scale in the config reuses the pretrained scale, returning ``None`` so the
     caller leaves the checkpoint value untouched. ``"auto"`` recomputes the scale from
     the finetuning dataset using the checkpoint's ``magmom_polyadics_mode``, warning if
-    it differs from the pretrained scale.
+    it differs from the pretrained scale. A positive number sets a single shared scale
+    without reading the dataset.
 
     Args:
         magmom_scale: The ``magmom_scale`` config value (``None`` to reuse the
-            checkpoint, or ``"auto"`` to recompute).
+            checkpoint, ``"auto"`` to recompute, or a positive number).
         base_model_config: The pretrained model's ``model`` config section.
         dataset: The finetuning training dataset, used to recompute the scale.
         base_atomic_numbers: All atomic numbers supported by the pretrained model.
@@ -279,14 +330,14 @@ def _resolve_magmom_scale_with_base(
         The resolved scale tensor, or ``None`` to leave the checkpoint scale untouched.
 
     Raises:
-        ValueError: If ``magmom_scale`` is neither ``None`` nor ``"auto"``, the
-            checkpoint mode does not derive a scale from the dataset, or the recomputed
-            scale's shape does not match the pretrained scale.
+        ValueError: If ``magmom_scale`` is not ``None``, ``"auto"``, or a positive
+            number, the checkpoint mode does not derive a scale from the dataset, or the
+            new scale's shape does not match the pretrained scale.
     """
     if magmom_scale is None:
         return None
     if magmom_scale != "auto":
-        raise ValueError("`magmom_scale` should be either `null` or `'auto'`.")
+        return _fixed_magmom_scale_with_base(magmom_scale, base_model_config)
 
     base_mode = base_model_config.get("magmom_polyadics_mode")
     final_magmom_scale = _resolve_magmom_scale(base_mode, dataset, base_atomic_numbers)

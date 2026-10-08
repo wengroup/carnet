@@ -256,3 +256,37 @@ def test_shift_file_reads_magnetic_coefficients(tmp_path):
 
     with pytest.raises(ValueError, match="energy_1"):
         _build_atomic_energy_shift_from_file(str(shift_path), [13, 26], [26], True, 0)
+
+
+def test_resolve_with_base_numeric_magmom_scale_skips_dataset():
+    """A numeric `magmom_scale` replaces the shared checkpoint scale and the dataset
+    is not read."""
+
+    class Dataset:
+        def get_atomic_number(self):
+            return [26]
+
+    base_config = {
+        "model": {
+            "m_cut": torch.ones(27),
+            "magmom_scale": torch.tensor(1.0),
+            "magmom_polyadics_mode": "by_dataset",
+            "atomic_energy_shift": torch.zeros(27),
+            "atomic_energy_scale": torch.tensor(1.0),
+            "num_average_neigh": torch.tensor(4.0),
+        }
+    }
+    config = {
+        "data": {"atomic_number": [26], "r_cut": 5.0, "target_names": ["energy"]},
+        "model": {
+            "m_cut": None,
+            "magmom_scale": 1.0413,
+            "atomic_energy_shift": None,
+            "atomic_energy_scale": None,
+            "num_average_neigh": None,
+        },
+    }
+
+    updated = resolve_model_config(config, dataset=Dataset(), base_config=base_config)
+
+    torch.testing.assert_close(updated["model"]["magmom_scale"], torch.tensor(1.0413))
