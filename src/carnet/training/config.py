@@ -811,14 +811,14 @@ def _resolve_atomic_energy_scale(
             required for the no-forces ``"auto"`` fallback (residual std).
 
     Returns:
-        The resolved scale (a float for an explicit number, else a 0-D tensor).
+        The resolved scale as a 0-D tensor.
 
     Raises:
         ValueError: If ``scale`` is not a number or ``"auto"``, or the no-forces
             ``"auto"`` fallback is requested without ``fitted_energies``.
     """
     if type(scale) in [int, float]:
-        return float(scale)
+        return torch.tensor(float(scale))
     elif scale != "auto":
         raise ValueError(
             "`atomic_energy_scale` should be a number, `null`, or `'auto'`; "
