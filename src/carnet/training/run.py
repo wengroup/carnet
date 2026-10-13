@@ -14,7 +14,11 @@ from torch import nn
 from torch_geometric.loader import DataLoader
 
 from carnet.data.dataset import ConcatDatasetIP, DatasetIP
-from carnet.data.sampler import LengthlessDynamicBatchSampler, ReplaySampler
+from carnet.data.sampler import (
+    LengthlessDynamicBatchSampler,
+    ReplayDynamicBatchSampler,
+    ReplaySampler,
+)
 from carnet.data.transform import ConsecutiveAtomType
 from carnet.utils import timer
 
@@ -65,8 +69,8 @@ def build_dataloader(
         shuffle: Whether to shuffle structures before batching.
         drop_last: Whether to drop the last incomplete fixed-size batch. Ignored for
             dynamic batching, which never drops structures.
-        sampler: Optional index sampler for fixed-size graph batches. It cannot be
-            combined with ``shuffle=True`` or dynamic batching.
+        sampler: Optional replay sampler. Fixed-size graph batching consumes its
+            indices directly; dynamic batching packs them under the requested budget.
 
     Returns:
         A PyG DataLoader that yields fixed-size or dynamic graph batches. The
@@ -91,13 +95,16 @@ def build_dataloader(
             sampler=sampler,
         )
     elif batch_size_mode in ("edge", "node"):
-        if sampler is not None:
-            raise ValueError(
-                "Source-quota sampling currently requires `batch_size_mode: graph`."
+        if sampler is None:
+            batch_sampler = LengthlessDynamicBatchSampler(
+                dataset, max_num=batch_size, mode=batch_size_mode, shuffle=shuffle
             )
-        batch_sampler = LengthlessDynamicBatchSampler(
-            dataset, max_num=batch_size, mode=batch_size_mode, shuffle=shuffle
-        )
+        else:
+            if shuffle:
+                raise ValueError("A sampler cannot be combined with `shuffle=True`.")
+            batch_sampler = ReplayDynamicBatchSampler(
+                dataset, sampler=sampler, max_num=batch_size, mode=batch_size_mode
+            )
 
         return DataLoader(dataset, batch_sampler=batch_sampler)
     else:

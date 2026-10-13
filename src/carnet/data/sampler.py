@@ -251,7 +251,22 @@ class ReplaySampler(Sampler[int]):
         self.epoch = 0
 
     def __iter__(self):
-        generator = torch.Generator().manual_seed(self.seed + self.epoch)
+        indices = self.indices_for_epoch(self.epoch)
+        self.epoch += 1
+
+        return iter(indices)
+
+    def indices_for_epoch(self, epoch: int) -> list[int]:
+        """Return the shuffled source-quota sample for a specific epoch.
+
+        Args:
+            epoch: Zero-based epoch used together with the base seed.
+
+        Returns:
+            Concatenated-dataset indices containing the exact primary and replay
+            quotas, shuffled together.
+        """
+        generator = torch.Generator().manual_seed(self.seed + epoch)
         primary = torch.randperm(self.primary_size, generator=generator)[
             : self.primary_samples_per_epoch
         ]
@@ -261,9 +276,8 @@ class ReplaySampler(Sampler[int]):
         replay += self.primary_size
         indices = torch.cat((primary, replay))
         order = torch.randperm(len(indices), generator=generator)
-        self.epoch += 1
 
-        return iter(indices[order].tolist())
+        return indices[order].tolist()
 
     def __len__(self) -> int:
         return self.primary_samples_per_epoch + self.replay_samples_per_epoch
@@ -284,3 +298,82 @@ class ReplaySampler(Sampler[int]):
             )
 
         return quota
+
+
+class ReplayDynamicBatchSampler(Sampler[list[int]]):
+    """Pack replay-sampled structures under a node or edge budget.
+
+    The wrapped :class:`ReplaySampler` determines the exact source quotas and
+    shuffled order for an epoch. This sampler greedily packs those selected indices
+    into variable-size mini-batches without changing their order or dropping the
+    final partial batch.
+
+    Args:
+        dataset: Concatenated primary and replay dataset.
+        sampler: Source-quota sampler that selects indices for each epoch.
+        max_num: Maximum target number of nodes or edges per mini-batch.
+        mode: ``"node"`` or ``"edge"`` to measure batch size by.
+
+    Raises:
+        ValueError: If ``max_num`` is not positive or ``mode`` is unsupported.
+    """
+
+    def __init__(
+        self,
+        dataset: Dataset,
+        sampler: ReplaySampler,
+        max_num: int,
+        mode: str = "edge",
+    ):
+        if max_num <= 0:
+            raise ValueError(f"`max_num` should be positive; got {max_num}.")
+        if mode not in ("node", "edge"):
+            raise ValueError(f"`mode` should be 'node' or 'edge'; got {mode!r}.")
+
+        self.dataset = dataset
+        self.sampler = sampler
+        self.max_num = max_num
+        self.mode = mode
+        self.estimated_num_batches = self._count_batches(
+            self.sampler.indices_for_epoch(self.sampler.epoch)
+        )
+
+    def __iter__(self):
+        batch = []
+        current_num = 0
+        for index in self.sampler:
+            num = self._size(index)
+            if current_num + num > self.max_num and current_num > 0:
+                yield batch
+                batch = []
+                current_num = 0
+
+            batch.append(index)
+            current_num += num
+
+        if batch:
+            yield batch
+
+    def __len__(self) -> int:
+        raise NotImplementedError(
+            "ReplayDynamicBatchSampler intentionally has no length."
+        )
+
+    def _size(self, index: int) -> int:
+        data = self.dataset[index]
+
+        return data.num_nodes if self.mode == "node" else data.num_edges
+
+    def _count_batches(self, indices: list[int]) -> int:
+        count = 0
+        current_num = 0
+        for index in indices:
+            num = self._size(index)
+            if current_num + num > self.max_num and current_num > 0:
+                count += 1
+                current_num = 0
+            current_num += num
+        if current_num > 0:
+            count += 1
+
+        return count

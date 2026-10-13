@@ -78,7 +78,7 @@ def _tagged_dataset(source: int, size: int):
         [
             Data(
                 x=torch.ones(1, 1),
-                edge_index=torch.empty((2, 0), dtype=torch.long),
+                edge_index=torch.tensor([[0, 0], [0, 0]]),
                 source=torch.tensor([source]),
             )
             for _ in range(size)
@@ -150,6 +150,8 @@ def test_get_dataloaders_replay_mode_uses_separate_files_and_exact_quotas(
         train_batch_size=3,
         val_batch_size=2,
         test_batch_size=2,
+        batch_size_mode="edge",
+        eval_batch_size_mode="graph",
         sampling={
             "mode": "replay",
             "replay_trainset_filename": "replay",
@@ -159,11 +161,13 @@ def test_get_dataloaders_replay_mode_uses_separate_files_and_exact_quotas(
         },
     )
 
-    sources = torch.cat([batch.source for batch in train_loader])
+    batches = [batch for batch in train_loader]
+    sources = torch.cat([batch.source for batch in batches])
 
     assert len(train_loader.dataset) == 14
     assert sources.eq(0).sum().item() == 4
     assert sources.eq(1).sum().item() == 6
+    assert all(batch.num_edges <= 3 for batch in batches)
     assert processed_prefixes["primary"] == "primary"
     assert processed_prefixes["replay"] == "replay"
 
