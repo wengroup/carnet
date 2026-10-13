@@ -10,6 +10,7 @@ from carnet.training.run import (
     add_element_bias,
     build_dataloader,
     freeze_parameters,
+    get_dataloaders,
     load_warm_started_model,
 )
 
@@ -67,6 +68,24 @@ def _dataset():
     return [first, second]
 
 
+class _TaggedDataset(list):
+    def get_atomic_number(self):
+        return [26]
+
+
+def _tagged_dataset(source: int, size: int):
+    return _TaggedDataset(
+        [
+            Data(
+                x=torch.ones(1, 1),
+                edge_index=torch.empty((2, 0), dtype=torch.long),
+                source=torch.tensor([source]),
+            )
+            for _ in range(size)
+        ]
+    )
+
+
 def test_build_dataloader_graph_mode_uses_fixed_graph_batches():
     loader = build_dataloader(_dataset(), batch_size=2, batch_size_mode="graph")
 
@@ -102,6 +121,51 @@ def test_build_dataloader_dynamic_mode_has_no_usable_length(batch_size_mode):
 def test_build_dataloader_rejects_unknown_batch_size_mode():
     with pytest.raises(ValueError, match="batch_size_mode"):
         build_dataloader(_dataset(), batch_size=2, batch_size_mode="atom")
+
+
+def test_get_dataloaders_replay_mode_uses_separate_files_and_exact_quotas(
+    monkeypatch,
+):
+    datasets = {
+        "primary": _tagged_dataset(0, 4),
+        "replay": _tagged_dataset(1, 10),
+        "validation": _tagged_dataset(2, 2),
+        "test": _tagged_dataset(3, 2),
+    }
+    processed_prefixes = {}
+
+    def get_dataset(filename, *args, **kwargs):
+        processed_prefixes[filename] = kwargs.get("processed_prefix", args[-1])
+
+        return datasets[filename]
+
+    monkeypatch.setattr("carnet.training.run.get_dataset", get_dataset)
+
+    train_loader, _, _ = get_dataloaders(
+        atomic_number=[26],
+        r_cut=5.0,
+        trainset_filename="primary",
+        valset_filename="validation",
+        testset_filename="test",
+        train_batch_size=3,
+        val_batch_size=2,
+        test_batch_size=2,
+        sampling={
+            "mode": "replay",
+            "replay_trainset_filename": "replay",
+            "primary_samples_per_epoch": None,
+            "replay_samples_per_epoch": 6,
+            "seed": 17,
+        },
+    )
+
+    sources = torch.cat([batch.source for batch in train_loader])
+
+    assert len(train_loader.dataset) == 14
+    assert sources.eq(0).sum().item() == 4
+    assert sources.eq(1).sum().item() == 6
+    assert processed_prefixes["primary"] == "primary"
+    assert processed_prefixes["replay"] == "replay"
 
 
 def test_freeze_controls_element_bias_independently_of_the_readout():

@@ -542,12 +542,13 @@ def _resolve_data_from_scratch(config: dict) -> dict:
     atomic_numbers = config["data"].get("atomic_number", None)
     if atomic_numbers is None:
         data_config = config["data"]
-        filename = data_config["trainset_filename"]
         atomic_number_column = data_config.get("column_names", {}).get(
             "atomic_number", "atomic_number"
         )
-        df = pd.read_json(filename)
-        dataset_atomic_numbers = df[atomic_number_column].to_list()
+        dataset_atomic_numbers = []
+        for filename in _get_training_filenames(data_config):
+            df = pd.read_json(filename)
+            dataset_atomic_numbers.extend(df[atomic_number_column].to_list())
         # Should be sorted, the lammps interfaces uses this
         atomic_numbers = sorted(
             set(itertools.chain.from_iterable(dataset_atomic_numbers))
@@ -608,14 +609,14 @@ def _resolve_data_with_base(config: dict, base_config: dict) -> dict:
     # Ensure the dataset's atomic numbers are a subset of the pretrained model's; if
     # not, the checkpoint is not pretrained on the dataset's species and finetuning
     # may not work well.
-    filename = data_config["trainset_filename"]
     atomic_number_column = data_config.get("column_names", {}).get(
         "atomic_number", "atomic_number"
     )
-    df = pd.read_json(filename)
-    atomic_numbers = set(
-        itertools.chain.from_iterable(df[atomic_number_column].to_list())
-    )
+    dataset_atomic_numbers = []
+    for filename in _get_training_filenames(data_config):
+        df = pd.read_json(filename)
+        dataset_atomic_numbers.extend(df[atomic_number_column].to_list())
+    atomic_numbers = set(itertools.chain.from_iterable(dataset_atomic_numbers))
     if not atomic_numbers.issubset(set(base_atomic_numbers)):
         raise ValueError(
             "The pretrained model supports the following atomic numbers: "
@@ -626,6 +627,21 @@ def _resolve_data_with_base(config: dict, base_config: dict) -> dict:
     print(f"Updated data configs - `{k}`: {base_atomic_numbers}")
 
     return config
+
+
+def _get_training_filenames(data_config: dict) -> list[str]:
+    """Return every training source named by standard or replay data config."""
+    filenames = [data_config["trainset_filename"]]
+    sampling = data_config.get("sampling")
+    if sampling is not None and sampling.get("mode") == "replay":
+        try:
+            filenames.append(sampling["replay_trainset_filename"])
+        except KeyError as exc:
+            raise ValueError(
+                "Replay sampling requires `sampling.replay_trainset_filename`."
+            ) from exc
+
+    return filenames
 
 
 def _apply_resolved_values(config: dict, resolved_values: dict) -> dict:

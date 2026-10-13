@@ -22,6 +22,7 @@ loaders.
 """
 
 import torch
+from torch.utils.data import Sampler
 from torch_geometric.data import Dataset
 from torch_geometric.loader import DynamicBatchSampler
 
@@ -205,3 +206,81 @@ class LengthlessDynamicBatchSampler(DynamicBatchSampler):
             n_batches += 1
 
         return n_batches
+
+
+class ReplaySampler(Sampler[int]):
+    """Sample exact primary and replay quotas from a concatenated dataset.
+
+    The concatenated dataset must store all primary examples first and all replay
+    examples second. Sampling is without replacement within each source. The selected
+    indices are shuffled together, so ordinary mini-batches may mix both sources while
+    the full epoch retains the requested source counts.
+
+    Args:
+        primary_size: Number of examples in the primary dataset.
+        replay_size: Number of examples in the replay dataset.
+        primary_samples_per_epoch: Number of primary examples per epoch. ``None`` uses
+            every primary example.
+        replay_samples_per_epoch: Number of replay examples per epoch. ``None`` uses
+            every replay example.
+        seed: Base random seed. Successive iterations use successive deterministic
+            epochs.
+
+    Raises:
+        ValueError: If a source is empty, a quota is negative, or a quota exceeds its
+            source size.
+    """
+
+    def __init__(
+        self,
+        primary_size: int,
+        replay_size: int,
+        primary_samples_per_epoch: int | None = None,
+        replay_samples_per_epoch: int | None = None,
+        seed: int = 0,
+    ):
+        self.primary_size = primary_size
+        self.replay_size = replay_size
+        self.primary_samples_per_epoch = self._resolve_quota(
+            "primary_samples_per_epoch", primary_samples_per_epoch, primary_size
+        )
+        self.replay_samples_per_epoch = self._resolve_quota(
+            "replay_samples_per_epoch", replay_samples_per_epoch, replay_size
+        )
+        self.seed = seed
+        self.epoch = 0
+
+    def __iter__(self):
+        generator = torch.Generator().manual_seed(self.seed + self.epoch)
+        primary = torch.randperm(self.primary_size, generator=generator)[
+            : self.primary_samples_per_epoch
+        ]
+        replay = torch.randperm(self.replay_size, generator=generator)[
+            : self.replay_samples_per_epoch
+        ]
+        replay += self.primary_size
+        indices = torch.cat((primary, replay))
+        order = torch.randperm(len(indices), generator=generator)
+        self.epoch += 1
+
+        return iter(indices[order].tolist())
+
+    def __len__(self) -> int:
+        return self.primary_samples_per_epoch + self.replay_samples_per_epoch
+
+    def set_epoch(self, epoch: int) -> None:
+        """Set the deterministic epoch used for the next draw."""
+        self.epoch = epoch
+
+    @staticmethod
+    def _resolve_quota(name: str, quota: int | None, source_size: int) -> int:
+        if source_size <= 0:
+            raise ValueError(f"The source for `{name}` must contain at least one item.")
+        if quota is None:
+            return source_size
+        if quota < 0 or quota > source_size:
+            raise ValueError(
+                f"`{name}` should be between 0 and {source_size}; got {quota}."
+            )
+
+        return quota

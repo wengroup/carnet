@@ -8,6 +8,7 @@ import pandas as pd
 import torch
 from sklearn.linear_model import LinearRegression
 from torch import Tensor
+from torch.utils.data import ConcatDataset
 from torch_geometric.data import InMemoryDataset
 from torch_geometric.data.data import BaseData
 
@@ -69,6 +70,7 @@ class BaseDataset(InMemoryDataset):
         pre_filter=None,
         log: bool = True,
         column_names: Mapping[str, str] | None = None,
+        processed_prefix: str | None = None,
     ):
         """
         Args:
@@ -82,12 +84,15 @@ class BaseDataset(InMemoryDataset):
                 column names in the dataframe. For example,
                 ``{"magmom": "magmom_ddec6"}`` reads the source column
                 ``magmom_ddec6`` and stores it as ``magmom``.
+            processed_prefix: Optional prefix for the processed-cache filename. Use
+                distinct prefixes when multiple source files may have the same basename.
         """
         self.filename = filename
         self.target_names = target_names
         self.r_cut = r_cut
         self.atom_featurizer = atom_featurizer
         self.column_names = self._resolve_column_names(column_names)
+        self.processed_prefix = processed_prefix
 
         super().__init__(root, transform, pre_transform, pre_filter, log=log)
         self.load(self.processed_paths[0])
@@ -101,6 +106,8 @@ class BaseDataset(InMemoryDataset):
         path = Path(self.filename).expanduser().resolve()
         filename = path.name
         name = filename.replace(path.suffix, "_processed.pt")
+        if self.processed_prefix is not None:
+            name = f"{self.processed_prefix}_{name}"
 
         return name
 
@@ -204,6 +211,7 @@ class DatasetIP(BaseDataset):
         log: bool = True,
         collinear: bool = False,
         column_names: Mapping[str, str] | None = None,
+        processed_prefix: str | None = None,
     ):
         """
         Args:
@@ -226,6 +234,7 @@ class DatasetIP(BaseDataset):
             pre_filter=pre_filter,
             log=log,
             column_names=column_names,
+            processed_prefix=processed_prefix,
         )
 
     def read_data(self, filename: str) -> list[Config]:
@@ -489,6 +498,48 @@ class DatasetIP(BaseDataset):
             "global_min": global_min,
             "global_max": global_max,
         }
+
+
+class ConcatDatasetIP(ConcatDataset):
+    """Concatenate interatomic-potential datasets while retaining their statistics API.
+
+    This dataset is used when a training epoch draws from separate primary and replay
+    files. Items remain in source order, so samplers can address each source by a
+    contiguous index range. Dataset-derived model parameters can still be resolved from
+    the combined data through the same methods exposed by :class:`DatasetIP`.
+
+    Args:
+        datasets: Interatomic-potential datasets to concatenate, in index order.
+    """
+
+    get_mean_atomic_energy = DatasetIP.get_mean_atomic_energy
+    get_linear_fit_atomic_energy = DatasetIP.get_linear_fit_atomic_energy
+    get_linear_fit_atomic_energy_magnetic = (
+        DatasetIP.get_linear_fit_atomic_energy_magnetic
+    )
+    get_std_residual_atomic_energy = DatasetIP.get_std_residual_atomic_energy
+    get_root_mean_square_force = DatasetIP.get_root_mean_square_force
+    get_magmom_rms = DatasetIP.get_magmom_rms
+    get_magmom_rms_per_species = DatasetIP.get_magmom_rms_per_species
+    get_magmom_value_range = DatasetIP.get_magmom_value_range
+
+    def get_atomic_number(self) -> list[int]:
+        """Return the sorted union of atomic numbers in all source datasets."""
+        atomic_numbers = set()
+        for dataset in self.datasets:
+            atomic_numbers.update(dataset.get_atomic_number())
+
+        return sorted(atomic_numbers)
+
+    def get_num_average_neigh(self) -> Tensor:
+        """Return the atom-weighted mean neighbor count over all source datasets."""
+        total_neighbors = torch.tensor(0.0)
+        total_atoms = 0
+        for config in self:
+            total_neighbors += config.num_neigh.sum()
+            total_atoms += config.num_neigh.numel()
+
+        return total_neighbors / total_atoms
 
 
 class DatasetTensor(BaseDataset):

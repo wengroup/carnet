@@ -62,6 +62,42 @@ def test_dataset_rejects_unknown_column_name_key(tmp_path):
         )
 
 
+def test_processed_prefix_separates_same_basename_caches(tmp_path):
+    first_source = tmp_path / "first" / "train.json"
+    second_source = tmp_path / "second" / "train.json"
+    first_source.parent.mkdir()
+    second_source.parent.mkdir()
+    row = """
+  {
+    "coords": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+    "atomic_number": [26, 26],
+    "energy": -1.0
+  }
+"""
+    first_source.write_text(f"[{row}]", encoding="utf-8")
+    second_source.write_text(f"[{row}, {row}]", encoding="utf-8")
+    cache_root = tmp_path / "cache"
+
+    primary = DatasetIP(
+        filename=first_source,
+        target_names=("energy",),
+        root=cache_root,
+        log=False,
+        processed_prefix="primary",
+    )
+    replay = DatasetIP(
+        filename=second_source,
+        target_names=("energy",),
+        root=cache_root,
+        log=False,
+        processed_prefix="replay",
+    )
+
+    assert primary.processed_paths[0] != replay.processed_paths[0]
+    assert len(primary) == 1
+    assert len(replay) == 2
+
+
 class _FakeConfig:
     """Minimal stand-in exposing the attributes get_magmom_value_range reads."""
 

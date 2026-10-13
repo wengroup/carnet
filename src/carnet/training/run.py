@@ -13,8 +13,8 @@ from lightning import Trainer
 from torch import nn
 from torch_geometric.loader import DataLoader
 
-from carnet.data.dataset import DatasetIP
-from carnet.data.sampler import LengthlessDynamicBatchSampler
+from carnet.data.dataset import ConcatDatasetIP, DatasetIP
+from carnet.data.sampler import LengthlessDynamicBatchSampler, ReplaySampler
 from carnet.data.transform import ConsecutiveAtomType
 from carnet.utils import timer
 
@@ -29,6 +29,7 @@ def get_dataset(
     r_cut: float,
     collinear: bool = False,
     column_names: dict[str, str] | None = None,
+    processed_prefix: str | None = None,
 ):
     dataset = DatasetIP(
         filename=filename,
@@ -38,6 +39,7 @@ def get_dataset(
         log=False,
         collinear=collinear,
         column_names=column_names,
+        processed_prefix=processed_prefix,
     )
 
     return dataset
@@ -49,6 +51,7 @@ def build_dataloader(
     batch_size_mode: str = "graph",
     shuffle: bool = False,
     drop_last: bool = False,
+    sampler=None,
 ):
     """Build a graph-, edge-, or node-budgeted PyG DataLoader.
 
@@ -62,6 +65,8 @@ def build_dataloader(
         shuffle: Whether to shuffle structures before batching.
         drop_last: Whether to drop the last incomplete fixed-size batch. Ignored for
             dynamic batching, which never drops structures.
+        sampler: Optional index sampler for fixed-size graph batches. It cannot be
+            combined with ``shuffle=True`` or dynamic batching.
 
     Returns:
         A PyG DataLoader that yields fixed-size or dynamic graph batches. The
@@ -70,14 +75,26 @@ def build_dataloader(
         Lightning they require ``Trainer(val_check_interval=1.0)`` (the default).
 
     Raises:
-        ValueError: If ``batch_size_mode`` is unsupported.
+        ValueError: If ``batch_size_mode`` is unsupported or incompatible with the
+            requested sampler.
     """
 
     if batch_size_mode == "graph":
+        if sampler is not None and shuffle:
+            raise ValueError("A sampler cannot be combined with `shuffle=True`.")
+
         return DataLoader(
-            dataset, batch_size=batch_size, shuffle=shuffle, drop_last=drop_last
+            dataset,
+            batch_size=batch_size,
+            shuffle=shuffle,
+            drop_last=drop_last,
+            sampler=sampler,
         )
     elif batch_size_mode in ("edge", "node"):
+        if sampler is not None:
+            raise ValueError(
+                "Source-quota sampling currently requires `batch_size_mode: graph`."
+            )
         batch_sampler = LengthlessDynamicBatchSampler(
             dataset, max_num=batch_size, mode=batch_size_mode, shuffle=shuffle
         )
@@ -100,21 +117,68 @@ def get_dataloaders(
     val_batch_size=None,
     test_batch_size=None,
     batch_size_mode="graph",
+    eval_batch_size_mode=None,
     collinear=False,
     target_names=("energy", "forces"),
     column_names=None,
+    sampling=None,
 ):
+    sampling_mode = "standard" if sampling is None else sampling.get("mode", "standard")
+    primary_processed_prefix = "primary" if sampling_mode == "replay" else None
+    primary_trainset = get_dataset(
+        trainset_filename,
+        target_names,
+        atomic_number,
+        r_cut,
+        collinear,
+        column_names,
+        primary_processed_prefix,
+    )
+    if sampling_mode == "standard":
+        train_loader = build_dataloader(
+            primary_trainset,
+            batch_size=train_batch_size,
+            batch_size_mode=batch_size_mode,
+            shuffle=True,
+            drop_last=True,
+        )
+    elif sampling_mode == "replay":
+        replay_trainset_filename = sampling.get("replay_trainset_filename")
+        if replay_trainset_filename is None:
+            raise ValueError(
+                "Replay sampling requires `sampling.replay_trainset_filename`."
+            )
+        replay_trainset = get_dataset(
+            replay_trainset_filename,
+            target_names,
+            atomic_number,
+            r_cut,
+            collinear,
+            column_names,
+            "replay",
+        )
+        trainset = ConcatDatasetIP([primary_trainset, replay_trainset])
+        sampler = ReplaySampler(
+            primary_size=len(primary_trainset),
+            replay_size=len(replay_trainset),
+            primary_samples_per_epoch=sampling.get("primary_samples_per_epoch"),
+            replay_samples_per_epoch=sampling.get("replay_samples_per_epoch"),
+            seed=sampling.get("seed", 0),
+        )
+        train_loader = build_dataloader(
+            trainset,
+            batch_size=train_batch_size,
+            batch_size_mode=batch_size_mode,
+            sampler=sampler,
+        )
+    else:
+        raise ValueError(
+            "`sampling.mode` should be either 'standard' or 'replay'; got "
+            f"{sampling_mode!r}."
+        )
 
-    trainset = get_dataset(
-        trainset_filename, target_names, atomic_number, r_cut, collinear, column_names
-    )
-    train_loader = build_dataloader(
-        trainset,
-        batch_size=train_batch_size,
-        batch_size_mode=batch_size_mode,
-        shuffle=True,
-        drop_last=True,
-    )
+    if eval_batch_size_mode is None:
+        eval_batch_size_mode = batch_size_mode
 
     valset = get_dataset(
         valset_filename, target_names, atomic_number, r_cut, collinear, column_names
@@ -122,7 +186,7 @@ def get_dataloaders(
     val_loader = build_dataloader(
         valset,
         batch_size=val_batch_size,
-        batch_size_mode=batch_size_mode,
+        batch_size_mode=eval_batch_size_mode,
         shuffle=False,
     )
 
@@ -132,7 +196,7 @@ def get_dataloaders(
     test_loader = build_dataloader(
         testset,
         batch_size=test_batch_size,
-        batch_size_mode=batch_size_mode,
+        batch_size_mode=eval_batch_size_mode,
         shuffle=False,
     )
 
