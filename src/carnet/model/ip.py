@@ -7,11 +7,12 @@ from torch import Tensor, nn
 
 from ._cutoff import as_cutoff_tensor
 from .backbone import Backbone, BackboneCollinear, BackboneMagnetic
+from .prediction_head import PredictionHeadsMixin
 from .readout import StructureScalar
 from .zbl import ZBLEnergy
 
 
-class InteratomicPotential(nn.Module):
+class InteratomicPotential(PredictionHeadsMixin, nn.Module):
     """
     Interatomic potential for z2_sym_mode="none" or "parity".
 
@@ -63,6 +64,8 @@ class InteratomicPotential(nn.Module):
         zbl_trainable: bool = True,
         # z2 symmetry: "none" or "parity"
         z2_sym_mode: str = "none",
+        # optional multi-dataset output heads
+        num_prediction_heads: int = 1,
     ):
         """
         Args:
@@ -113,6 +116,7 @@ class InteratomicPotential(nn.Module):
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
         )
+        self._initialize_prediction_heads(num_prediction_heads)
         if use_zbl:
             self.zbl = ZBLEnergy(trainable=zbl_trainable)
         else:
@@ -128,6 +132,7 @@ class InteratomicPotential(nn.Module):
         batch: Tensor = None,
         lammps_natoms: Tuple[int, int] = (0, 0),
         lammps_class: Optional[Any] = None,
+        prediction_head: Tensor | int | None = None,
     ) -> tuple[Tensor, Tensor]:
         """
         Args:
@@ -142,6 +147,8 @@ class InteratomicPotential(nn.Module):
                 If None, inferred from num_atoms.
             lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
             lammps_class: The LAMMPS MLIAP Python object.
+            prediction_head: Prediction-head index per configuration. ``None`` selects
+                head 0 for every configuration.
 
         Returns:
             energy: Total energy per configuration. Shape (n_configs,).
@@ -167,8 +174,13 @@ class InteratomicPotential(nn.Module):
             lammps_class, lammps_natoms, atom_type, num_atoms, atomic_number, batch
         )
 
-        energy, e_atom = self.readout(
-            all_scalar_feats, atom_type, atomic_number, num_atoms, batch
+        energy, e_atom = self._apply_prediction_head(
+            all_scalar_feats,
+            atom_type,
+            atomic_number,
+            num_atoms,
+            batch,
+            prediction_head,
         )
 
         if self.zbl is not None:
@@ -187,7 +199,7 @@ class InteratomicPotential(nn.Module):
         return energy, e_atom
 
 
-class InteratomicPotentialMagnetic(nn.Module):
+class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
     """
     Interatomic potential with time-reversal symmetry (z2_sym_mode="time_reversal").
 
@@ -245,6 +257,8 @@ class InteratomicPotentialMagnetic(nn.Module):
         # zbl
         use_zbl: bool = False,
         zbl_trainable: bool = True,
+        # optional multi-dataset output heads
+        num_prediction_heads: int = 1,
     ):
         """
         Args:
@@ -312,6 +326,7 @@ class InteratomicPotentialMagnetic(nn.Module):
             m_cut=m_cut,
             m_one_body_degree=atomic_energy_shift_basis_degree,
         )
+        self._initialize_prediction_heads(num_prediction_heads)
 
         if use_zbl:
             self.zbl = ZBLEnergy(trainable=zbl_trainable)
@@ -329,6 +344,7 @@ class InteratomicPotentialMagnetic(nn.Module):
         batch: Tensor = None,
         lammps_natoms: Tuple[int, int] = (0, 0),
         lammps_class: Optional[Any] = None,
+        prediction_head: Tensor | int | None = None,
     ) -> tuple[Tensor, Tensor]:
         """
         Args:
@@ -341,6 +357,8 @@ class InteratomicPotentialMagnetic(nn.Module):
             batch: Configuration index of each atom. Shape (n_atoms,).
             lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
             lammps_class: The LAMMPS MLIAP Python object.
+            prediction_head: Prediction-head index per configuration. ``None`` selects
+                head 0 for every configuration.
 
         Returns:
             energy: Total energy per configuration. Shape (n_configs,).
@@ -374,12 +392,13 @@ class InteratomicPotentialMagnetic(nn.Module):
             magmom=magmom,
         )
 
-        energy, e_atom = self.readout(
+        energy, e_atom = self._apply_prediction_head(
             all_scalar_feats,
             atom_type,
             atomic_number,
             num_atoms,
             batch,
+            prediction_head,
             magmom_magnitude=magmom.norm(dim=-1),
         )
 
@@ -399,7 +418,7 @@ class InteratomicPotentialMagnetic(nn.Module):
         return energy, e_atom
 
 
-class InteratomicPotentialCollinear(nn.Module):
+class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
     """
     Interatomic potential for collinear magnetic systems (z2_sym_mode="collinear").
 
@@ -456,6 +475,8 @@ class InteratomicPotentialCollinear(nn.Module):
         # zbl
         use_zbl: bool = False,
         zbl_trainable: bool = True,
+        # optional multi-dataset output heads
+        num_prediction_heads: int = 1,
     ):
         """
         Args:
@@ -528,6 +549,7 @@ class InteratomicPotentialCollinear(nn.Module):
             m_one_body_degree=atomic_energy_shift_basis_degree,
             m_one_body_squared=True,
         )
+        self._initialize_prediction_heads(num_prediction_heads)
 
         if use_zbl:
             self.zbl = ZBLEnergy(trainable=zbl_trainable)
@@ -545,6 +567,7 @@ class InteratomicPotentialCollinear(nn.Module):
         batch: Tensor = None,
         lammps_natoms: Tuple[int, int] = (0, 0),
         lammps_class: Optional[Any] = None,
+        prediction_head: Tensor | int | None = None,
     ) -> tuple[Tensor, Tensor]:
         """
         Args:
@@ -557,6 +580,8 @@ class InteratomicPotentialCollinear(nn.Module):
             batch: Configuration index of each atom. Shape (n_atoms,).
             lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
             lammps_class: The LAMMPS MLIAP Python object.
+            prediction_head: Prediction-head index per configuration. ``None`` selects
+                head 0 for every configuration.
 
         Returns:
             energy: Total energy per configuration. Shape (n_configs,).
@@ -586,12 +611,13 @@ class InteratomicPotentialCollinear(nn.Module):
             magmom=magmom,
         )
 
-        energy, e_atom = self.readout(
+        energy, e_atom = self._apply_prediction_head(
             all_scalar_feats,
             atom_type,
             atomic_number,
             num_atoms,
             batch,
+            prediction_head,
             magmom_magnitude=magmom.abs(),
         )
 

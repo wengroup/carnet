@@ -38,7 +38,11 @@ def get_dataloader(
 
 
 def predict(
-    filename: Path, checkpoint: Path, map_location: str = "cpu", batch_size: int = 20
+    filename: Path,
+    checkpoint: Path,
+    map_location: str = "cpu",
+    batch_size: int = 20,
+    prediction_head: int = 0,
 ) -> Tensor:
     """
     Predict energy.
@@ -47,6 +51,8 @@ def predict(
         filename: Path to the file containing the structures to make predictions.
         checkpoint: Path to the checkpoint file.
         map_location: Device to load the model on and run the predictions.
+        batch_size: Number of structures per prediction batch.
+        prediction_head: Prediction head to use. Head 0 is the default target.
 
     Returns:
         energy: shape (N,), energy of each configuration
@@ -72,6 +78,9 @@ def predict(
     energy = []
     for batch in tqdm.tqdm(loader):
         batch.pos.requires_grad_(False)
+        batch.prediction_head = torch.full(
+            (batch.num_graphs,), prediction_head, dtype=torch.long
+        )
 
         batch = batch.to(model.device)
         e_pred, _, _, _ = model.forward_ema(batch)

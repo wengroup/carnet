@@ -32,6 +32,19 @@ data:
   val_batch_size: 20
   test_batch_size: 20
 
+  # Optional multi-head routing. Omit these fields for the original single-head mode.
+  # With endpoint data as the primary trainset and old data as replay, use:
+  # train_prediction_head: 0
+  # val_prediction_head: 0
+  # test_prediction_head: 0
+  # sampling:
+  #   mode: replay
+  #   replay_trainset_filename: /path/to/original_train.json
+  #   primary_samples_per_epoch: null
+  #   replay_samples_per_epoch: 456
+  #   replay_prediction_head: 1
+  #   seed: 35
+
 # Dataset-derived settings default to the checkpoint values. Magnetic cutoffs accept
 # a float, per-species dict, `auto_global`, or `auto_per_species`; `null` reuses the
 # checkpoint value. `atomic_energy_shift` accepts `auto` or a JSON file;
@@ -39,6 +52,9 @@ data:
 # (recompute from the dataset using the pretrained `magmom_polyadics_mode`); `null`
 # reuses the checkpoint value.
 model:
+  # Set to 2 to clone head 0 for the replay dataset's DFT convention.
+  # Omit it to retain the checkpoint's number of heads (one for legacy checkpoints).
+  # num_prediction_heads: 2
   m_cut: null
   magmom_scale: null
   num_average_neigh: null

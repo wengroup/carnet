@@ -98,6 +98,7 @@ def resolve_model_config(
             "num_average_neigh",
             "m_cut",
             "magmom_scale",
+            "num_prediction_heads",
         ]
         check_model_config_keys(config["model"], allowed_model_keys)
 

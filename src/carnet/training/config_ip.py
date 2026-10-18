@@ -37,6 +37,7 @@ def resolve_model_config(
             "atomic_energy_shift",
             "atomic_energy_scale",
             "num_average_neigh",
+            "num_prediction_heads",
         ]
         check_model_config_keys(config["model"], allowed_model_keys)
 

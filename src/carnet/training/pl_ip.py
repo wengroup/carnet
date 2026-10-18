@@ -208,6 +208,8 @@ class InteratomicPotentialLitModule(LightningModule):
             atomic_number=batch.atomic_number,
             batch=batch.batch,
         )
+        if hasattr(batch, "prediction_head"):
+            call_kwargs["prediction_head"] = batch.prediction_head
 
         # Magmom on atoms
         magmom = batch.y.get("magmom", None)

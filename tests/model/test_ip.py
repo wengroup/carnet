@@ -45,6 +45,42 @@ def test_InteratomicPotentialMagnetic_output_shape(batched_config_info):
     assert e_atom.shape == (n_atoms,)
 
 
+def test_InteratomicPotentialMagnetic_routes_each_graph_to_its_prediction_head(
+    batched_config_info,
+):
+    _, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = batched_config_info
+    n_atoms = int(num_atoms.sum())
+    kwargs = _make_magnetic_model_kwargs(num_atom_types)
+    kwargs.update(element_bias=True, num_prediction_heads=2)
+    model = InteratomicPotentialMagnetic(**kwargs)
+    magmom = torch.rand(n_atoms, 3)
+    head = torch.arange(len(num_atoms)) % 2
+
+    energy_base, e_atom_base = model(
+        edge_vector,
+        edge_idx,
+        atom_type,
+        num_atoms,
+        magmom,
+        prediction_head=torch.zeros_like(head),
+    )
+    with torch.no_grad():
+        model.prediction_heads[0].element_bias.add_(1.0)
+    energy, e_atom = model(
+        edge_vector,
+        edge_idx,
+        atom_type,
+        num_atoms,
+        magmom,
+        prediction_head=head,
+    )
+
+    torch.testing.assert_close(energy, energy_base + head * num_atoms)
+    torch.testing.assert_close(
+        e_atom, e_atom_base + torch.repeat_interleave(head, num_atoms)
+    )
+
+
 def test_InteratomicPotentialMagnetic_shift_degree0(batched_config_info):
     """With a degree=0 shift (per-element constant) the model runs without error."""
     _, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = batched_config_info

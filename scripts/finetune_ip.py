@@ -14,6 +14,11 @@ decides whether the readout gains per-element energy biases: ``false`` adds them
 pretrained model has none and trains them, while ``null`` and ``true`` leave the
 architecture as the checkpoint had it.
 
+For datasets with incompatible energy references, ``model.num_prediction_heads`` can
+add heads cloned from head 0 after strict checkpoint loading. Route primary, replay,
+validation, and test structures with the corresponding ``*_prediction_head`` data
+settings. All heads share the same backbone.
+
 Select the model variant and matching config file at the bottom of the file,
 mirroring ``train_ip.py``.
 """
@@ -32,12 +37,8 @@ from carnet.model.ip import InteratomicPotentialMagnetic
 # from carnet.training.config_ip_collinear import process_config, resolve_model_config
 from carnet.training.config import read_config
 from carnet.training.config_ip_magnetic import process_config, resolve_model_config
-from carnet.training.run import (
-    freeze_parameters,
-    get_dataloaders,
-    load_warm_started_model,
-    run_phase,
-)
+from carnet.training.finetune import freeze_parameters, load_warm_started_model
+from carnet.training.run import get_dataloaders, run_phase
 from carnet.utils import timer
 
 
