@@ -1,0 +1,721 @@
+"""The compact CarNet interatomic potential: the portable PyTorch reference.
+
+Same architecture as :mod:`carnet.model.ip` for ``z2_sym_mode`` ``"none"`` and
+``"parity"``, with every feature stored in compact coordinates: (L + 1)^2
+values per channel and sector instead of (3^(L+1) - 1) / 2. Only the spatial
+operations change (edge harmonics, edge TP, atom TP, rank slicing); channel
+mixing, radial networks and readout are CarNet's own modules, applied with
+compact slice sizes.
+
+Parameter names and shapes equal those of the full-array model, so a state dict
+of :class:`carnet.model.ip.InteratomicPotential` loads into
+:class:`InteratomicPotential` here unchanged. That is what the full-array
+comparison tests use.
+
+All four ``z2_sym_mode`` values are covered at backbone level: ``none``,
+``parity``, ``time_reversal`` and ``collinear``; the interatomic potential
+wraps the first two. Not covered: the LAMMPS ghost-atom exchange.
+"""
+
+import torch
+from torch import Tensor, nn
+
+from carnet.compact.harmonics import Harmonics
+from carnet.compact.magnetic import (
+    AtomicMomentCollinear,
+    AtomicMomentMagnetic,
+    AtomicMomentMagneticFirst,
+)
+from carnet.compact.operators import ExactBuffers, slice_sizes, width
+from carnet.compact.product import (
+    TensorProduct,
+    TensorProductWeighted1,
+    TensorProductWeighted2,
+)
+from carnet.model._cutoff import as_cutoff_tensor
+from carnet.model.readout import StructureScalar
+from carnet.model.zbl import ZBLEnergy
+from carnet.module.linear import (
+    SlicedLinearCombination,
+    SlicedLinearCombination2,
+    SlicedLinearMap,
+    SlicedLinearMap2,
+    SlicedLinearMap3,
+    SlicedLinearMap4,
+)
+from carnet.module.mlp import MLP
+from carnet.module.radial import ChebyshevBasis, RadialBasis
+from carnet.module.rank_defaults import (
+    get_hyper_moment_iteration_ranks,
+    resolve_atomic_moment_rank_default,
+    resolve_backbone_rank_default,
+    resolve_hyper_moment_rank_default,
+)
+from carnet.module.scatter import scatter
+
+
+class AtomicMoment(ExactBuffers):
+    """Edge TP of neighbor features with edge harmonics, summed onto atoms.
+
+    Each path has its own radial weight, all produced by one MLP.
+
+    Args:
+        F: Channels.
+        L1: Max weight of the atom features.
+        L2: Max weight of the edge harmonics.
+        L3: Output weights, as for :class:`carnet.compact.product.TensorProduct`.
+        num_average_neigh: Average neighbor count; the sum is divided by its root.
+        radial_output_dim: Width of the radial basis.
+        radial_mlp_hidden_layers: Hidden layers of the radial MLP; an int means
+            that many of width F.
+        tp_path_mode, tp_path_polar_only, level: Path selection.
+        Nz: Number of sectors, 1 or 2.
+    """
+
+    def __init__(
+        self,
+        F: int,
+        L1: int,
+        L2: int,
+        L3: int | list[int] | None,
+        num_average_neigh: float,
+        radial_output_dim: int,
+        radial_mlp_hidden_layers: list[int] | int = 2,
+        tp_path_mode: str = "lite",
+        tp_path_polar_only: bool = False,
+        level: int = None,
+        Nz: int = 1,
+    ):
+        super().__init__()
+        self.F = F
+        self.L1 = L1
+        TP = TensorProductWeighted1 if Nz == 1 else TensorProductWeighted2
+        self.tp = TP(
+            F,
+            L1,
+            L2,
+            L3,
+            path_mode=tp_path_mode,
+            path_polar_only=tp_path_polar_only,
+            level=level,
+        )
+        if isinstance(radial_mlp_hidden_layers, int):
+            radial_mlp_hidden_layers = [F] * radial_mlp_hidden_layers
+        self.num_paths = sum(len(p) for p in self.tp.paths.values())
+        self.radial_mlp = MLP(
+            in_features=radial_output_dim,
+            out_features=F * self.num_paths,
+            hidden_features=radial_mlp_hidden_layers,
+            out_activation=False,
+        )
+        self.register_exact("inv_sqrt_num_average_neigh", 1.0 / num_average_neigh**0.5)
+
+    def forward(
+        self,
+        edge_idx: Tensor,
+        atom_feats: Tensor,
+        radial_basis: Tensor,
+        harmonics: Tensor,
+    ) -> Tensor:
+        """
+        Args:
+            edge_idx: (2, E); row 0 the receiving atom, row 1 the sender.
+            atom_feats: (Na, Nz, F, W1).
+            radial_basis: (E, radial_output_dim).
+            harmonics: (E, W2).
+
+        Returns:
+            (Na, Nz, F, W3).
+        """
+        R = self.radial_mlp(radial_basis).view(-1, self.num_paths, self.F)
+        product = self.tp(atom_feats[edge_idx[1]], harmonics, R)
+        M = scatter(
+            product, edge_idx[0], reduce="sum", dim=0, dim_size=atom_feats.shape[0]
+        )
+        return M * self.inv_sqrt_num_average_neigh
+
+
+class HyperMoment(nn.Module):
+    """Atom TP: H = sum_d w_d H^d with H^1 = M and H^d = H^(d-1) (x) M.
+
+    Args:
+        F: Channels.
+        atomic_moment_max_L: Max weight of M.
+        hyper_moment_max_L: Max weight of the intermediate H^d.
+        out_max_L: Max weight of the output.
+        max_degree: Max correlation degree.
+        tp_path_mode, tp_path_polar_only, level: Path selection.
+        Nz: Number of sectors.
+        num_atom_types: Number of species, for ``species_full``.
+        weight_mode: ``species_none`` or ``species_full``, for both the path and
+            the degree weights.
+    """
+
+    def __init__(
+        self,
+        F: int,
+        atomic_moment_max_L: int,
+        hyper_moment_max_L: int | None = None,
+        out_max_L: int | None = None,
+        max_degree: int = 3,
+        tp_path_mode: str = "lite",
+        tp_path_polar_only: bool = False,
+        level: int = None,
+        Nz: int = 1,
+        num_atom_types: int | None = None,
+        weight_mode: str = "species_none",
+    ):
+        super().__init__()
+        hyper_moment_max_L, out_max_L = resolve_hyper_moment_rank_default(
+            atomic_moment_max_L, hyper_moment_max_L, out_max_L
+        )
+        self.atomic_moment_max_L = atomic_moment_max_L
+        self.out_max_L = out_max_L
+        self.max_degree = max_degree
+        self.weight_mode = weight_mode
+
+        self.tp = nn.ModuleList()
+        ranks = get_hyper_moment_iteration_ranks(
+            atomic_moment_max_L, hyper_moment_max_L, out_max_L, max_degree
+        )
+        for L1, L2, L3 in ranks:
+            self.tp.append(
+                TensorProduct(
+                    F,
+                    L1,
+                    L2,
+                    L3,
+                    Nz=Nz,
+                    path_mode=tp_path_mode,
+                    path_polar_only=tp_path_polar_only,
+                    level=level,
+                    num_atom_types=num_atom_types,
+                    path_weight_mode=weight_mode,
+                )
+            )
+
+        sizes = slice_sizes(out_max_L)
+        if max_degree <= 1:
+            self.register_buffer("linear_degree", None)
+        elif weight_mode == "species_full":
+            self.linear_degree = SlicedLinearCombination2(
+                max_degree, F, sizes, num_atom_types
+            )
+        else:
+            self.linear_degree = SlicedLinearCombination(max_degree, F, sizes)
+        self.size = width(out_max_L)
+
+    def forward(self, x: Tensor, atom_type: Tensor) -> Tensor:
+        if self.max_degree <= 1:
+            return x[..., : self.size]
+
+        out = self._degree_weight(1, atom_type) * x[..., : self.size]
+        h = x
+        for d in range(2, self.max_degree + 1):
+            h = self.tp[d - 2](h, x, atom_type)
+            out = out + self._degree_weight(d, atom_type) * h[..., : self.size]
+        return out
+
+    def _degree_weight(self, d: int, atom_type: Tensor) -> Tensor:
+        w = self.linear_degree.weights_for_index(d - 1, atom_type).transpose(-1, -2)
+        if self.weight_mode == "species_full":
+            w = w.unsqueeze(-3)  # broadcast over sectors
+        return w
+
+
+def _weight_module(mode: str, F: int, sizes: list[int], num_atom_types: int):
+    """Channel map of a species-conditioning mode, as in carnet.module.layer."""
+    if mode == "species_none":
+        return SlicedLinearMap(F, F, sizes, bias=True)
+    if mode == "species_full":
+        return SlicedLinearMap2(F, F, sizes, num_atom_types=num_atom_types, bias=True)
+    if mode == "species_scale":
+        return SlicedLinearMap3(F, F, sizes, num_atom_types=num_atom_types, bias=True)
+    if (
+        mode.startswith("species_lowrank_")
+        and mode.removeprefix("species_lowrank_").isdigit()
+    ):
+        rank = int(mode.removeprefix("species_lowrank_"))
+        return SlicedLinearMap4(
+            F, F, sizes, num_atom_types=num_atom_types, rank=rank, bias=True
+        )
+    raise ValueError(f"Unknown weight mode {mode!r}.")
+
+
+#: Number of sectors of each mode
+NZ = {"none": 1, "parity": 2, "time_reversal": 2, "collinear": 2}
+
+
+class Layer(nn.Module):
+    """One interaction layer: channel mix, edge TP, channel mix, atom TP, residual.
+
+    One class for every ``z2_sym_mode``; only the edge TP differs. Arguments are
+    those of :class:`carnet.module.layer.Layer` (and its magnetic variants).
+    """
+
+    def __init__(
+        self,
+        F: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
+        atomic_moment_max_L: int | None,
+        num_atom_types: int,
+        num_average_neigh: float,
+        radial_output_dim: int,
+        radial_mlp_hidden_layers: int | list[int] = 2,
+        out_max_L: int | None = None,
+        hyper_moment_max_L: int | None = None,
+        max_degree: int = 3,
+        tp_path_mode: str = "lite",
+        tp_path_polar_only: bool = False,
+        level: int = None,
+        use_linear_channel_input: bool = False,
+        use_linear_channel_hyper: bool = False,
+        use_linear_channel_residual: bool = True,
+        atomic_moment_weight_mode: str = "species_none",
+        residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
+        residual: bool = True,
+        z2_sym_mode: str = "none",
+        layer_index: int = 0,
+        m_radial_output_dim: int | None = None,
+        m_radial_mlp_hidden_layers: int | list[int] = 2,
+    ):
+        super().__init__()
+        if z2_sym_mode not in NZ:
+            raise ValueError(
+                f"z2_sym_mode must be one of {list(NZ)}; got {z2_sym_mode!r}"
+            )
+        Nz = NZ[z2_sym_mode]
+        self.z2_sym_mode = z2_sym_mode
+        self.feature_max_L = feature_max_L
+        self.atomic_moment_max_L = resolve_atomic_moment_rank_default(
+            feature_max_L, polyadics_max_L, atomic_moment_max_L
+        )
+        self.out_max_L = self.atomic_moment_max_L if out_max_L is None else out_max_L
+        self.residual = residual
+
+        if use_linear_channel_input:
+            self.linear_channel_input = SlicedLinearMap(
+                F, F, slice_sizes(feature_max_L), bias=True
+            )
+        else:
+            self.register_buffer("linear_channel_input", None)
+
+        am = dict(
+            F=F,
+            L1=feature_max_L,
+            L2=polyadics_max_L,
+            L3=self.atomic_moment_max_L,
+            num_average_neigh=num_average_neigh,
+            radial_output_dim=radial_output_dim,
+            radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+            tp_path_mode=tp_path_mode,
+            tp_path_polar_only=tp_path_polar_only,
+            level=level,
+        )
+        magnetic = dict(
+            m_radial_output_dim=m_radial_output_dim,
+            m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+        )
+        if z2_sym_mode in ("none", "parity"):
+            self.atomic_moment = AtomicMoment(Nz=Nz, **am)
+        elif z2_sym_mode == "collinear":
+            self.atomic_moment = AtomicMomentCollinear(**am, **magnetic)
+        elif layer_index == 0:
+            self.atomic_moment = AtomicMomentMagneticFirst(**am, **magnetic)
+        else:
+            self.atomic_moment = AtomicMomentMagnetic(**am, **magnetic)
+        self.linear_channel_atomic = _weight_module(
+            atomic_moment_weight_mode,
+            F,
+            slice_sizes(self.atomic_moment_max_L),
+            num_atom_types,
+        )
+        self.hyper_moment = HyperMoment(
+            F=F,
+            atomic_moment_max_L=self.atomic_moment_max_L,
+            out_max_L=self.out_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
+            max_degree=max_degree,
+            tp_path_mode=tp_path_mode,
+            tp_path_polar_only=tp_path_polar_only,
+            level=level,
+            Nz=Nz,
+            num_atom_types=num_atom_types,
+            weight_mode=hyper_moment_weight_mode,
+        )
+        if use_linear_channel_hyper:
+            self.linear_channel_hyper = SlicedLinearMap(
+                F, F, slice_sizes(self.out_max_L), bias=True
+            )
+        else:
+            self.register_buffer("linear_channel_hyper", None)
+
+        self.residual_size = 0
+        self.register_buffer("linear_channel_residual", None)
+        if residual:
+            min_L = min(self.out_max_L, feature_max_L)
+            self.residual_size = width(min_L)
+            if use_linear_channel_residual:
+                self.linear_channel_residual = _weight_module(
+                    residual_weight_mode, F, slice_sizes(min_L), num_atom_types
+                )
+
+    def forward(
+        self,
+        edge_idx: Tensor,
+        atom_type: Tensor,
+        atom_feats: Tensor,
+        radial_basis: Tensor,
+        harmonics: Tensor,
+        magnetic: dict[str, Tensor] | None = None,
+    ) -> Tensor:
+        """
+        Args:
+            edge_idx: (2, E).
+            atom_type: (Na,).
+            atom_feats: (Na, Nz, F, W_in).
+            radial_basis: (E, radial_output_dim).
+            harmonics: (E, W_h).
+            magnetic: Per-atom magnetic inputs of the magnetic modes:
+                ``magmom_harmonics`` (Na, W_h) and ``magmom_radial`` for
+                ``time_reversal``; ``magmom_radial`` and ``magmom_scaled``
+                (Na,) for ``collinear``.
+
+        Returns:
+            (Na, Nz, F, W_out).
+        """
+        x = atom_feats
+        if self.linear_channel_input is not None:
+            x = self.linear_channel_input(x)
+        am = self.atomic_moment(
+            edge_idx, x, radial_basis, harmonics, **(magnetic or {})
+        )
+        am = self.linear_channel_atomic(am, atom_type)
+        hm = self.hyper_moment(am, atom_type)
+        if self.linear_channel_hyper is not None:
+            hm = self.linear_channel_hyper(hm)
+
+        if self.residual:
+            skip = atom_feats[..., : self.residual_size]
+            if self.linear_channel_residual is not None:
+                skip = self.linear_channel_residual(skip, atom_type)
+            hm = torch.cat(
+                [hm[..., : self.residual_size] + skip, hm[..., self.residual_size :]],
+                dim=-1,
+            )
+
+        return hm
+
+
+class Backbone(nn.Module):
+    """Embedding, shared edge geometry, and a stack of layers.
+
+    Arguments are those of :class:`carnet.model.backbone.Backbone`, except that the
+    ``time_reversal`` radial basis expands |m|^2 on [0, m_cut^2], as ``collinear`` does,
+    which keeps it smooth at m = 0, and that the ``separate`` direction mode (m / |m|,
+    singular at m = 0) is removed: the moment direction is m / m0 with a required
+    ``magmom_scale`` m0, one for the data set (``by_dataset``, the default) or one per
+    atomic number (``by_species``). With ``by_species``, a species whose moments are
+    zero or small (C in Fe-C) gets the floored scale 0.1 x the global RMS from
+    ``carnet.data.dataset.get_magmom_rms_per_species``, so small moments on those atoms
+    are amplified about 10x. Full-array ``time_reversal`` checkpoints do not transfer.
+
+    Attributes:
+        layer_max_L: Maximum weight of the features of each layer, for
+            :class:`carnet.compact.heads.AtomicTensor`.
+    """
+
+    def __init__(
+        self,
+        F: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
+        num_atom_types: int,
+        r_cut: Tensor,
+        num_layers: int,
+        num_average_neigh: float,
+        final_output_max_L: int = None,
+        atomic_moment_max_L: int = None,
+        hyper_moment_max_L: int = None,
+        max_degree: int = 3,
+        radial_basis_degree: int = 8,
+        radial_basis_type: str = "chebyshev",
+        radial_mlp_hidden_layers: list[int] | int = 2,
+        tp_path_mode: str = "lite",
+        tp_path_polar_only: bool = False,
+        level: int = None,
+        z2_sym_mode: str = "none",
+        use_linear_channel_input: bool = False,
+        use_linear_channel_hyper: bool = False,
+        use_linear_channel_residual: bool = True,
+        atomic_moment_weight_mode: str = "species_none",
+        residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
+        residual: bool = True,
+        m_cut: Tensor | None = None,
+        m_radial_basis_degree: int | None = None,
+        m_radial_mlp_hidden_layers: list[int] | int = 2,
+        magmom_polyadics_mode: str = "by_dataset",
+        magmom_scale: Tensor | None = None,
+        magnetic_basis_weight_mode: str = "species_none",
+    ):
+        super().__init__()
+        self.num_layers = num_layers
+        self.z2_sym_mode = z2_sym_mode
+        self.Nz = NZ[z2_sym_mode]
+        self.magmom_polyadics_mode = magmom_polyadics_mode
+        self.final_output_max_L = resolve_backbone_rank_default(
+            feature_max_L, final_output_max_L
+        )
+        # forward truncates every layer to final_output_max_L
+        inner_L = min(feature_max_L, self.final_output_max_L)
+        self.layer_max_L = [inner_L] * (num_layers - 1) + [self.final_output_max_L]
+        self.radial_module = RadialBasis(
+            radial_basis_degree, r_cut, envelope=6, basis_type=radial_basis_type
+        )
+        self.atom_embedding = nn.Embedding(num_atom_types, F)
+        self.harmonics = Harmonics(polyadics_max_L)
+
+        m_radial_output_dim = None
+        if z2_sym_mode == "time_reversal":
+            if magmom_polyadics_mode not in ("by_dataset", "by_species"):
+                raise ValueError(
+                    "magmom_polyadics_mode must be 'by_dataset' or 'by_species' (the "
+                    "'separate' mode, singular at m = 0, is removed); got "
+                    f"{magmom_polyadics_mode!r}"
+                )
+            if magmom_scale is None:
+                raise ValueError(
+                    "time_reversal needs magmom_scale: the moment scale m0, one value "
+                    "for 'by_dataset' or one per atomic number for 'by_species'"
+                )
+            self.register_buffer("magmom_scale", magmom_scale, persistent=False)
+            # basis of m^2 on [0, m_cut^2], as in collinear: smooth at m = 0
+            self.magmom_radial_module = ChebyshevBasis(
+                degree=8 if m_radial_basis_degree is None else m_radial_basis_degree,
+                r_max=m_cut**2,
+            )
+            m_radial_output_dim = self.magmom_radial_module.output_dim
+        elif z2_sym_mode == "collinear":
+            # time-even basis of m^2 on [0, m_cut^2], time-odd carrier m / m0
+            degree = 2 if m_radial_basis_degree is None else m_radial_basis_degree
+            self.magmom_radial_module = ChebyshevBasis(degree=degree, r_max=m_cut**2)
+            if magnetic_basis_weight_mode == "species_scale":
+                self.magmom_radial_species_scale = nn.Parameter(
+                    torch.ones(num_atom_types, degree + 1)
+                )
+            elif magnetic_basis_weight_mode == "species_none":
+                self.register_parameter("magmom_radial_species_scale", None)
+            else:
+                raise ValueError(
+                    "magnetic_basis_weight_mode must be 'species_none' or "
+                    f"'species_scale'; got {magnetic_basis_weight_mode!r}"
+                )
+            scale = torch.as_tensor(1.0 if magmom_scale is None else magmom_scale)
+            self.register_buffer("magmom_scale", scale, persistent=False)
+            m_radial_output_dim = self.magmom_radial_module.output_dim
+
+        self.layers = nn.ModuleList()
+        for i in range(num_layers):
+            last = i == num_layers - 1
+            self.layers.append(
+                Layer(
+                    F=F,
+                    feature_max_L=0 if i == 0 else feature_max_L,
+                    polyadics_max_L=polyadics_max_L,
+                    atomic_moment_max_L=atomic_moment_max_L,
+                    num_atom_types=num_atom_types,
+                    num_average_neigh=num_average_neigh,
+                    radial_output_dim=self.radial_module.output_dim,
+                    radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+                    out_max_L=self.final_output_max_L if last else feature_max_L,
+                    hyper_moment_max_L=hyper_moment_max_L,
+                    max_degree=max_degree,
+                    tp_path_mode=tp_path_mode,
+                    tp_path_polar_only=tp_path_polar_only,
+                    level=level,
+                    use_linear_channel_input=use_linear_channel_input,
+                    use_linear_channel_hyper=use_linear_channel_hyper,
+                    use_linear_channel_residual=use_linear_channel_residual,
+                    atomic_moment_weight_mode=atomic_moment_weight_mode,
+                    residual_weight_mode=residual_weight_mode,
+                    hyper_moment_weight_mode=hyper_moment_weight_mode,
+                    residual=residual,
+                    z2_sym_mode=z2_sym_mode,
+                    layer_index=i,
+                    m_radial_output_dim=m_radial_output_dim,
+                    m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+                )
+            )
+
+    def forward(
+        self,
+        edge_vector: Tensor,
+        edge_idx: Tensor,
+        atom_type: Tensor,
+        return_all: bool = False,
+        scalar_only: bool = False,
+        magmom: Tensor | None = None,
+        atomic_number: Tensor | None = None,
+    ) -> list[Tensor]:
+        """
+        Args:
+            magmom: Magnetic moments, (Na, 3) for ``time_reversal`` and (Na,)
+                for ``collinear``.
+            atomic_number: (Na,), for per-species magnetic cutoffs and scales.
+
+        Returns:
+            Features of every layer (``return_all``) or the last, each
+            (Na, Nz, F, W) with W = (final_output_max_L + 1)^2, or 1 if
+            ``scalar_only``.
+        """
+        x = self.atom_embedding(atom_type)[:, None, :, None]  # (Na, 1, F, 1)
+        if self.Nz == 2:
+            x = torch.cat([x, torch.zeros_like(x)], dim=1)
+
+        n = nn.functional.normalize(edge_vector, p=2.0, dim=-1)
+        harmonics = self.harmonics(n)
+        radial = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
+        magnetic = self._magnetic(magmom, atom_type, atomic_number)
+
+        out = []
+        size = 1 if scalar_only else width(self.final_output_max_L)
+        for i, layer in enumerate(self.layers):
+            x = layer(edge_idx, atom_type, x, radial, harmonics, magnetic)
+            if return_all or i == self.num_layers - 1:
+                out.append(x[..., :size])
+        return out
+
+    def _magnetic(self, magmom, atom_type, atomic_number) -> dict[str, Tensor] | None:
+        if self.z2_sym_mode == "collinear":
+            radial = self.magmom_radial_module(magmom**2, idx=atomic_number)
+            if self.magmom_radial_species_scale is not None:
+                radial = radial * self.magmom_radial_species_scale[atom_type]
+            scale = self.magmom_scale
+            if scale.ndim > 0:
+                if atomic_number is None:
+                    raise ValueError("a per-species magmom_scale needs atomic_number")
+                scale = scale[atomic_number]
+            return dict(magmom_radial=radial, magmom_scaled=magmom / scale)
+        if self.z2_sym_mode != "time_reversal":
+            return None
+        # m / m0 is polynomial in m, so the harmonics are smooth at m = 0
+        if self.magmom_polyadics_mode == "by_dataset":
+            direction = magmom / self.magmom_scale
+        else:
+            direction = magmom / self.magmom_scale[atomic_number].unsqueeze(-1)
+        return dict(
+            magmom_harmonics=self.harmonics(direction),
+            magmom_radial=self.magmom_radial_module(
+                (magmom * magmom).sum(dim=-1), idx=atomic_number
+            ),
+        )
+
+
+class InteratomicPotential(nn.Module):
+    """Energy model on the compact backbone.
+
+    Arguments are those of :class:`carnet.model.ip.InteratomicPotential`.
+    """
+
+    def __init__(
+        self,
+        F: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
+        num_atom_types: int,
+        r_cut: float,
+        num_layers: int,
+        num_average_neigh: float,
+        atomic_moment_max_L: int | None = None,
+        hyper_moment_max_L: int | None = None,
+        max_degree: int = 3,
+        radial_basis_degree: int = 8,
+        radial_basis_type: str = "chebyshev",
+        radial_mlp_hidden_layers: list[int] | int = 2,
+        tp_path_mode: str = "full",
+        tp_path_polar_only: bool = False,
+        level: int = None,
+        use_linear_channel_input: bool = False,
+        use_linear_channel_hyper: bool = False,
+        use_linear_channel_residual: bool = True,
+        atomic_moment_weight_mode: str = "species_none",
+        residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
+        residual: bool = True,
+        output_mlp_hidden_layers: list[int] | int = 2,
+        atomic_energy_shift: Tensor = None,
+        atomic_energy_scale: Tensor = None,
+        element_bias: bool = True,
+        use_zbl: bool = False,
+        zbl_trainable: bool = True,
+        z2_sym_mode: str = "none",
+    ):
+        super().__init__()
+        self.backbone = Backbone(
+            F=F,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
+            num_atom_types=num_atom_types,
+            r_cut=as_cutoff_tensor(r_cut, "r_cut"),
+            num_layers=num_layers,
+            num_average_neigh=num_average_neigh,
+            final_output_max_L=0,
+            atomic_moment_max_L=atomic_moment_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
+            max_degree=max_degree,
+            radial_basis_degree=radial_basis_degree,
+            radial_basis_type=radial_basis_type,
+            radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+            tp_path_mode=tp_path_mode,
+            tp_path_polar_only=tp_path_polar_only,
+            level=level,
+            z2_sym_mode=z2_sym_mode,
+            use_linear_channel_input=use_linear_channel_input,
+            use_linear_channel_hyper=use_linear_channel_hyper,
+            use_linear_channel_residual=use_linear_channel_residual,
+            atomic_moment_weight_mode=atomic_moment_weight_mode,
+            residual_weight_mode=residual_weight_mode,
+            hyper_moment_weight_mode=hyper_moment_weight_mode,
+            residual=residual,
+        )
+        self.readout = StructureScalar(
+            num_layers=num_layers,
+            in_features=F,
+            hidden_features=output_mlp_hidden_layers,
+            num_atom_types=num_atom_types,
+            atomic_shift=atomic_energy_shift,
+            atomic_scale=atomic_energy_scale,
+            element_bias=element_bias,
+        )
+        if use_zbl:
+            self.zbl = ZBLEnergy(trainable=zbl_trainable)
+        else:
+            self.register_buffer("zbl", None)
+
+    def forward(
+        self,
+        edge_vector: Tensor,
+        edge_idx: Tensor,
+        atom_type: Tensor,
+        num_atoms: Tensor,
+        atomic_number: Tensor = None,
+        batch: Tensor = None,
+    ) -> tuple[Tensor, Tensor]:
+        """
+        Returns:
+            Energy per configuration (n_configs,) and per atom (n_atoms,).
+        """
+        feats = self.backbone(
+            edge_vector, edge_idx, atom_type, return_all=True, scalar_only=True
+        )
+        energy, e_atom = self.readout(feats, atom_type, atomic_number, num_atoms, batch)
+        if self.zbl is not None:
+            zbl_conf, zbl_atom = self.zbl.get_energy(
+                edge_vector, edge_idx, atomic_number, (0, 0), None, batch, num_atoms
+            )
+            energy = energy + zbl_conf
+            e_atom = e_atom + zbl_atom
+        return energy, e_atom

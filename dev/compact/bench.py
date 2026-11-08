@@ -1,0 +1,526 @@
+"""Shared benchmark and check harness for the compact model.
+
+One place defines the workloads, how a step is timed and what is recorded, so
+every later backend (compiled PyTorch, fused kernels) is measured the same way.
+
+Workloads
+    ``model``: production MatPES settings (F=128, L=2 or 3, 2 or 3 layers,
+    max_degree 3, full polar paths, Chebyshev 8, r_cut 6 A, radial and output
+    MLPs 128x128, ZBL on).
+    ``system``: rocksalt NaCl supercells of 8, 1000, 4096 or 8000 atoms
+    (32 neighbors per atom at 6 A), or a batch of jittered small cells.
+
+Steps
+    ``energy``: forward under ``no_grad``.
+    ``forces``: energy and dE/dpos, as in MD.
+    ``train``: energy, forces and stress with ``create_graph``, a loss on all
+    three, its backward and an AdamW step.
+
+Measurement
+    Warm-up steps are run first and reported separately; the first warm-up
+    includes compilation when ``--compile`` is set. Each timed step is bracketed
+    by device synchronization. Peak memory is
+    ``torch.cuda.max_memory_allocated`` over the timed steps, after
+    ``reset_peak_memory_stats``, and reported both in total and above the memory
+    allocated before the first timed step (model, optimizer and inputs). CPU runs
+    report no peak memory.
+
+Records
+    Each JSON record identifies what ran without relying on a commit: for carnet
+    and natto the git HEAD, branch, dirty flag and a hash of the uncommitted
+    changes, with the complete model configuration, the system and the measurement
+    settings. A step that fails is recorded with its error, or as ``unsupported``
+    with a ``reason`` if it cannot run by design (``train`` under ``--compile``).
+
+Exit status
+    Every record is written first. The process then exits with 1 if any requested
+    step failed, out of memory included, or ``--check`` exceeded a tolerance, and
+    with 0 otherwise. An ``unsupported`` step is not a failure.
+
+Usage::
+
+    python dev/compact/bench.py --model compact --L 2 --layers 2 \
+        --system nacl:1000 --steps energy,forces,train --device cuda --compile \
+        --out results.jsonl
+
+    python dev/compact/bench.py --check --L 2 --layers 2 --system nacl:8
+
+``--check`` compares the compact model with CarNet's full-array model on the
+workload, with shared parameters, and prints the largest relative differences
+of energy, forces, stress and force-loss parameter gradients.
+"""
+
+import argparse
+import hashlib
+import inspect
+import json
+import os
+import platform
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+
+#: Agreement required by ``--check`` and the tests, relative to the largest entry
+TOLERANCES = {"float64": 1e-12, "float32": 1e-4}
+
+SYSTEMS = {"nacl:8": 1, "nacl:1000": 5, "nacl:4096": 8, "nacl:8000": 10}
+LATTICE_A = 5.64
+JITTER = 0.05
+
+
+def model_config(L: int, layers: int, F: int = 128, z2_sym_mode: str = "none") -> dict:
+    """Production MatPES settings at weight L and the given depth."""
+    return dict(
+        F=F,
+        feature_max_L=L,
+        polyadics_max_L=L,
+        num_atom_types=89,
+        r_cut=6.0,
+        num_layers=layers,
+        num_average_neigh=32.0,
+        max_degree=3,
+        radial_basis_degree=8,
+        radial_basis_type="chebyshev",
+        radial_mlp_hidden_layers=[F, F],
+        tp_path_mode="full",
+        tp_path_polar_only=True,
+        output_mlp_hidden_layers=[F, F],
+        use_zbl=True,
+        z2_sym_mode=z2_sym_mode,
+    )
+
+
+def model_class(kind: str) -> type:
+    if kind == "compact":
+        from carnet.compact.model import InteratomicPotential
+    elif kind == "full":
+        from carnet.model.ip import InteratomicPotential
+    else:
+        raise ValueError(f"model must be 'compact' or 'full', got {kind!r}")
+    return InteratomicPotential
+
+
+def build_model(kind: str, config: dict) -> torch.nn.Module:
+    return model_class(kind)(**config)
+
+
+def resolved_config(kind: str, config: dict) -> dict:
+    """The configuration with every default of the model filled in."""
+    parameters = inspect.signature(model_class(kind)).parameters.values()
+    defaults = {
+        p.name: p.default
+        for p in parameters
+        if p.default is not inspect.Parameter.empty
+    }
+    return {**defaults, **config}
+
+
+def build_system(name: str, r_cut: float = 6.0, seed: int = 0) -> dict:
+    """A periodic system with its neighbor list, as tensors.
+
+    ``nacl:N``: rocksalt NaCl, a = 5.64 A, a cubic supercell of N atoms, with
+    positions jittered by 0.05 A so no symmetry makes terms vanish.
+    """
+    from ase.build import bulk
+    from matscipy.neighbours import neighbour_list
+
+    if name not in SYSTEMS:
+        raise ValueError(f"system must be one of {sorted(SYSTEMS)}")
+    rep = SYSTEMS[name]
+    atoms = bulk("NaCl", "rocksalt", a=LATTICE_A, cubic=True).repeat((rep, rep, rep))
+    rng = np.random.default_rng(seed)
+    atoms.positions += rng.normal(scale=JITTER, size=atoms.positions.shape)
+    i, j, S = neighbour_list("ijS", atoms, r_cut)
+    numbers = atoms.get_atomic_numbers()
+    return dict(
+        pos=torch.as_tensor(atoms.positions),
+        cell=torch.as_tensor(np.asarray(atoms.cell)),
+        edge_idx=torch.as_tensor(np.stack([i, j]), dtype=torch.long),
+        shifts=torch.as_tensor(S, dtype=torch.float64),
+        atom_type=torch.as_tensor(numbers - 1, dtype=torch.long),
+        atomic_number=torch.as_tensor(numbers, dtype=torch.long),
+        num_atoms=torch.tensor([len(atoms)]),
+    )
+
+
+def evaluate(model, system: dict, create_graph: bool, with_stress: bool = True):
+    """Energy, forces and stress through a symmetric strain."""
+    pos = system["pos"].detach().clone().requires_grad_(True)
+    cell = system["cell"]
+    strain = torch.zeros(3, 3, dtype=pos.dtype, device=pos.device, requires_grad=True)
+    eps = 0.5 * (strain + strain.T)
+    pos_s = pos + pos @ eps
+    cell_s = cell + cell @ eps
+    idx = system["edge_idx"]
+    vec = pos_s[idx[1]] + system["shifts"] @ cell_s - pos_s[idx[0]]
+    energy, _ = model(
+        vec, idx, system["atom_type"], system["num_atoms"], system["atomic_number"]
+    )
+    inputs = [pos, strain] if with_stress else [pos]
+    grads = torch.autograd.grad(energy.sum(), inputs, create_graph=create_graph)
+    forces = -grads[0]
+    stress = grads[1] / torch.linalg.det(cell).abs() if with_stress else None
+    return energy, forces, stress
+
+
+def make_step(model, system: dict, step: str, optimizer=None):
+    if step == "energy":
+
+        def run():
+            with torch.no_grad():
+                idx = system["edge_idx"]
+                pos = system["pos"]
+                vec = pos[idx[1]] + system["shifts"] @ system["cell"] - pos[idx[0]]
+                return model(
+                    vec,
+                    idx,
+                    system["atom_type"],
+                    system["num_atoms"],
+                    system["atomic_number"],
+                )[0]
+
+    elif step == "forces":
+
+        def run():
+            return evaluate(model, system, create_graph=False, with_stress=False)[1]
+
+    elif step == "train":
+
+        def run():
+            optimizer.zero_grad(set_to_none=True)
+            e, f, s = evaluate(model, system, create_graph=True)
+            loss = e.pow(2).mean() + f.pow(2).mean() + s.pow(2).mean()
+            loss.backward()
+            optimizer.step()
+            return loss.detach()
+
+    else:
+        raise ValueError(f"unknown step {step!r}")
+    return run
+
+
+def sync(device: torch.device):
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+    elif device.type == "mps":
+        torch.mps.synchronize()
+
+
+def time_step(run, device, warmup: int, repeats: int) -> dict:
+    warm = []
+    for _ in range(warmup):
+        sync(device)
+        t = time.perf_counter()
+        run()
+        sync(device)
+        warm.append(time.perf_counter() - t)
+
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+        base = torch.cuda.memory_allocated(device)
+    times = []
+    for _ in range(repeats):
+        sync(device)
+        t = time.perf_counter()
+        run()
+        sync(device)
+        times.append(time.perf_counter() - t)
+
+    out = dict(
+        warmup_ms=[1e3 * t for t in warm],
+        median_ms=1e3 * statistics.median(times),
+        q1_ms=1e3 * np.percentile(times, 25),
+        q3_ms=1e3 * np.percentile(times, 75),
+        min_ms=1e3 * min(times),
+        repeats=repeats,
+    )
+    if device.type == "cuda":
+        peak = torch.cuda.max_memory_allocated(device)
+        out.update(peak_mib=peak / 2**20, peak_above_base_mib=(peak - base) / 2**20)
+    return out
+
+
+def source_state(path: Path) -> dict:
+    """The code under a directory, committed or not.
+
+    Args:
+        path: The directory, usually of a package.
+
+    Returns:
+        ``path``, git ``head`` and ``branch``, whether the tree under ``path`` is
+        ``dirty``, and ``diff_sha256``, a hash of its uncommitted changes (tracked
+        and untracked, ignored files excluded), which is equal for two trees only
+        if those changes are. The git entries are None outside a git repository.
+    """
+
+    def git(*args: str) -> bytes:
+        return subprocess.run(
+            ["git", "-C", str(path), *args], capture_output=True, check=True
+        ).stdout
+
+    state = dict(path=str(path), head=None, branch=None, dirty=None, diff_sha256=None)
+    try:
+        head = git("rev-parse", "HEAD").decode().strip()
+        branch = git("rev-parse", "--abbrev-ref", "HEAD").decode().strip()
+        diff = git("diff", "HEAD", "--binary", "--no-ext-diff", "--", ".")
+        others = git("ls-files", "--others", "--exclude-standard", "-z", "--", ".")
+    except (OSError, subprocess.CalledProcessError):
+        return state
+
+    untracked = sorted(name for name in others.split(b"\0") if name)
+    digest = hashlib.sha256(diff)
+    for name in untracked:
+        digest.update(name + b"\0")
+        digest.update((path / name.decode()).read_bytes())
+
+    return dict(
+        path=str(path),
+        head=head,
+        branch=branch,
+        dirty=bool(diff or untracked),
+        diff_sha256=digest.hexdigest(),
+    )
+
+
+def environment(device: torch.device) -> dict:
+    import natto
+
+    import carnet
+
+    def package(module) -> dict:
+        return dict(
+            version=getattr(module, "__version__", None),
+            **source_state(Path(module.__file__).parent),
+        )
+
+    env = dict(
+        carnet=package(carnet),
+        natto=package(natto),
+        torch=torch.__version__,
+        python=platform.python_version(),
+        host=platform.node(),
+        platform=platform.platform(),
+        cpu=platform.processor() or platform.machine(),
+        cpu_count=os.cpu_count(),
+        device=str(device),
+    )
+    if device.type == "cuda":
+        env.update(
+            gpu=torch.cuda.get_device_name(device),
+            cuda=torch.version.cuda,
+            tf32_matmul=torch.backends.cuda.matmul.allow_tf32,
+        )
+    return env
+
+
+def measurement(args) -> dict:
+    return dict(
+        warmup=args.warmup,
+        repeats=args.repeats,
+        sync="device synchronization before and after every step",
+        threads=torch.get_num_threads(),
+        dtype=args.dtype,
+        device=args.device,
+        compile=args.compile,
+        seed=args.seed,
+    )
+
+
+def system_spec(args, r_cut: float) -> dict:
+    return dict(
+        name=args.system,
+        lattice_a=LATTICE_A,
+        jitter=JITTER,
+        r_cut=r_cut,
+        seed=args.seed,
+    )
+
+
+def benchmark(args) -> list[dict]:
+    device = torch.device(args.device)
+    dtype = getattr(torch, args.dtype)
+    torch.manual_seed(args.seed)
+    config = model_config(args.L, args.layers, args.F)
+    model = build_model(args.model, config).to(device=device, dtype=dtype)
+    system = {
+        k: (v.to(device, dtype) if v.is_floating_point() else v.to(device))
+        for k, v in build_system(args.system, config["r_cut"], args.seed).items()
+    }
+    env = environment(device)
+    runner = torch.compile(model) if args.compile else model
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
+
+    records = []
+    for step in args.steps.split(","):
+        record = dict(
+            model=args.model,
+            compile=args.compile,
+            L=args.L,
+            layers=args.layers,
+            F=args.F,
+            system=args.system,
+            atoms=int(system["num_atoms"].sum()),
+            edges=int(system["edge_idx"].shape[1]),
+            step=step,
+            dtype=args.dtype,
+            seed=args.seed,
+            config=resolved_config(args.model, config),
+            system_spec=system_spec(args, config["r_cut"]),
+            measurement=measurement(args),
+            env=env,
+        )
+        try:
+            run = make_step(runner, system, step, optimizer)
+            record.update(time_step(run, device, args.warmup, args.repeats))
+            record["status"] = "ok"
+        except torch.OutOfMemoryError:
+            record["status"] = "oom"
+        except Exception as error:
+            message = f"{type(error).__name__}: {error}"[:500]
+            if args.compile and step == "train" and "double backward" in message:
+                record["status"] = "unsupported"
+                record["reason"] = f"torch.compile has no double backward: {message}"
+            else:
+                record["status"] = f"error: {message}"
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+        records.append(record)
+        brief = ("env", "config", "system_spec", "measurement")
+        print(json.dumps({k: v for k, v in record.items() if k not in brief}))
+    return records
+
+
+def check(args) -> dict:
+    """Compact against full-array on one workload, shared parameters."""
+    device = torch.device(args.device)
+    config = model_config(args.L, args.layers, args.F)
+    result = {}
+    for dtype_name in ("float64", "float32"):
+        dtype = getattr(torch, dtype_name)
+        torch.manual_seed(args.seed)
+        full = build_model("full", config).to(device, dtype)
+        compact = build_model("compact", config).to(device, dtype)
+        compact.load_state_dict(full.state_dict(), strict=True)
+        ref64 = build_model("full", config).to(device, torch.float64)
+        ref64.load_state_dict(full.state_dict(), strict=True)
+        system = build_system(args.system, seed=args.seed)
+
+        def outputs(model, dt):
+            s = {
+                k: (v.to(device, dt) if v.is_floating_point() else v.to(device))
+                for k, v in system.items()
+            }
+            e, f, st = evaluate(model, s, create_graph=True)
+            loss = e.pow(2).mean() + f.pow(2).mean() + st.pow(2).mean()
+            names, params = zip(*sorted(model.named_parameters()))
+            g = torch.autograd.grad(loss, params, allow_unused=True)
+            g = torch.cat([x.flatten() for x in g if x is not None])
+            return [x.detach().double() for x in (e, f, st, g)]
+
+        reference = outputs(ref64, torch.float64)
+        mine = outputs(compact, dtype)
+        result[dtype_name] = {
+            name: float((a - b).abs().max() / b.abs().max())
+            for name, a, b in zip(
+                ("energy", "forces", "stress", "grad"), mine, reference
+            )
+        }
+        result[dtype_name]["pass"] = all(
+            v < TOLERANCES[dtype_name] for v in result[dtype_name].values()
+        )
+    print(json.dumps(result, indent=1))
+    return result
+
+
+def failures(records: list[dict]) -> list[str]:
+    """What failed in a run: steps that did not finish and checks out of tolerance.
+
+    Args:
+        records: The records of a run.
+
+    Returns:
+        One short description per failure, empty if the run succeeded.
+    """
+    out = []
+    for record in records:
+        if "check" in record:
+            for dtype, result in record["check"].items():
+                if not result["pass"]:
+                    out.append(f"check {dtype} out of tolerance")
+        elif record["status"] not in ("ok", "unsupported"):
+            status = record["status"].splitlines()[0]
+            out.append(f"step {record['step']}: {status}")
+
+    return out
+
+
+def main(argv=None) -> int:
+    """Run the harness and write its records.
+
+    Args:
+        argv: Command line arguments, by default those of the process.
+
+    Returns:
+        The exit status: 1 if a requested step or check failed, otherwise 0.
+    """
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--model", default="compact", choices=["compact", "full"])
+    parser.add_argument("--L", type=int, default=2)
+    parser.add_argument("--layers", type=int, default=2)
+    parser.add_argument("--F", type=int, default=128)
+    parser.add_argument("--system", default="nacl:1000", choices=sorted(SYSTEMS))
+    parser.add_argument("--steps", default="energy,forces,train")
+    parser.add_argument(
+        "--device", default="cuda" if torch.cuda.is_available() else "cpu"
+    )
+    parser.add_argument("--dtype", default="float32", choices=["float32", "float64"])
+    parser.add_argument("--compile", action="store_true")
+    parser.add_argument("--warmup", type=int, default=5)
+    parser.add_argument("--repeats", type=int, default=20)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--threads", type=int, default=None, help="CPU threads")
+    parser.add_argument("--out", type=Path, default=None, help="append JSON lines")
+    parser.add_argument("--check", action="store_true", help="compare with full array")
+    args = parser.parse_args(argv)
+    if args.threads:
+        torch.set_num_threads(args.threads)
+
+    if args.check:
+        # the full-array reference keeps the rounding of the dtype it is built in, so
+        # it must be built in float64 to be a float64 reference
+        torch.set_default_dtype(torch.float64)
+        result = check(args)
+        config = model_config(args.L, args.layers, args.F)
+        records = [
+            dict(
+                check=result,
+                config=resolved_config("compact", config),
+                system_spec=system_spec(args, config["r_cut"]),
+                measurement=measurement(args),
+                env=environment(torch.device(args.device)),
+            )
+        ]
+    else:
+        records = benchmark(args)
+    if args.out is not None:
+        with args.out.open("a") as fh:
+            for record in records:
+                # defaults that are not JSON, such as tensors, go in as strings
+                fh.write(json.dumps(record, default=str) + "\n")
+
+    failed = failures(records)
+    if failed:
+        print(f"FAILED: {'; '.join(failed)}", file=sys.stderr)
+
+        return 1
+
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

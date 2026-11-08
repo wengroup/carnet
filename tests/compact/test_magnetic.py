@@ -1,0 +1,193 @@
+"""Magnetic modes: compact backbones against CarNet's full-array backbones."""
+
+import pytest
+import torch
+
+from carnet.compact.model import Backbone
+from carnet.compact.operators import to_compact
+
+from .helpers import cluster, rotation, scramble
+
+full = pytest.importorskip("carnet.model.backbone")
+
+
+def config(L=2, **kwargs):
+    base = dict(
+        F=3,
+        feature_max_L=L,
+        polyadics_max_L=L,
+        num_atom_types=3,
+        r_cut=torch.tensor(4.0),
+        num_layers=3,
+        num_average_neigh=5.0,
+        max_degree=2,
+        tp_path_mode="full",
+        tp_path_polar_only=True,
+        use_linear_channel_input=True,
+    )
+    base.update(kwargs)
+    return base
+
+
+#: Moment scale m0 of each direction mode; per species, indexed by atomic number
+SCALES = {
+    "by_dataset": torch.tensor(1.5),
+    "by_species": torch.tensor([1.0, 1.5, 2.0, 1.2]),
+}
+
+
+def squared_radial_input(model):
+    """Give a full-array magnetic model the |m|^2 radial input of the compact model."""
+    basis = model.magmom_radial_module
+    forward = basis.forward
+    basis.forward = lambda r, idx=None: forward(r**2, idx)
+
+
+def magnetic(mode, **kwargs):
+    if mode == "time_reversal":
+        extra = dict(
+            m_cut=torch.tensor(5.0),
+            m_radial_basis_degree=4,
+            magmom_polyadics_mode="by_species",
+            magmom_scale=SCALES["by_species"],
+        )
+        a = full.BackboneMagnetic(
+            **config(**kwargs), **{**extra, "m_cut": extra["m_cut"] ** 2}
+        )
+        squared_radial_input(a)
+    else:
+        extra = dict(
+            m_cut=torch.tensor(4.0),
+            magmom_scale=torch.tensor(1.5),
+            magnetic_basis_weight_mode="species_scale",
+        )
+        a = full.BackboneCollinear(**config(**kwargs), **extra)
+    b = Backbone(**config(**kwargs), z2_sym_mode=mode, **extra)
+    scramble(a, scale=0.4)
+    b.load_state_dict(a.state_dict(), strict=True)
+    return a, b
+
+
+def inputs(mode, seed=0):
+    pos, idx = cluster(5, seed=seed)
+    g = torch.Generator().manual_seed(seed + 1)
+    shape = (5, 3) if mode == "time_reversal" else (5,)
+    magmom = 2 * torch.rand(shape, generator=g) + 0.5
+    if mode == "collinear":
+        magmom = magmom * torch.tensor([1.0, -1.0, 1.0, -1.0, -1.0])
+    types = torch.tensor([0, 1, 2, 0, 1])
+    return pos, idx, magmom, types
+
+
+def run(model, mode, pos, idx, magmom, types, compact):
+    vec = pos[idx[1]] - pos[idx[0]]
+    if compact:
+        return model(
+            vec, idx, types, return_all=True, magmom=magmom, atomic_number=types + 1
+        )
+    return model(vec, idx, types, torch.tensor([5]), magmom, types + 1, return_all=True)
+
+
+@pytest.mark.parametrize("mode", ["time_reversal", "collinear"])
+@pytest.mark.parametrize("L", [1, 2, 3])
+def test_backbone(mode, L):
+    a, b = magnetic(mode, L=L, feature_max_L=L, polyadics_max_L=L)
+    pos, idx, magmom, types = inputs(mode)
+    fa = run(a, mode, pos, idx, magmom, types, compact=False)
+    fb = run(b, mode, pos, idx, magmom, types, compact=True)
+    for x, y in zip(fa, fb):
+        torch.testing.assert_close(y, to_compact(x, L), rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("mode", ["time_reversal", "collinear"])
+def test_derivatives(mode):
+    # forces and magnetic forces of a scalar, against the full-array model
+    a, b = magnetic(mode)
+    pos, idx, magmom, types = inputs(mode, seed=2)
+    out = []
+    for model, compact in ((a, False), (b, True)):
+        p = pos.clone().requires_grad_(True)
+        m = magmom.clone().requires_grad_(True)
+        e = run(model, mode, p, idx, m, types, compact)[-1][:, 0, :, 0].pow(2).sum()
+        out.append(torch.autograd.grad(e, [p, m]))
+    for x, y in zip(*out):
+        torch.testing.assert_close(y, x, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("mode", ["time_reversal", "collinear"])
+def test_time_reversal_symmetry(mode):
+    # flipping every moment flips sector 1 and keeps sector 0; rotating positions
+    # and moments together keeps the scalars
+    _, b = magnetic(mode)
+    pos, idx, magmom, types = inputs(mode, seed=3)
+    x = run(b, mode, pos, idx, magmom, types, True)[-1]
+    flipped = run(b, mode, pos, idx, -magmom, types, True)[-1]
+    torch.testing.assert_close(flipped[:, 0, :, 0], x[:, 0, :, 0])
+    torch.testing.assert_close(flipped[:, 1, :, 0], -x[:, 1, :, 0])
+    R = rotation(4)
+    m = magmom @ R.T if mode == "time_reversal" else magmom
+    rotated = run(b, mode, pos @ R.T, idx, m, types, True)[-1]
+    torch.testing.assert_close(rotated[..., 0], x[..., 0])
+
+
+ZERO_MASK = {
+    "all_zero": [0.0, 0.0, 0.0, 0.0, 0.0],
+    "mixed": [1.0, 0.0, 1.0, 1.0, 0.0],
+    "nonzero": [1.0, 1.0, 1.0, 1.0, 1.0],
+}
+
+
+@pytest.mark.parametrize(
+    "polyadics, moments",
+    [
+        ("by_dataset", "all_zero"),
+        ("by_dataset", "mixed"),
+        ("by_dataset", "nonzero"),
+        ("by_species", "all_zero"),
+        ("by_species", "mixed"),
+        ("by_species", "nonzero"),
+    ],
+)
+def test_second_derivatives_in_moments(polyadics, moments):
+    # differentiating magnetic forces, against differences of the first derivative
+    model = Backbone(
+        **config(num_layers=2),
+        z2_sym_mode="time_reversal",
+        m_cut=torch.tensor(5.0),
+        m_radial_basis_degree=4,
+        magmom_polyadics_mode=polyadics,
+        magmom_scale=SCALES[polyadics],
+    )
+    scramble(model, scale=0.4)
+    pos, idx, magmom, types = inputs("time_reversal", seed=4)
+    magmom = magmom * torch.tensor(ZERO_MASK[moments])[:, None]
+    g = torch.Generator().manual_seed(7)
+    v = torch.randn(5, 3, generator=g, dtype=pos.dtype)
+    u = torch.randn(5, 3, generator=g, dtype=pos.dtype)
+
+    def magnetic_force(p, m, create_graph=False):
+        m = m.detach().requires_grad_(True) if not create_graph else m
+        x = run(model, "time_reversal", p, idx, m, types, True)[-1][:, 0, :, 0]
+        energy = x.pow(2).sum() + x.sum()
+        assert energy.isfinite()
+        (dE_dm,) = torch.autograd.grad(energy, m, create_graph=create_graph)
+
+        return dE_dm
+
+    p = pos.clone().requires_grad_(True)
+    m = magmom.clone().requires_grad_(True)
+    dE_dm = magnetic_force(p, m, create_graph=True)
+    d2_mm, d2_mp = torch.autograd.grad((dE_dm * v).sum(), [m, p])
+    for tensor in (dE_dm, d2_mm, d2_mp):
+        assert tensor.isfinite().all()
+    assert d2_mm.abs().max() > 0
+
+    h = 1e-5
+    mm = (magnetic_force(pos, magmom + h * v) - magnetic_force(pos, magmom - h * v)) / (
+        2 * h
+    )
+    torch.testing.assert_close(d2_mm, mm, rtol=1e-6, atol=1e-8)
+    mp = (magnetic_force(pos + h * u, magmom) - magnetic_force(pos - h * u, magmom)) / (
+        2 * h
+    )
+    torch.testing.assert_close((d2_mp * u).sum(), (mp * v).sum(), rtol=1e-6, atol=1e-8)

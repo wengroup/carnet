@@ -1,8 +1,25 @@
+import functools
+
 import pytest
 import torch
 from natt.symmetrize import symmetrize_and_remove_trace
 
 from carnet.data.data import get_edge_vec_batch
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _cache_coupling_file():
+    # carnet.module.product reloads its coupling file for every TP it builds
+    # (about 0.7 s each); load it once per dtype in tests
+    product = pytest.importorskip("carnet.module.product")
+    base = product._TensorProductBase
+    original = base.__dict__["_get_H_tensor_and_rule"]
+    load = functools.cache(lambda cls, dtype: original.__func__(cls))
+    base._get_H_tensor_and_rule = classmethod(
+        lambda cls: load(cls, torch.get_default_dtype())
+    )
+    yield
+    base._get_H_tensor_and_rule = original
 
 
 @pytest.fixture(scope="session")

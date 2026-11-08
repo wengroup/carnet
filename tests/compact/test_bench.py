@@ -1,0 +1,139 @@
+import importlib.util
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "dev" / "compact" / "bench.py"
+_spec = importlib.util.spec_from_file_location("compact_bench", SCRIPT)
+bench = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(bench)
+
+
+def git(repo, *args):
+    subprocess.run(
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+def test_source_state(tmp_path):
+    repo = tmp_path / "repo"
+    package = repo / "pkg"
+    package.mkdir(parents=True)
+    (package / "mod.py").write_text("a = 1\n")
+    (repo / ".gitignore").write_text("*.log\n")
+    git(repo, "init", "-b", "work")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "first")
+
+    clean = bench.source_state(package)
+    assert clean["branch"] == "work"
+    assert len(clean["head"]) == 40
+    assert not clean["dirty"]
+
+    # outside the package, and ignored inside it, are not the code of the package
+    (repo / "notes.txt").write_text("x")
+    (package / "run.log").write_text("x")
+    assert bench.source_state(package) == clean
+
+    (package / "mod.py").write_text("a = 2\n")
+    one = bench.source_state(package)
+    assert one["dirty"]
+    assert one["head"] == clean["head"]
+    assert one["diff_sha256"] != clean["diff_sha256"]
+
+    (package / "mod.py").write_text("a = 3\n")
+    two = bench.source_state(package)
+    assert two["diff_sha256"] != one["diff_sha256"]
+
+    # an untracked file counts, and so does its content
+    (package / "new.py").write_text("b = 1\n")
+    three = bench.source_state(package)
+    assert three["diff_sha256"] != two["diff_sha256"]
+    (package / "new.py").write_text("b = 2\n")
+    assert bench.source_state(package)["diff_sha256"] != three["diff_sha256"]
+
+
+def test_source_state_outside_git(tmp_path):
+    state = bench.source_state(tmp_path)
+    assert state["head"] is None
+    assert state["dirty"] is None
+
+
+def test_record(tmp_path):
+    pytest.importorskip("ase")
+    pytest.importorskip("matscipy")
+    out = tmp_path / "records.jsonl"
+    status = bench.main(
+        "--system nacl:8 --F 4 --L 1 --layers 1 --steps energy --warmup 0 --repeats 1 "
+        f"--device cpu --threads 2 --out {out}".split()
+    )
+    assert status == 0
+    record = json.loads(out.read_text())
+    assert record["status"] == "ok"
+    for package in ("carnet", "natto"):
+        assert {"path", "version", "head", "branch", "dirty", "diff_sha256"} <= set(
+            record["env"][package]
+        )
+    # a default of the model that the workload does not set
+    assert record["config"]["F"] == 4
+    assert "residual" in record["config"]
+    assert record["system_spec"]["name"] == "nacl:8"
+    assert record["measurement"]["threads"] == 2
+    assert record["measurement"]["compile"] is False
+
+
+TINY = "--system nacl:8 --F 4 --L 1 --layers 1 --warmup 0 --repeats 1 --device cpu"
+
+
+def test_failed_step_exits_nonzero(tmp_path):
+    # the real process status, with the record of the failure still written
+    pytest.importorskip("ase")
+    pytest.importorskip("matscipy")
+    out = tmp_path / "records.jsonl"
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), *TINY.split()]
+        + ["--steps", "energy,bogus", "--threads", "2", "--out", str(out)],
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode != 0
+    assert "bogus" in done.stderr
+    records = [json.loads(line) for line in out.read_text().splitlines()]
+    assert records[0]["status"] == "ok"
+    assert records[1]["status"].startswith("error")
+
+
+def test_unsupported_step_is_recorded_and_passes(tmp_path, monkeypatch):
+    pytest.importorskip("ase")
+    pytest.importorskip("matscipy")
+
+    def no_double_backward():
+        raise RuntimeError("torch.compile does not support double backward")
+
+    # stands in for compile: only the classification of the outcome is under test
+    monkeypatch.setattr(bench.torch, "compile", lambda model: model)
+    monkeypatch.setattr(bench, "make_step", lambda *args: no_double_backward)
+    out = tmp_path / "records.jsonl"
+    status = bench.main(f"{TINY} --compile --steps train --out {out}".split())
+    assert status == 0
+    record = json.loads(out.read_text())
+    assert record["status"] == "unsupported"
+    assert "double backward" in record["reason"]
+
+
+@pytest.mark.parametrize("tolerance, expected", [(None, 0), (0.0, 1)])
+def test_check_status(tmp_path, monkeypatch, tolerance, expected):
+    pytest.importorskip("ase")
+    pytest.importorskip("matscipy")
+    if tolerance is not None:
+        monkeypatch.setattr(
+            bench, "TOLERANCES", {"float64": tolerance, "float32": tolerance}
+        )
+    out = tmp_path / "records.jsonl"
+    assert bench.main(f"{TINY} --check --out {out}".split()) == expected
+    assert "check" in json.loads(out.read_text())
