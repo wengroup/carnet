@@ -43,7 +43,7 @@ def squared_radial_input(model):
     basis.forward = lambda r, idx=None: forward(r**2, idx)
 
 
-def magnetic(mode, **kwargs):
+def magnetic(mode, strategies=None, **kwargs):
     if mode == "time_reversal":
         extra = dict(
             m_cut=torch.tensor(5.0),
@@ -62,7 +62,7 @@ def magnetic(mode, **kwargs):
             magnetic_basis_weight_mode="species_scale",
         )
         a = full.BackboneCollinear(**config(**kwargs), **extra)
-    b = Backbone(**config(**kwargs), z2_sym_mode=mode, **extra)
+    b = Backbone(**config(**kwargs), z2_sym_mode=mode, **extra, **(strategies or {}))
     scramble(a, scale=0.4)
     b.load_state_dict(a.state_dict(), strict=True)
     return a, b
@@ -191,3 +191,28 @@ def test_second_derivatives_in_moments(polyadics, moments):
         2 * h
     )
     torch.testing.assert_close((d2_mp * u).sum(), (mp * v).sum(), rtol=1e-6, atol=1e-8)
+
+
+@pytest.mark.parametrize(
+    "mode, edge, atom",
+    [
+        ("time_reversal", "harmonic_first", "folded"),
+        ("collinear", "edge_frame", "self_folded"),
+    ],
+)
+def test_strategies(mode, edge, atom):
+    # the magnetic edge TPs and the atom TPs under each strategy: same parameters,
+    # features, forces and magnetic forces as dense
+    _, b = magnetic(mode)
+    _, c = magnetic(mode, strategies=dict(edge_strategy=edge, atom_strategy=atom))
+    c.load_state_dict(b.state_dict(), strict=True)
+    pos, idx, magmom, types = inputs(mode, seed=2)
+    out = []
+    for model in (b, c):
+        p = pos.clone().requires_grad_(True)
+        m = magmom.clone().requires_grad_(True)
+        feats = run(model, mode, p, idx, m, types, compact=True)
+        e = feats[-1][:, 0, :, 0].pow(2).sum()
+        out.append([*feats, *torch.autograd.grad(e, [p, m])])
+    for x, y in zip(*out):
+        torch.testing.assert_close(y, x, rtol=1e-12, atol=1e-12)

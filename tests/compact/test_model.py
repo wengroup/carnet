@@ -7,9 +7,10 @@ gradient of a force loss (a double backward), in fp64 and fp32.
 
 import pytest
 import torch
+from natto.ops import ExactBuffers
 
 from carnet.compact.model import Backbone, InteratomicPotential
-from carnet.compact.operators import ExactBuffers, to_compact
+from carnet.compact.operators import to_compact
 
 from .helpers import cluster, energy_forces_stress, periodic, rotation, scramble
 
@@ -247,3 +248,36 @@ def test_finite_differences(mode):
     p = pos.clone().requires_grad_(True)
     assert torch.autograd.gradcheck(energy, (p,))
     assert torch.autograd.gradgradcheck(energy, (p,))
+
+
+#: (mode, paths, edge, atom); together they cover every strategy, both path modes
+#: and per-layer choices
+STRATEGIES = [
+    ("none", "lite", "shared", "self"),
+    ("parity", "lite", "harmonic_first", "folded"),
+    ("parity", "full", ["edge_frame", "harmonic_first"], ["self_folded", "shared"]),
+]
+
+
+@pytest.mark.parametrize("mode, paths, edge, atom", STRATEGIES)
+def test_strategies(mode, paths, edge, atom):
+    # every strategy evaluates the same model: one state dict, the same energies,
+    # forces, stresses and force-loss parameter gradients as dense
+    kwargs = config(
+        2, mode, tp_path_mode=paths, hyper_moment_weight_mode="species_full"
+    )
+    a = InteratomicPotential(r_cut=4.0, **kwargs)
+    scramble(a)
+    b = InteratomicPotential(
+        r_cut=4.0, edge_strategy=edge, atom_strategy=atom, **kwargs
+    )
+    b.load_state_dict(a.state_dict(), strict=True)
+    pos, cell, idx, shifts = periodic(5, seed=9)
+    types = torch.tensor([0, 1, 2, 0, 1])
+    ra = force_loss_grad(a, pos, cell, idx, shifts, types)
+    rb = force_loss_grad(b, pos, cell, idx, shifts, types)
+    for x, y in zip(ra[:3], rb[:3]):
+        assert relative(y, x) < RTOL64
+    for name, g in ra[3].items():
+        if g is not None:
+            assert relative(rb[3][name], g) < RTOL64, name

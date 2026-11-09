@@ -1,30 +1,29 @@
-r"""Tensor products of compact feature tensors.
+r"""Tensor products of compact feature tensors with learned path weights.
 
-The PyTorch reference for the edge TP (feature times edge harmonic, with radial
-path weights) and the atom TP (feature times feature). Each output weight l3
-gathers its paths into one zero-padded coupling block of shape
-``(Np, 2 l3 + 1, W1, W2)``, built from natto's compact couplings, and applies
-it in a single ``einsum``. The sector algebra is the one of CarNet: Nz = 2
-features carry a Z2 label (inversion or time reversal), and products route
+The edge TP (feature times edge harmonic, with radial path weights) and the atom TP
+(feature times feature). The modules here own the paths and the learned weights,
+shared or per species; each assembles the weight of every path and channel and
+hands it, with the features, to a parameter-free tensor product of
+:mod:`natto.ops`, which evaluates it by a selectable strategy (``dense`` by
+default; all give the same outputs). The sector algebra is the one of CarNet:
+Nz = 2 features carry a Z2 label (inversion or time reversal), and products route
 ``e XOR f -> d``.
 
-This is the portable mode: it is meant to be readable and exact, and to serve
-as the test oracle of the fused kernels. Parameters have the same names and
-shapes as in :mod:`carnet.module.product`, so the two are directly comparable.
+Parameters have the same names and shapes as in :mod:`carnet.module.product`, so
+the two are directly comparable.
 """
 
 import torch
+from natto.ops import AtomTP, EdgeTP
 from torch import Tensor, nn
 
-from carnet.compact.operators import ExactBufferList, coupling, rank_slice, width
 from carnet.module.linear import LinearCombination, LinearCombination2
 from carnet.module.rank_defaults import check_rank
 from carnet.module.utils import get_paths
-from carnet.utils import BufferList
 
 
 class _TensorProductBase(nn.Module):
-    """Paths and the combined compact coupling blocks, one per output weight.
+    """The paths of a TP.
 
     Args:
         F: Number of channels.
@@ -69,17 +68,9 @@ class _TensorProductBase(nn.Module):
             downward=False,
         )
 
-        W1, W2 = width(L1), width(L2)
-        blocks = []
-        for l3 in self.L3:
-            block = torch.zeros(
-                len(self.paths[l3]), 2 * l3 + 1, W1, W2, dtype=torch.float64
-            )
-            for p, (l1, l2, _) in enumerate(self.paths[l3]):
-                K = torch.tensor(coupling(l1, l2, l3), dtype=torch.float64)
-                block[p, :, rank_slice(l1), rank_slice(l2)] = K
-            blocks.append(block)
-        self.H_combined = ExactBufferList(blocks)
+    def _flat_paths(self) -> list[tuple[int, int, int]]:
+        """The paths in the order of the weights: by output weight, then as listed."""
+        return [p for l3 in self.L3 for p in self.paths[l3]]
 
 
 class TensorProduct(_TensorProductBase):
@@ -95,6 +86,8 @@ class TensorProduct(_TensorProductBase):
         Nz: Number of sectors, 1 or 2.
         num_atom_types: Number of species, for ``path_weight_mode="species_full"``.
         path_weight_mode: ``species_none`` (shared) or ``species_full``.
+        strategy: How the TP is evaluated, one of :data:`natto.ops.ATOM_STRATEGIES`.
+            ``self`` and ``self_folded`` require y to be x.
         For the other arguments, see :class:`_TensorProductBase`.
     """
 
@@ -111,6 +104,7 @@ class TensorProduct(_TensorProductBase):
         level: int = None,
         num_atom_types: int | None = None,
         path_weight_mode: str = "species_none",
+        strategy: str = "dense",
     ):
         super().__init__(F, L1, L2, L3, path_mode, path_polar_only, l2_even, level)
         if path_weight_mode not in ("species_none", "species_full"):
@@ -122,6 +116,7 @@ class TensorProduct(_TensorProductBase):
             raise ValueError("num_atom_types is required for species_full.")
         self.Nz = Nz
         self.path_weight_mode = path_weight_mode
+        self.num_atom_types = num_atom_types
 
         self.kernels = nn.ModuleList()
         for l3 in self.L3:
@@ -132,11 +127,11 @@ class TensorProduct(_TensorProductBase):
                 self.kernels.append(LinearCombination2(n, F, num_atom_types))
             else:
                 self.kernels.append(LinearCombination(n, F))
+        self.op = AtomTP(self._flat_paths(), L1, L2, self.L3, strategy, Nz)
 
-        if Nz == 2:
-            # S_z2[d, e, f] = 1 if e XOR f == d
-            S = torch.tensor([[[1.0, 0.0], [0.0, 1.0]], [[0.0, 1.0], [1.0, 0.0]]])
-            self.register_buffer("S_z2", S, persistent=False)
+    @property
+    def strategy(self) -> str:
+        return self.op.strategy
 
     def forward(self, x: Tensor, y: Tensor, atom_type: Tensor | None = None) -> Tensor:
         """
@@ -148,44 +143,42 @@ class TensorProduct(_TensorProductBase):
         Returns:
             Shape (..., Nz, F, W3), with the output weights concatenated.
         """
-        z = []
-        for idx in range(len(self.L3)):
-            H = self.H_combined[idx]  # (Np, 2 l3 + 1, W1, W2)
+        # per-species weights stay a table (T, P, F), which a strategy may fold
+        # before indexing it per atom; shared weights are (P, F)
+        species = None
+        if self.path_weight_mode == "species_full":
+            species = torch.arange(self.num_atom_types, device=x.device)
+        W = []
+        for idx, l3 in enumerate(self.L3):
             kernel = self.kernels[idx]
-            if self.Nz == 1:
-                x0, y0 = x[..., 0, :, :], y[..., 0, :, :]
-                if kernel is None:
-                    z_l3 = torch.einsum("abc, ...Fb, ...Fc -> ...Fa", H[0], x0, y0)
-                else:
-                    W = kernel.path_weight(atom_type)
-                    z_l3 = torch.einsum(
-                        "pabc, ...pF, ...Fb, ...Fc -> ...Fa", H, W, x0, y0
-                    )
-                z.append(z_l3.unsqueeze(-3))
+            n = len(self.paths[l3])
+            if kernel is None:  # Nz = 1, a single path of weight one
+                w = x.new_ones(n, self.F)
+                if species is not None:
+                    w = w.expand(len(species), n, self.F)
             else:
-                W = kernel.path_weight(atom_type)
-                # (P, F) or, per atom, (..., P, F) -> (..., e, f, p, F)
-                W = W.view(W.shape[:-2] + (2, 2, H.shape[0], W.shape[-1]))
-                z.append(
-                    torch.einsum(
-                        "def, pabc, ...efpF, ...eFb, ...fFc -> ...dFa",
-                        self.S_z2,
-                        H,
-                        W,
-                        x,
-                        y,
-                    )
-                )
-        return torch.cat(z, dim=-1)
+                w = kernel.path_weight(species)
+            if self.Nz == 2:
+                w = w.view(w.shape[:-2] + (2, 2, n, w.shape[-1]))
+            W.append(w)
+        W = torch.cat(W, dim=-2)  # (T?, P, F) or (T?, e, f, P, F)
+        index = atom_type if species is not None else None
+
+        return self.op(x, y, W, index)
 
 
-class TensorProductWeighted1(_TensorProductBase):
-    r"""Edge TP with radial path weights; the output keeps the sector of x.
+class _EdgeTensorProduct(_TensorProductBase):
+    """Paths, radial-weight slices and the learned weights of an edge TP.
 
-        z_{l3}[e] = \sum_p R_p W_p K_{l1 l2 l3}(x_{l1}[e], y_{l2})
-
-    x: (..., Nz, F, W1), y: (..., W2) with no sector axis, R: (..., P, F).
+    Args:
+        strategy: How the TP is evaluated, one of :data:`natto.ops.EDGE_STRATEGIES`.
+        For the other arguments, see :class:`_TensorProductBase`.
     """
+
+    #: Learned weights per path: one, or one per input sector
+    sector_weights = 1
+    #: Route sectors by the parity of l2, see :class:`natto.ops.EdgeTP`
+    parity = False
 
     def __init__(
         self,
@@ -197,36 +190,58 @@ class TensorProductWeighted1(_TensorProductBase):
         path_polar_only: bool = False,
         l2_even: bool = False,
         level: int = None,
+        strategy: str = "dense",
     ):
         super().__init__(F, L1, L2, L3, path_mode, path_polar_only, l2_even, level)
         self.kernels = nn.ModuleList()
         self._path_slices = []
         offset = 0
         for l3 in self.L3:
-            n = len(self.paths[l3])
-            self.kernels.append(None if n == 1 else LinearCombination(n, F))
-            self._path_slices.append(slice(offset, offset + n))
-            offset += n
+            n = self.sector_weights * len(self.paths[l3])
+            single = self.sector_weights == 1 and n == 1
+            self.kernels.append(None if single else LinearCombination(n, F))
+            self._path_slices.append(slice(offset, offset + len(self.paths[l3])))
+            offset += len(self.paths[l3])
+        self.op = EdgeTP(
+            self._flat_paths(), L1, L2, self.L3, strategy, parity=self.parity
+        )
+
+    @property
+    def strategy(self) -> str:
+        return self.op.strategy
 
     def forward(self, x: Tensor, y: Tensor, R: Tensor) -> Tensor:
-        z = []
-        for idx in range(len(self.L3)):
-            W = R[..., self._path_slices[idx], :]  # (..., Np, F)
-            if self.kernels[idx] is not None:
-                W = W * self.kernels[idx].path_weight()
-            z.append(
-                torch.einsum(
-                    "pabc, ...pF, ...eFb, ...c -> ...eFa",
-                    self.H_combined[idx],
-                    W,
-                    x,
-                    y,
-                )
-            )
-        return torch.cat(z, dim=-1)
+        """
+        Args:
+            x: Shape (..., Nz, F, W1).
+            y: Shape (..., W2), with no sector or channel axis.
+            R: Radial weights, shape (..., P, F).
+
+        Returns:
+            Shape (..., Nz', F, W3), with the output weights concatenated.
+        """
+        W = []
+        for idx, l3 in enumerate(self.L3):
+            w = R[..., None, self._path_slices[idx], :]  # (..., 1, Np, F)
+            kernel = self.kernels[idx]
+            if kernel is not None:
+                n = len(self.paths[l3])
+                w = w * kernel.path_weight().view(self.sector_weights, n, -1)
+            W.append(w)
+
+        return self.op(x, y, torch.cat(W, dim=-2))  # W (..., e, P, F)
 
 
-class TensorProductWeighted2(_TensorProductBase):
+class TensorProductWeighted1(_EdgeTensorProduct):
+    r"""Edge TP with radial path weights; the output keeps the sector of x.
+
+        z_{l3}[e] = \sum_p R_p W_p K_{l1 l2 l3}(x_{l1}[e], y_{l2})
+
+    x: (..., Nz, F, W1), y: (..., W2) with no sector axis, R: (..., P, F).
+    """
+
+
+class TensorProductWeighted2(_EdgeTensorProduct):
     r"""Edge TP with radial weights for Nz = 2 features and a sectorless y.
 
     Weight l2 of y has Z2 parity (-1)^l2, so path p routes input sector e to
@@ -235,104 +250,14 @@ class TensorProductWeighted2(_TensorProductBase):
     x: (..., 2, F, W1), y: (..., W2), R: (..., P, F).
     """
 
-    def __init__(
-        self,
-        F: int,
-        L1: int,
-        L2: int,
-        L3: int | list[int] | None,
-        path_mode: str = "full",
-        path_polar_only: bool = False,
-        l2_even: bool = False,
-        level: int = None,
-    ):
-        super().__init__(F, L1, L2, L3, path_mode, path_polar_only, l2_even, level)
-        self.kernels = nn.ModuleList()
-        self._path_slices = []
-        routes = []
-        offset = 0
-        for l3 in self.L3:
-            paths = self.paths[l3]
-            n = len(paths)
-            self.kernels.append(LinearCombination(2 * n, F))
-            self._path_slices.append(slice(offset, offset + n))
-            offset += n
-            S = torch.zeros(2, 2, n)  # S[d, e, p] = 1 if e XOR (l2 mod 2) == d
-            for p, (_, l2, _) in enumerate(paths):
-                for e in range(2):
-                    S[e ^ (l2 % 2), e, p] = 1.0
-            routes.append(S)
-        self.S_dep = BufferList(routes, persistent=False)
-
-    def forward(self, x: Tensor, y: Tensor, R: Tensor) -> Tensor:
-        z = []
-        for idx in range(len(self.L3)):
-            H = self.H_combined[idx]
-            W = R[..., self._path_slices[idx], :]
-            W_e = self.kernels[idx].path_weight().view(2, H.shape[0], -1)
-            z.append(
-                torch.einsum(
-                    "dep, pabc, ...pF, epF, ...eFb, ...c -> ...dFa",
-                    self.S_dep[idx],
-                    H,
-                    W,
-                    W_e,
-                    x,
-                    y,
-                )
-            )
-        return torch.cat(z, dim=-1)
+    sector_weights = 2
+    parity = True
 
 
-class TensorProductWeighted3(_TensorProductBase):
+class TensorProductWeighted3(_EdgeTensorProduct):
     r"""Edge TP from Nz = 1 features to Nz = 2: path p feeds sector l2 mod 2.
 
     x: (..., 1, F, W1), y: (..., W2), R: (..., P, F). Output (..., 2, F, W3).
     """
 
-    def __init__(
-        self,
-        F: int,
-        L1: int,
-        L2: int,
-        L3: int | list[int] | None,
-        path_mode: str = "full",
-        path_polar_only: bool = False,
-        l2_even: bool = False,
-        level: int = None,
-    ):
-        super().__init__(F, L1, L2, L3, path_mode, path_polar_only, l2_even, level)
-        self.kernels = nn.ModuleList()
-        self._path_slices = []
-        routes = []
-        offset = 0
-        for l3 in self.L3:
-            paths = self.paths[l3]
-            n = len(paths)
-            self.kernels.append(None if n == 1 else LinearCombination(n, F))
-            self._path_slices.append(slice(offset, offset + n))
-            offset += n
-            S = torch.zeros(2, n)  # S[f, p] = 1 if l2 mod 2 == f
-            for p, (_, l2, _) in enumerate(paths):
-                S[l2 % 2, p] = 1.0
-            routes.append(S)
-        self.S_fp = BufferList(routes, persistent=False)
-
-    def forward(self, x: Tensor, y: Tensor, R: Tensor) -> Tensor:
-        x0 = x[..., 0, :, :]
-        z = []
-        for idx in range(len(self.L3)):
-            W = R[..., self._path_slices[idx], :]
-            if self.kernels[idx] is not None:
-                W = W * self.kernels[idx].path_weight()
-            z.append(
-                torch.einsum(
-                    "fp, pabc, ...pF, ...Fb, ...c -> ...fFa",
-                    self.S_fp[idx],
-                    self.H_combined[idx],
-                    W,
-                    x0,
-                    y,
-                )
-            )
-        return torch.cat(z, dim=-1)
+    parity = True

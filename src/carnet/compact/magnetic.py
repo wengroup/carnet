@@ -10,9 +10,9 @@ oracle. The magnetic moment harmonics are labeled polar on purpose
 """
 
 import torch
+from natto.ops import ExactBuffers
 from torch import Tensor, nn
 
-from carnet.compact.operators import ExactBuffers
 from carnet.compact.product import (
     TensorProductWeighted1,
     TensorProductWeighted2,
@@ -127,6 +127,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         tp_path_mode="lite",
         tp_path_polar_only=False,
         level=None,
+        edge_strategy="dense",
     ):
         super().__init__()
         if L1 != 0:
@@ -140,6 +141,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
             path_mode=tp_path_mode,
             path_polar_only=tp_path_polar_only,
             level=level,
+            strategy=edge_strategy,
         )
         self._n_paths_pos = _paths(self.tp_pos)
         self.pos_radial_mlp = MLP(
@@ -198,6 +200,7 @@ class AtomicMomentMagnetic(ExactBuffers):
         tp_path_mode="lite",
         tp_path_polar_only=False,
         level=None,
+        edge_strategy="dense",
     ):
         super().__init__()
         self.F = F
@@ -209,6 +212,7 @@ class AtomicMomentMagnetic(ExactBuffers):
             path_mode=tp_path_mode,
             path_polar_only=tp_path_polar_only,
             level=level,
+            strategy=edge_strategy,
         )
         self._n_paths_pos = _paths(self.tp_pos)
         self.pos_radial_mlp = MLP(
@@ -303,6 +307,7 @@ class AtomicMomentCollinear(ExactBuffers):
         tp_path_mode="lite",
         tp_path_polar_only=False,
         level=None,
+        edge_strategy="dense",
     ):
         super().__init__()
         self.F = F
@@ -314,6 +319,7 @@ class AtomicMomentCollinear(ExactBuffers):
             path_mode=tp_path_mode,
             path_polar_only=tp_path_polar_only,
             level=level,
+            strategy=edge_strategy,
         )
         self._n_paths_pos = _paths(self.tp_pos)
         self.pos_radial_mlp = MLP(

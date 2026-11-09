@@ -18,15 +18,14 @@ wraps the first two. Not covered: the LAMMPS ghost-atom exchange.
 """
 
 import torch
+from natto.ops import GENERAL_STRATEGY, ExactBuffers, Harmonics, slice_sizes, width
 from torch import Tensor, nn
 
-from carnet.compact.harmonics import Harmonics
 from carnet.compact.magnetic import (
     AtomicMomentCollinear,
     AtomicMomentMagnetic,
     AtomicMomentMagneticFirst,
 )
-from carnet.compact.operators import ExactBuffers, slice_sizes, width
 from carnet.compact.product import (
     TensorProduct,
     TensorProductWeighted1,
@@ -70,6 +69,9 @@ class AtomicMoment(ExactBuffers):
             that many of width F.
         tp_path_mode, tp_path_polar_only, level: Path selection.
         Nz: Number of sectors, 1 or 2.
+        edge_strategy: How the edge TP is evaluated, one of
+            :data:`natto.ops.EDGE_STRATEGIES`; all give the same
+            outputs and derivatives.
     """
 
     def __init__(
@@ -85,6 +87,7 @@ class AtomicMoment(ExactBuffers):
         tp_path_polar_only: bool = False,
         level: int = None,
         Nz: int = 1,
+        edge_strategy: str = "dense",
     ):
         super().__init__()
         self.F = F
@@ -98,6 +101,7 @@ class AtomicMoment(ExactBuffers):
             path_mode=tp_path_mode,
             path_polar_only=tp_path_polar_only,
             level=level,
+            strategy=edge_strategy,
         )
         if isinstance(radial_mlp_hidden_layers, int):
             radial_mlp_hidden_layers = [F] * radial_mlp_hidden_layers
@@ -149,6 +153,10 @@ class HyperMoment(nn.Module):
         num_atom_types: Number of species, for ``species_full``.
         weight_mode: ``species_none`` or ``species_full``, for both the path and
             the degree weights.
+        atom_strategy: How the atom TPs are evaluated, one of
+            :data:`natto.ops.ATOM_STRATEGIES`. The self-product
+            strategies apply to the first product, M (x) M; the later products use
+            their general counterparts.
     """
 
     def __init__(
@@ -164,6 +172,7 @@ class HyperMoment(nn.Module):
         Nz: int = 1,
         num_atom_types: int | None = None,
         weight_mode: str = "species_none",
+        atom_strategy: str = "dense",
     ):
         super().__init__()
         hyper_moment_max_L, out_max_L = resolve_hyper_moment_rank_default(
@@ -178,7 +187,9 @@ class HyperMoment(nn.Module):
         ranks = get_hyper_moment_iteration_ranks(
             atomic_moment_max_L, hyper_moment_max_L, out_max_L, max_degree
         )
-        for L1, L2, L3 in ranks:
+        for d, (L1, L2, L3) in enumerate(ranks, start=2):
+            # only the first product, M (x) M, is a self-product
+            strategy = atom_strategy if d == 2 else GENERAL_STRATEGY[atom_strategy]
             self.tp.append(
                 TensorProduct(
                     F,
@@ -191,6 +202,7 @@ class HyperMoment(nn.Module):
                     level=level,
                     num_atom_types=num_atom_types,
                     path_weight_mode=weight_mode,
+                    strategy=strategy,
                 )
             )
 
@@ -223,6 +235,16 @@ class HyperMoment(nn.Module):
         return w
 
 
+def _per_layer(strategy: str | list[str], num_layers: int) -> list[str]:
+    """One strategy for every layer, or a list with one per layer."""
+    if isinstance(strategy, str):
+        return [strategy] * num_layers
+    if len(strategy) != num_layers:
+        raise ValueError(f"need {num_layers} strategies, one per layer; got {strategy}")
+
+    return list(strategy)
+
+
 def _weight_module(mode: str, F: int, sizes: list[int], num_atom_types: int):
     """Channel map of a species-conditioning mode, as in carnet.module.layer."""
     if mode == "species_none":
@@ -250,7 +272,10 @@ class Layer(nn.Module):
     """One interaction layer: channel mix, edge TP, channel mix, atom TP, residual.
 
     One class for every ``z2_sym_mode``; only the edge TP differs. Arguments are
-    those of :class:`carnet.module.layer.Layer` (and its magnetic variants).
+    those of :class:`carnet.module.layer.Layer` (and its magnetic variants), and
+    ``edge_strategy`` and ``atom_strategy``, how the edge and atom TPs are
+    evaluated (see :mod:`natto.ops`). The strategies give the same
+    outputs and derivatives and leave the parameters unchanged.
     """
 
     def __init__(
@@ -280,6 +305,8 @@ class Layer(nn.Module):
         layer_index: int = 0,
         m_radial_output_dim: int | None = None,
         m_radial_mlp_hidden_layers: int | list[int] = 2,
+        edge_strategy: str = "dense",
+        atom_strategy: str = "dense",
     ):
         super().__init__()
         if z2_sym_mode not in NZ:
@@ -313,6 +340,7 @@ class Layer(nn.Module):
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
             level=level,
+            edge_strategy=edge_strategy,
         )
         magnetic = dict(
             m_radial_output_dim=m_radial_output_dim,
@@ -344,6 +372,7 @@ class Layer(nn.Module):
             Nz=Nz,
             num_atom_types=num_atom_types,
             weight_mode=hyper_moment_weight_mode,
+            atom_strategy=atom_strategy,
         )
         if use_linear_channel_hyper:
             self.linear_channel_hyper = SlicedLinearMap(
@@ -422,6 +451,9 @@ class Backbone(nn.Module):
     ``carnet.data.dataset.get_magmom_rms_per_species``, so small moments on those atoms
     are amplified about 10x. Full-array ``time_reversal`` checkpoints do not transfer.
 
+    ``edge_strategy`` and ``atom_strategy`` choose how the TPs of every layer are
+    evaluated, or of each layer when given as a list (see :class:`Layer`).
+
     Attributes:
         layer_max_L: Maximum weight of the features of each layer, for
             :class:`carnet.compact.heads.AtomicTensor`.
@@ -460,6 +492,8 @@ class Backbone(nn.Module):
         magmom_polyadics_mode: str = "by_dataset",
         magmom_scale: Tensor | None = None,
         magnetic_basis_weight_mode: str = "species_none",
+        edge_strategy: str | list[str] = "dense",
+        atom_strategy: str | list[str] = "dense",
     ):
         super().__init__()
         self.num_layers = num_layers
@@ -517,6 +551,8 @@ class Backbone(nn.Module):
             self.register_buffer("magmom_scale", scale, persistent=False)
             m_radial_output_dim = self.magmom_radial_module.output_dim
 
+        edge_strategies = _per_layer(edge_strategy, num_layers)
+        atom_strategies = _per_layer(atom_strategy, num_layers)
         self.layers = nn.ModuleList()
         for i in range(num_layers):
             last = i == num_layers - 1
@@ -547,6 +583,8 @@ class Backbone(nn.Module):
                     layer_index=i,
                     m_radial_output_dim=m_radial_output_dim,
                     m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+                    edge_strategy=edge_strategies[i],
+                    atom_strategy=atom_strategies[i],
                 )
             )
 
@@ -617,7 +655,8 @@ class Backbone(nn.Module):
 class InteratomicPotential(nn.Module):
     """Energy model on the compact backbone.
 
-    Arguments are those of :class:`carnet.model.ip.InteratomicPotential`.
+    Arguments are those of :class:`carnet.model.ip.InteratomicPotential`, and
+    ``edge_strategy`` and ``atom_strategy`` of :class:`Backbone`.
     """
 
     def __init__(
@@ -652,6 +691,8 @@ class InteratomicPotential(nn.Module):
         use_zbl: bool = False,
         zbl_trainable: bool = True,
         z2_sym_mode: str = "none",
+        edge_strategy: str | list[str] = "dense",
+        atom_strategy: str | list[str] = "dense",
     ):
         super().__init__()
         self.backbone = Backbone(
@@ -680,6 +721,8 @@ class InteratomicPotential(nn.Module):
             residual_weight_mode=residual_weight_mode,
             hyper_moment_weight_mode=hyper_moment_weight_mode,
             residual=residual,
+            edge_strategy=edge_strategy,
+            atom_strategy=atom_strategy,
         )
         self.readout = StructureScalar(
             num_layers=num_layers,

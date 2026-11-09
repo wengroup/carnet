@@ -26,11 +26,14 @@ Measurement
     report no peak memory.
 
 Records
-    Each JSON record identifies what ran without relying on a commit: for carnet
-    and natto the git HEAD, branch, dirty flag and a hash of the uncommitted
-    changes, with the complete model configuration, the system and the measurement
+    Each JSON record identifies what ran without relying on a commit: for carnet,
+    natto and the benchmark directory the git HEAD, branch, dirty flag and a hash
+    of the uncommitted changes, with the complete model configuration, the system and the measurement
     settings. A step that fails is recorded with its error, or as ``unsupported``
     with a ``reason`` if it cannot run by design (``train`` under ``--compile``).
+    If the setup fails (the model, the system, or for compact the check of its
+    strategies against dense), every requested step is recorded with the error and
+    ``stage="setup"``. Each record is appended to the output as soon as it is done.
 
 Exit status
     Every record is written first. The process then exits with 1 if any requested
@@ -301,6 +304,8 @@ def environment(device: torch.device) -> dict:
     env = dict(
         carnet=package(carnet),
         natto=package(natto),
+        # this script: workloads, timing and memory accounting
+        benchmark=source_state(Path(__file__).resolve().parent),
         torch=torch.__version__,
         python=platform.python_version(),
         host=platform.node(),
@@ -341,39 +346,63 @@ def system_spec(args, r_cut: float) -> dict:
     )
 
 
-def benchmark(args) -> list[dict]:
+def benchmark(args, emit) -> None:
+    """Time each step; every outcome, a failed setup included, is emitted.
+
+    The model, the system and the strategy check are the setup. If any of them
+    fails, out of memory included, every requested step is recorded with the
+    failure and ``stage="setup"``. The check's dense model is released before any
+    step is timed.
+    """
     device = torch.device(args.device)
     dtype = getattr(torch, args.dtype)
     torch.manual_seed(args.seed)
-    config = model_config(args.L, args.layers, args.F)
-    model = build_model(args.model, config).to(device=device, dtype=dtype)
-    system = {
-        k: (v.to(device, dtype) if v.is_floating_point() else v.to(device))
-        for k, v in build_system(args.system, config["r_cut"], args.seed).items()
-    }
-    env = environment(device)
-    runner = torch.compile(model) if args.compile else model
-    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
-
-    records = []
-    for step in args.steps.split(","):
-        record = dict(
-            model=args.model,
-            compile=args.compile,
-            L=args.L,
-            layers=args.layers,
-            F=args.F,
-            system=args.system,
-            atoms=int(system["num_atoms"].sum()),
-            edges=int(system["edge_idx"].shape[1]),
-            step=step,
-            dtype=args.dtype,
-            seed=args.seed,
-            config=resolved_config(args.model, config),
-            system_spec=system_spec(args, config["r_cut"]),
-            measurement=measurement(args),
-            env=env,
+    if args.model == "compact":
+        config = compact_config(args)
+    else:
+        config = model_config(args.L, args.layers, args.F)
+    base = dict(
+        model=args.model,
+        compile=args.compile,
+        L=args.L,
+        layers=args.layers,
+        F=args.F,
+        system=args.system,
+        edge_strategy=config.get("edge_strategy"),
+        atom_strategy=config.get("atom_strategy"),
+        dtype=args.dtype,
+        seed=args.seed,
+        config=resolved_config(args.model, config),
+        system_spec=system_spec(args, config["r_cut"]),
+        measurement=measurement(args),
+        env=environment(device),
+    )
+    steps = args.steps.split(",")
+    try:
+        model = build_model(args.model, config).to(device=device, dtype=dtype)
+        system = {
+            k: (v.to(device, dtype) if v.is_floating_point() else v.to(device))
+            for k, v in build_system(args.system, config["r_cut"], args.seed).items()
+        }
+        base.update(
+            atoms=int(system["num_atoms"].sum()), edges=int(system["edge_idx"].shape[1])
         )
+        if args.model == "compact":
+            base["strategy_error"] = strategy_check(model, config, system)
+        runner = torch.compile(model) if args.compile else model
+        optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
+    except Exception as error:  # out of memory included
+        status = "oom" if isinstance(error, torch.OutOfMemoryError) else None
+        status = status or f"error: {type(error).__name__}: {error}"[:500]
+        for step in steps:
+            emit(dict(base, step=step, status=status, stage="setup"))
+        return
+    finally:
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+
+    for step in steps:
+        record = dict(base, step=step)
         try:
             run = make_step(runner, system, step, optimizer)
             record.update(time_step(run, device, args.warmup, args.repeats))
@@ -389,24 +418,75 @@ def benchmark(args) -> list[dict]:
                 record["status"] = f"error: {message}"
         if device.type == "cuda":
             torch.cuda.empty_cache()
-        records.append(record)
-        brief = ("env", "config", "system_spec", "measurement")
-        print(json.dumps({k: v for k, v in record.items() if k not in brief}))
-    return records
+        emit(record)
 
 
-def check(args) -> dict:
-    """Compact against full-array on one workload, shared parameters."""
+def compact_config(args) -> dict:
+    """The compact model's configuration with the requested strategies."""
+    return dict(
+        model_config(args.L, args.layers, args.F),
+        edge_strategy=strategy_arg(args.edge_strategy),
+        atom_strategy=strategy_arg(args.atom_strategy),
+    )
+
+
+def strategy_arg(value: str) -> str | list[str]:
+    """One strategy, or one per layer separated by commas."""
+    return value.split(",") if "," in value else value
+
+
+def strategy_check(model, config: dict, system: dict) -> float | None:
+    """Largest relative difference in energy and forces from the dense strategies.
+
+    The dense model gets the parameters of ``model``, so a nonzero value is the
+    round-off of the strategies in the benchmark dtype. None for dense itself.
+    """
+    if config["edge_strategy"] == "dense" and config["atom_strategy"] == "dense":
+        return None
+    dense = build_model(
+        "compact", {**config, "edge_strategy": "dense", "atom_strategy": "dense"}
+    )
+    p = next(model.parameters())
+    dense = dense.to(device=p.device, dtype=p.dtype)
+    dense.load_state_dict(model.state_dict(), strict=True)
+    errors = []
+    outs = [
+        evaluate(m, system, create_graph=False, with_stress=False)
+        for m in (dense, model)
+    ]
+    for ref, out in zip(outs[0][:2], outs[1][:2]):  # energy, forces
+        ref, out = ref.detach(), out.detach()
+        errors.append(
+            ((out - ref).abs().max() / ref.abs().max().clamp_min(1e-30)).item()
+        )
+    del dense, outs
+    if p.device.type == "cuda":
+        torch.cuda.empty_cache()
+
+    return max(errors)
+
+
+def check(args, config: dict) -> dict:
+    """Compact against full-array on one workload, shared parameters.
+
+    Args:
+        args: The command-line arguments.
+        config: The compact model's configuration, strategies included; the
+            full-array model takes the rest of it.
+
+    Returns:
+        The relative errors and whether they pass, per dtype.
+    """
     device = torch.device(args.device)
-    config = model_config(args.L, args.layers, args.F)
+    full_config = model_config(args.L, args.layers, args.F)
     result = {}
     for dtype_name in ("float64", "float32"):
         dtype = getattr(torch, dtype_name)
         torch.manual_seed(args.seed)
-        full = build_model("full", config).to(device, dtype)
+        full = build_model("full", full_config).to(device, dtype)
         compact = build_model("compact", config).to(device, dtype)
         compact.load_state_dict(full.state_dict(), strict=True)
-        ref64 = build_model("full", config).to(device, torch.float64)
+        ref64 = build_model("full", full_config).to(device, torch.float64)
         ref64.load_state_dict(full.state_dict(), strict=True)
         system = build_system(args.system, seed=args.seed)
 
@@ -476,6 +556,12 @@ def main(argv=None) -> int:
     parser.add_argument("--system", default="nacl:1000", choices=sorted(SYSTEMS))
     parser.add_argument("--steps", default="energy,forces,train")
     parser.add_argument(
+        "--edge-strategy", default="dense", help="compact only; per layer: a,b"
+    )
+    parser.add_argument(
+        "--atom-strategy", default="dense", help="compact only; per layer: a,b"
+    )
+    parser.add_argument(
         "--device", default="cuda" if torch.cuda.is_available() else "cpu"
     )
     parser.add_argument("--dtype", default="float32", choices=["float32", "float64"])
@@ -490,28 +576,42 @@ def main(argv=None) -> int:
     if args.threads:
         torch.set_num_threads(args.threads)
 
+    records = []
+
+    def emit(record: dict) -> None:
+        """Keep, print, and append to the output at once, so earlier records survive."""
+        records.append(record)
+        brief = ("env", "config", "system_spec", "measurement")
+        print(
+            json.dumps({k: v for k, v in record.items() if k not in brief}, default=str)
+        )
+        if args.out is not None:
+            with args.out.open("a") as fh:
+                # defaults that are not JSON, such as tensors, go in as strings
+                fh.write(json.dumps(record, default=str) + "\n")
+
     if args.check:
         # the full-array reference keeps the rounding of the dtype it is built in, so
         # it must be built in float64 to be a float64 reference
         torch.set_default_dtype(torch.float64)
-        result = check(args)
-        config = model_config(args.L, args.layers, args.F)
-        records = [
-            dict(
-                check=result,
-                config=resolved_config("compact", config),
-                system_spec=system_spec(args, config["r_cut"]),
-                measurement=measurement(args),
-                env=environment(torch.device(args.device)),
+        config = compact_config(args)
+        record = dict(
+            edge_strategy=config["edge_strategy"],
+            atom_strategy=config["atom_strategy"],
+            config=resolved_config("compact", config),
+            system_spec=system_spec(args, config["r_cut"]),
+            measurement=measurement(args),
+            env=environment(torch.device(args.device)),
+        )
+        try:
+            record["check"] = check(args, config)
+        except Exception as error:  # an unknown strategy included
+            record.update(
+                step="check", status=f"error: {type(error).__name__}: {error}"
             )
-        ]
+        emit(record)
     else:
-        records = benchmark(args)
-    if args.out is not None:
-        with args.out.open("a") as fh:
-            for record in records:
-                # defaults that are not JSON, such as tensors, go in as strings
-                fh.write(json.dumps(record, default=str) + "\n")
+        benchmark(args, emit)
 
     failed = failures(records)
     if failed:

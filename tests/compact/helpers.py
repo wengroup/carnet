@@ -3,8 +3,9 @@
 import math
 
 import torch
+from natto.ops import metric, rank_slice, width
 
-from carnet.compact.operators import metric, rank_slice, to_full, width
+from carnet.compact.operators import to_full
 
 
 def rotation(seed: int, proper: bool = True) -> torch.Tensor:

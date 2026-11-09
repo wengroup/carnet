@@ -22,10 +22,10 @@ import numpy as np
 import torch
 from natto import compact as natto_compact
 from natto import get_gram_matrices
+from natto.ops import ExactBuffers, metric, rank_slice, width
 from torch import Tensor, nn
 
 from carnet.compact.normalize import LayerNorm
-from carnet.compact.operators import ExactBuffers, metric, rank_slice, width
 from carnet.model.readout import _AtomicScalar
 from carnet.module.linear import LinearMap
 

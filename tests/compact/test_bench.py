@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import torch
 
 SCRIPT = Path(__file__).resolve().parents[2] / "dev" / "compact" / "bench.py"
 _spec = importlib.util.spec_from_file_location("compact_bench", SCRIPT)
@@ -79,6 +80,8 @@ def test_record(tmp_path):
         assert {"path", "version", "head", "branch", "dirty", "diff_sha256"} <= set(
             record["env"][package]
         )
+    # the benchmark script is part of what ran
+    assert record["env"]["benchmark"]["path"] == str(SCRIPT.parent)
     # a default of the model that the workload does not set
     assert record["config"]["F"] == 4
     assert "residual" in record["config"]
@@ -108,6 +111,26 @@ def test_failed_step_exits_nonzero(tmp_path):
     assert records[1]["status"].startswith("error")
 
 
+def test_failed_setup_is_recorded(tmp_path, monkeypatch):
+    # out of memory in the strategy check, which builds a second model: every step
+    # is still recorded, with the failure
+    pytest.importorskip("ase")
+    pytest.importorskip("matscipy")
+
+    def out_of_memory(*args):
+        raise torch.OutOfMemoryError("injected")
+
+    monkeypatch.setattr(bench, "strategy_check", out_of_memory)
+    out = tmp_path / "records.jsonl"
+    status = bench.main(f"{TINY} --steps energy,forces --out {out}".split())
+    records = [json.loads(line) for line in out.read_text().splitlines()]
+    assert status == 1
+    assert [(r["step"], r["status"], r["stage"]) for r in records] == [
+        ("energy", "oom", "setup"),
+        ("forces", "oom", "setup"),
+    ]
+
+
 def test_unsupported_step_is_recorded_and_passes(tmp_path, monkeypatch):
     pytest.importorskip("ase")
     pytest.importorskip("matscipy")
@@ -126,8 +149,17 @@ def test_unsupported_step_is_recorded_and_passes(tmp_path, monkeypatch):
     assert "double backward" in record["reason"]
 
 
-@pytest.mark.parametrize("tolerance, expected", [(None, 0), (0.0, 1)])
-def test_check_status(tmp_path, monkeypatch, tolerance, expected):
+@pytest.mark.parametrize(
+    "tolerance, strategies, expected",
+    [
+        # the requested strategies are the ones checked and recorded
+        (None, ("edge_frame", "shared"), 0),
+        (0.0, ("dense", "dense"), 1),
+        # an unknown strategy fails the check instead of falling back to dense
+        (None, ("bogus", "dense"), 1),
+    ],
+)
+def test_check_status(tmp_path, monkeypatch, tolerance, strategies, expected):
     pytest.importorskip("ase")
     pytest.importorskip("matscipy")
     if tolerance is not None:
@@ -135,5 +167,9 @@ def test_check_status(tmp_path, monkeypatch, tolerance, expected):
             bench, "TOLERANCES", {"float64": tolerance, "float32": tolerance}
         )
     out = tmp_path / "records.jsonl"
-    assert bench.main(f"{TINY} --check --out {out}".split()) == expected
-    assert "check" in json.loads(out.read_text())
+    edge, atom = strategies
+    argv = f"{TINY} --check --edge-strategy {edge} --atom-strategy {atom} --out {out}"
+    assert bench.main(argv.split()) == expected
+    record = json.loads(out.read_text())
+    assert (record["edge_strategy"], record["atom_strategy"]) == strategies
+    assert ("check" in record) == (edge != "bogus")

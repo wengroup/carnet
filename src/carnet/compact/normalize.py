@@ -1,9 +1,8 @@
 """Metric-correct layer normalization of compact feature tensors."""
 
 import torch
+from natto.ops import ExactBuffers, metric, rank_slice
 from torch import Tensor, nn
-
-from carnet.compact.operators import ExactBuffers, metric, rank_slice
 
 #: How the squared Frobenius norm of a weight-l block is divided:
 #: ``norm`` not at all, ``component`` by 2l + 1 (mean square per independent
