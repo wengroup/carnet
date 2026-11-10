@@ -71,7 +71,8 @@ class AtomicMoment(ExactBuffers):
         edge_strategy: How the edge TP is evaluated, one of
             :data:`natto.ops.MESSAGE_STRATEGIES`; all give the same
             outputs and derivatives.
-        backend: Where the ``fused`` strategies run, ``torch`` or ``triton``; see
+        backend: Where the ``fused`` strategies run, ``torch``, ``triton`` or
+            ``tilelang``; see
             :class:`natto.ops.EdgeTP`.
     """
 
@@ -159,7 +160,8 @@ class HyperMoment(nn.Module):
             :data:`natto.ops.ATOM_STRATEGIES`. The self-product
             strategies apply to the first product, M (x) M; the later products use
             their general counterparts.
-        backend: Where the ``fused`` strategies run, ``torch`` or ``triton``; see
+        backend: Where the ``fused`` strategies run, ``torch``, ``triton`` or
+            ``tilelang``; see
             :class:`natto.ops.EdgeTP`.
     """
 

@@ -76,6 +76,8 @@ def test_record(tmp_path):
     assert status == 0
     record = json.loads(out.read_text())
     assert record["status"] == "ok"
+    assert len(record["samples_ms"]) == 1
+    assert record["setup_ms"] > 0
     for package in ("carnet", "natto"):
         assert {"path", "version", "head", "branch", "dirty", "diff_sha256"} <= set(
             record["env"][package]
@@ -140,7 +142,7 @@ def test_unsupported_step_is_recorded_and_passes(tmp_path, monkeypatch):
 
     # stands in for compile: only the classification of the outcome is under test
     monkeypatch.setattr(bench.torch, "compile", lambda model: model)
-    monkeypatch.setattr(bench, "make_step", lambda *args: no_double_backward)
+    monkeypatch.setattr(bench, "make_step", lambda *args, **kwargs: no_double_backward)
     out = tmp_path / "records.jsonl"
     status = bench.main(f"{TINY} --compile --steps train --out {out}".split())
     assert status == 0
@@ -173,3 +175,50 @@ def test_check_status(tmp_path, monkeypatch, tolerance, strategies, expected):
     record = json.loads(out.read_text())
     assert (record["edge_strategy"], record["atom_strategy"]) == strategies
     assert ("check" in record) == (edge != "bogus")
+
+
+@pytest.mark.parametrize("error", [1.0, float("nan"), float("inf")])
+def test_strategy_disagreement_prevents_timing(tmp_path, monkeypatch, error):
+    """An incorrect candidate cannot produce successful performance records."""
+    monkeypatch.setattr(bench, "strategy_check", lambda *args: error)
+
+    def unexpected_timing(*args):
+        pytest.fail("a failed reference check must prevent timing")
+
+    monkeypatch.setattr(bench, "time_step", unexpected_timing)
+    out = tmp_path / "records.jsonl"
+    status = bench.main(f"{TINY} --steps energy,train --out {out}".split())
+    records = [json.loads(line) for line in out.read_text().splitlines()]
+    assert status == 1
+    assert len(records) == 2
+    assert all(r["stage"] == "setup" for r in records)
+    assert all("strategy agreement failed" in r["status"] for r in records)
+
+
+def test_md_step_rebuilds_neighbors(monkeypatch):
+    """The full-step workload includes moving geometry and neighbor construction."""
+    import matscipy.neighbours
+
+    system = bench.build_system("nacl:8")
+    calls = []
+    cutoffs = []
+    original = matscipy.neighbours.neighbour_list
+
+    def neighbors(*args, **kwargs):
+        calls.append(args[1].positions.copy())
+        cutoffs.append(args[2])
+
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(matscipy.neighbours, "neighbour_list", neighbors)
+
+    class PairEnergy(torch.nn.Module):
+        def forward(self, vec, *args):
+            return vec.square().sum().reshape(1), None
+
+    run = bench.make_step(PairEnergy(), system, "md", r_cut=5.0)
+    assert torch.isfinite(torch.tensor(run()))
+    assert torch.isfinite(torch.tensor(run()))
+    assert len(calls) >= 3
+    assert set(cutoffs) == {5.0}
+    assert not (calls[0] == calls[-1]).all()

@@ -88,7 +88,8 @@ class TensorProduct(_TensorProductBase):
         path_weight_mode: ``species_none`` (shared) or ``species_full``.
         strategy: How the TP is evaluated, one of :data:`natto.ops.ATOM_STRATEGIES`.
             ``self`` and ``self_folded`` require y to be x.
-        backend: Where the ``fused`` strategies run, ``torch`` or ``triton``; see
+        backend: Where the ``fused`` strategies run, ``torch``, ``triton`` or
+            ``tilelang``; see
             :class:`natto.ops.EdgeTP`.
         For the other arguments, see :class:`_TensorProductBase`.
     """
@@ -177,7 +178,8 @@ class _EdgeTensorProduct(_TensorProductBase):
         strategy: How the TP is evaluated, one of
             :data:`natto.ops.MESSAGE_STRATEGIES`, the edge strategies; ``fused``
             sums the messages onto atoms without forming them.
-        backend: Where the ``fused`` strategies run, ``torch`` or ``triton``; see
+        backend: Where the ``fused`` strategies run, ``torch``, ``triton`` or
+            ``tilelang``; see
             :class:`natto.ops.EdgeTP`.
         For the other arguments, see :class:`_TensorProductBase`.
     """

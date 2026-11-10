@@ -13,6 +13,7 @@ Workloads
 Steps
     ``energy``: forward under ``no_grad``.
     ``forces``: energy and dE/dpos, as in MD.
+    ``md``: ASE velocity-Verlet step, including neighbor rebuilding and transfers.
     ``train``: energy, forces and stress with ``create_graph``, a loss on all
     three, its backward and an AdamW step.
 
@@ -26,6 +27,7 @@ Measurement
     report no peak memory.
 
 Records
+    Each workload starts from the same initial parameters with a fresh optimizer.
     Each JSON record identifies what ran without relying on a commit: for carnet,
     natto and the benchmark directory the git HEAD, branch, dirty flag and a hash
     of the uncommitted changes, with the complete model configuration, the system and the measurement
@@ -57,6 +59,7 @@ import argparse
 import hashlib
 import inspect
 import json
+import math
 import os
 import platform
 import statistics
@@ -171,7 +174,7 @@ def evaluate(model, system: dict, create_graph: bool, with_stress: bool = True):
     return energy, forces, stress
 
 
-def make_step(model, system: dict, step: str, optimizer=None):
+def make_step(model, system: dict, step: str, optimizer=None, *, r_cut: float):
     if step == "energy":
 
         def run():
@@ -192,6 +195,9 @@ def make_step(model, system: dict, step: str, optimizer=None):
         def run():
             return evaluate(model, system, create_graph=False, with_stress=False)[1]
 
+    elif step == "md":
+        run = make_md_step(model, system, r_cut)
+
     elif step == "train":
 
         def run():
@@ -204,6 +210,75 @@ def make_step(model, system: dict, step: str, optimizer=None):
 
     else:
         raise ValueError(f"unknown step {step!r}")
+    return run
+
+
+def make_md_step(model, system: dict, r_cut: float):
+    """Build a full ASE MD step for execution-cost measurement.
+
+    Args:
+        model: Energy model on the benchmark device, with energies in eV.
+        system: Periodic single-structure tensors with positions/cell in Angstrom.
+        r_cut: Neighbor cutoff in Angstrom, matching the model configuration.
+
+    Returns:
+        Callable advancing one 0.5 fs velocity-Verlet step. Neighbor rebuilding,
+        device transfers, energy/force evaluation and integration are timed. The
+        zero initial velocities and untrained model are a synthetic workload,
+        not a physical-stability evaluation.
+    """
+    from ase import Atoms, units
+    from ase.calculators.calculator import Calculator, all_changes
+    from ase.md.verlet import VelocityVerlet
+    from matscipy.neighbours import neighbour_list
+
+    pos = system["pos"]
+    device, dtype = pos.device, pos.dtype
+    atoms = Atoms(
+        numbers=system["atomic_number"].cpu().numpy(),
+        positions=pos.detach().cpu().numpy(),
+        cell=system["cell"].detach().cpu().numpy(),
+        pbc=True,
+    )
+
+    class ModelCalculator(Calculator):
+        implemented_properties = ["energy", "forces"]
+
+        def calculate(self, atoms=None, properties=None, system_changes=all_changes):
+            super().calculate(atoms, properties, system_changes)
+            i, j, shifts = neighbour_list("ijS", self.atoms, r_cut)
+            current = {
+                **system,
+                "pos": torch.as_tensor(
+                    self.atoms.positions, device=device, dtype=dtype
+                ),
+                "cell": torch.as_tensor(
+                    np.asarray(self.atoms.cell), device=device, dtype=dtype
+                ),
+                "edge_idx": torch.as_tensor(
+                    np.stack([i, j]), device=device, dtype=torch.long
+                ),
+                "shifts": torch.as_tensor(shifts, device=device, dtype=dtype),
+            }
+            energy, forces, _ = evaluate(
+                model, current, create_graph=False, with_stress=False
+            )
+            if not torch.isfinite(energy).all() or not torch.isfinite(forces).all():
+                raise ValueError("nonfinite MD energy or forces")
+            self.results = {
+                "energy": float(energy.detach().sum().cpu()),
+                "forces": forces.detach().cpu().numpy(),
+            }
+
+    atoms.calc = ModelCalculator()
+    atoms.set_velocities(np.zeros_like(atoms.positions))
+    dynamics = VelocityVerlet(atoms, timestep=0.5 * units.fs, logfile=None)
+
+    def run():
+        dynamics.run(1)
+
+        return atoms.get_potential_energy()
+
     return run
 
 
@@ -236,6 +311,7 @@ def time_step(run, device, warmup: int, repeats: int) -> dict:
 
     out = dict(
         warmup_ms=[1e3 * t for t in warm],
+        samples_ms=[1e3 * t for t in times],
         median_ms=1e3 * statistics.median(times),
         q1_ms=1e3 * np.percentile(times, 25),
         q3_ms=1e3 * np.percentile(times, 75),
@@ -333,6 +409,14 @@ def measurement(args) -> dict:
         device=args.device,
         compile=args.compile,
         seed=args.seed,
+        neighbor_construction="rebuilt each MD force evaluation; setup only otherwise",
+        md={
+            "integrator": "ASE VelocityVerlet",
+            "timestep_fs": 0.5,
+            "initial_velocities": "zero",
+            "scope": "synthetic timing only",
+        },
+        workload="synthetic implementation benchmark; not scientific accuracy",
     )
 
 
@@ -379,7 +463,9 @@ def benchmark(args, emit) -> None:
         env=environment(device),
     )
     steps = args.steps.split(",")
+    setup_start = time.perf_counter()
     try:
+        sync(device)
         model = build_model(args.model, config).to(device=device, dtype=dtype)
         system = {
             k: (v.to(device, dtype) if v.is_floating_point() else v.to(device))
@@ -390,22 +476,42 @@ def benchmark(args, emit) -> None:
         )
         if args.model == "compact":
             base["strategy_error"] = strategy_check(model, config, system)
+            error = base["strategy_error"]
+            if error is not None and (
+                not math.isfinite(error) or error >= TOLERANCES[args.dtype]
+            ):
+                raise ValueError(
+                    f"strategy agreement failed: {error}; "
+                    f"tolerance={TOLERANCES[args.dtype]}"
+                )
         runner = torch.compile(model) if args.compile else model
-        optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
+        initial_state = {
+            k: v.detach().cpu().clone() for k, v in model.state_dict().items()
+        }
+        sync(device)
     except Exception as error:  # out of memory included
+        base["setup_ms"] = 1e3 * (time.perf_counter() - setup_start)
         status = "oom" if isinstance(error, torch.OutOfMemoryError) else None
         status = status or f"error: {type(error).__name__}: {error}"[:500]
         for step in steps:
             emit(dict(base, step=step, status=status, stage="setup"))
         return
     finally:
+        base["setup_ms"] = 1e3 * (time.perf_counter() - setup_start)
         if device.type == "cuda":
             torch.cuda.empty_cache()
 
     for step in steps:
         record = dict(base, step=step)
         try:
-            run = make_step(runner, system, step, optimizer)
+            model.load_state_dict(initial_state)
+            model.zero_grad(set_to_none=True)
+            optimizer = (
+                torch.optim.AdamW(model.parameters(), lr=1e-4)
+                if step == "train"
+                else None
+            )
+            run = make_step(runner, system, step, optimizer, r_cut=config["r_cut"])
             record.update(time_step(run, device, args.warmup, args.repeats))
             record["status"] = "ok"
         except torch.OutOfMemoryError:
@@ -465,7 +571,7 @@ def strategy_check(model, config: dict, system: dict) -> float | None:
     if p.device.type == "cuda":
         torch.cuda.empty_cache()
 
-    return max(errors)
+    return max(errors) if all(math.isfinite(e) for e in errors) else float("inf")
 
 
 def check(args, config: dict) -> dict:
@@ -566,8 +672,8 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--backend",
         default="torch",
-        choices=["torch", "triton"],
-        help="compact only: where the fused strategies run; triton needs CUDA",
+        choices=["torch", "triton", "tilelang"],
+        help="compact only: where the fused strategies run; GPU backends need CUDA",
     )
     parser.add_argument(
         "--device", default="cuda" if torch.cuda.is_available() else "cpu"
@@ -581,6 +687,8 @@ def main(argv=None) -> int:
     parser.add_argument("--out", type=Path, default=None, help="append JSON lines")
     parser.add_argument("--check", action="store_true", help="compare with full array")
     args = parser.parse_args(argv)
+    if args.warmup < 0 or args.repeats < 1:
+        parser.error("warmup must be nonnegative and repeats must be positive")
     if args.threads:
         torch.set_num_threads(args.threads)
 
