@@ -370,6 +370,7 @@ def benchmark(args, emit) -> None:
         system=args.system,
         edge_strategy=config.get("edge_strategy"),
         atom_strategy=config.get("atom_strategy"),
+        backend=config.get("backend"),
         dtype=args.dtype,
         seed=args.seed,
         config=resolved_config(args.model, config),
@@ -422,11 +423,12 @@ def benchmark(args, emit) -> None:
 
 
 def compact_config(args) -> dict:
-    """The compact model's configuration with the requested strategies."""
+    """The compact model's configuration with the requested strategies and backend."""
     return dict(
         model_config(args.L, args.layers, args.F),
         edge_strategy=strategy_arg(args.edge_strategy),
         atom_strategy=strategy_arg(args.atom_strategy),
+        backend=args.backend,
     )
 
 
@@ -562,6 +564,12 @@ def main(argv=None) -> int:
         "--atom-strategy", default="dense", help="compact only; per layer: a,b"
     )
     parser.add_argument(
+        "--backend",
+        default="torch",
+        choices=["torch", "triton"],
+        help="compact only: where the fused strategies run; triton needs CUDA",
+    )
+    parser.add_argument(
         "--device", default="cuda" if torch.cuda.is_available() else "cpu"
     )
     parser.add_argument("--dtype", default="float32", choices=["float32", "float64"])
@@ -598,6 +606,7 @@ def main(argv=None) -> int:
         record = dict(
             edge_strategy=config["edge_strategy"],
             atom_strategy=config["atom_strategy"],
+            backend=config["backend"],
             config=resolved_config("compact", config),
             system_spec=system_spec(args, config["r_cut"]),
             measurement=measurement(args),

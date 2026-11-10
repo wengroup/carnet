@@ -50,7 +50,6 @@ from carnet.module.rank_defaults import (
     resolve_backbone_rank_default,
     resolve_hyper_moment_rank_default,
 )
-from carnet.module.scatter import scatter
 
 
 class AtomicMoment(ExactBuffers):
@@ -70,8 +69,10 @@ class AtomicMoment(ExactBuffers):
         tp_path_mode, tp_path_polar_only, level: Path selection.
         Nz: Number of sectors, 1 or 2.
         edge_strategy: How the edge TP is evaluated, one of
-            :data:`natto.ops.EDGE_STRATEGIES`; all give the same
+            :data:`natto.ops.MESSAGE_STRATEGIES`; all give the same
             outputs and derivatives.
+        backend: Where the ``fused`` strategies run, ``torch`` or ``triton``; see
+            :class:`natto.ops.EdgeTP`.
     """
 
     def __init__(
@@ -88,6 +89,7 @@ class AtomicMoment(ExactBuffers):
         level: int = None,
         Nz: int = 1,
         edge_strategy: str = "dense",
+        backend: str = "torch",
     ):
         super().__init__()
         self.F = F
@@ -102,6 +104,7 @@ class AtomicMoment(ExactBuffers):
             path_polar_only=tp_path_polar_only,
             level=level,
             strategy=edge_strategy,
+            backend=backend,
         )
         if isinstance(radial_mlp_hidden_layers, int):
             radial_mlp_hidden_layers = [F] * radial_mlp_hidden_layers
@@ -132,10 +135,9 @@ class AtomicMoment(ExactBuffers):
             (Na, Nz, F, W3).
         """
         R = self.radial_mlp(radial_basis).view(-1, self.num_paths, self.F)
-        product = self.tp(atom_feats[edge_idx[1]], harmonics, R)
-        M = scatter(
-            product, edge_idx[0], reduce="sum", dim=0, dim_size=atom_feats.shape[0]
-        )
+        n = atom_feats.shape[0]
+        M = self.tp.message(atom_feats, harmonics, R, edge_idx[1], edge_idx[0], n)
+
         return M * self.inv_sqrt_num_average_neigh
 
 
@@ -157,6 +159,8 @@ class HyperMoment(nn.Module):
             :data:`natto.ops.ATOM_STRATEGIES`. The self-product
             strategies apply to the first product, M (x) M; the later products use
             their general counterparts.
+        backend: Where the ``fused`` strategies run, ``torch`` or ``triton``; see
+            :class:`natto.ops.EdgeTP`.
     """
 
     def __init__(
@@ -173,6 +177,7 @@ class HyperMoment(nn.Module):
         num_atom_types: int | None = None,
         weight_mode: str = "species_none",
         atom_strategy: str = "dense",
+        backend: str = "torch",
     ):
         super().__init__()
         hyper_moment_max_L, out_max_L = resolve_hyper_moment_rank_default(
@@ -203,6 +208,7 @@ class HyperMoment(nn.Module):
                     num_atom_types=num_atom_types,
                     path_weight_mode=weight_mode,
                     strategy=strategy,
+                    backend=backend,
                 )
             )
 
@@ -274,8 +280,9 @@ class Layer(nn.Module):
     One class for every ``z2_sym_mode``; only the edge TP differs. Arguments are
     those of :class:`carnet.module.layer.Layer` (and its magnetic variants), and
     ``edge_strategy`` and ``atom_strategy``, how the edge and atom TPs are
-    evaluated (see :mod:`natto.ops`). The strategies give the same
-    outputs and derivatives and leave the parameters unchanged.
+    evaluated (see :mod:`natto.ops`), and ``backend``, where the ``fused``
+    strategies run. The strategies give the same outputs and derivatives and
+    leave the parameters unchanged.
     """
 
     def __init__(
@@ -307,6 +314,7 @@ class Layer(nn.Module):
         m_radial_mlp_hidden_layers: int | list[int] = 2,
         edge_strategy: str = "dense",
         atom_strategy: str = "dense",
+        backend: str = "torch",
     ):
         super().__init__()
         if z2_sym_mode not in NZ:
@@ -341,6 +349,7 @@ class Layer(nn.Module):
             tp_path_polar_only=tp_path_polar_only,
             level=level,
             edge_strategy=edge_strategy,
+            backend=backend,
         )
         magnetic = dict(
             m_radial_output_dim=m_radial_output_dim,
@@ -373,6 +382,7 @@ class Layer(nn.Module):
             num_atom_types=num_atom_types,
             weight_mode=hyper_moment_weight_mode,
             atom_strategy=atom_strategy,
+            backend=backend,
         )
         if use_linear_channel_hyper:
             self.linear_channel_hyper = SlicedLinearMap(
@@ -452,7 +462,8 @@ class Backbone(nn.Module):
     are amplified about 10x. Full-array ``time_reversal`` checkpoints do not transfer.
 
     ``edge_strategy`` and ``atom_strategy`` choose how the TPs of every layer are
-    evaluated, or of each layer when given as a list (see :class:`Layer`).
+    evaluated, or of each layer when given as a list (see :class:`Layer`);
+    ``backend`` is where the ``fused`` strategies of every layer run.
 
     Attributes:
         layer_max_L: Maximum weight of the features of each layer, for
@@ -494,6 +505,7 @@ class Backbone(nn.Module):
         magnetic_basis_weight_mode: str = "species_none",
         edge_strategy: str | list[str] = "dense",
         atom_strategy: str | list[str] = "dense",
+        backend: str = "torch",
     ):
         super().__init__()
         self.num_layers = num_layers
@@ -585,6 +597,7 @@ class Backbone(nn.Module):
                     m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
                     edge_strategy=edge_strategies[i],
                     atom_strategy=atom_strategies[i],
+                    backend=backend,
                 )
             )
 
@@ -656,7 +669,7 @@ class InteratomicPotential(nn.Module):
     """Energy model on the compact backbone.
 
     Arguments are those of :class:`carnet.model.ip.InteratomicPotential`, and
-    ``edge_strategy`` and ``atom_strategy`` of :class:`Backbone`.
+    ``edge_strategy``, ``atom_strategy`` and ``backend`` of :class:`Backbone`.
     """
 
     def __init__(
@@ -693,6 +706,7 @@ class InteratomicPotential(nn.Module):
         z2_sym_mode: str = "none",
         edge_strategy: str | list[str] = "dense",
         atom_strategy: str | list[str] = "dense",
+        backend: str = "torch",
     ):
         super().__init__()
         self.backbone = Backbone(
@@ -723,6 +737,7 @@ class InteratomicPotential(nn.Module):
             residual=residual,
             edge_strategy=edge_strategy,
             atom_strategy=atom_strategy,
+            backend=backend,
         )
         self.readout = StructureScalar(
             num_layers=num_layers,

@@ -128,6 +128,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         tp_path_polar_only=False,
         level=None,
         edge_strategy="dense",
+        backend="torch",
     ):
         super().__init__()
         if L1 != 0:
@@ -142,6 +143,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
             path_polar_only=tp_path_polar_only,
             level=level,
             strategy=edge_strategy,
+            backend=backend,
         )
         self._n_paths_pos = _paths(self.tp_pos)
         self.pos_radial_mlp = MLP(
@@ -201,6 +203,7 @@ class AtomicMomentMagnetic(ExactBuffers):
         tp_path_polar_only=False,
         level=None,
         edge_strategy="dense",
+        backend="torch",
     ):
         super().__init__()
         self.F = F
@@ -213,6 +216,7 @@ class AtomicMomentMagnetic(ExactBuffers):
             path_polar_only=tp_path_polar_only,
             level=level,
             strategy=edge_strategy,
+            backend=backend,
         )
         self._n_paths_pos = _paths(self.tp_pos)
         self.pos_radial_mlp = MLP(
@@ -308,6 +312,7 @@ class AtomicMomentCollinear(ExactBuffers):
         tp_path_polar_only=False,
         level=None,
         edge_strategy="dense",
+        backend="torch",
     ):
         super().__init__()
         self.F = F
@@ -320,6 +325,7 @@ class AtomicMomentCollinear(ExactBuffers):
             path_polar_only=tp_path_polar_only,
             level=level,
             strategy=edge_strategy,
+            backend=backend,
         )
         self._n_paths_pos = _paths(self.tp_pos)
         self.pos_radial_mlp = MLP(

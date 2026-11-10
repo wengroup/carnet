@@ -14,7 +14,7 @@ the two are directly comparable.
 """
 
 import torch
-from natto.ops import AtomTP, EdgeTP
+from natto.ops import AtomTP, MessageTP
 from torch import Tensor, nn
 
 from carnet.module.linear import LinearCombination, LinearCombination2
@@ -88,6 +88,8 @@ class TensorProduct(_TensorProductBase):
         path_weight_mode: ``species_none`` (shared) or ``species_full``.
         strategy: How the TP is evaluated, one of :data:`natto.ops.ATOM_STRATEGIES`.
             ``self`` and ``self_folded`` require y to be x.
+        backend: Where the ``fused`` strategies run, ``torch`` or ``triton``; see
+            :class:`natto.ops.EdgeTP`.
         For the other arguments, see :class:`_TensorProductBase`.
     """
 
@@ -105,6 +107,7 @@ class TensorProduct(_TensorProductBase):
         num_atom_types: int | None = None,
         path_weight_mode: str = "species_none",
         strategy: str = "dense",
+        backend: str = "torch",
     ):
         super().__init__(F, L1, L2, L3, path_mode, path_polar_only, l2_even, level)
         if path_weight_mode not in ("species_none", "species_full"):
@@ -127,7 +130,7 @@ class TensorProduct(_TensorProductBase):
                 self.kernels.append(LinearCombination2(n, F, num_atom_types))
             else:
                 self.kernels.append(LinearCombination(n, F))
-        self.op = AtomTP(self._flat_paths(), L1, L2, self.L3, strategy, Nz)
+        self.op = AtomTP(self._flat_paths(), L1, L2, self.L3, strategy, Nz, backend)
 
     @property
     def strategy(self) -> str:
@@ -171,7 +174,11 @@ class _EdgeTensorProduct(_TensorProductBase):
     """Paths, radial-weight slices and the learned weights of an edge TP.
 
     Args:
-        strategy: How the TP is evaluated, one of :data:`natto.ops.EDGE_STRATEGIES`.
+        strategy: How the TP is evaluated, one of
+            :data:`natto.ops.MESSAGE_STRATEGIES`, the edge strategies; ``fused``
+            sums the messages onto atoms without forming them.
+        backend: Where the ``fused`` strategies run, ``torch`` or ``triton``; see
+            :class:`natto.ops.EdgeTP`.
         For the other arguments, see :class:`_TensorProductBase`.
     """
 
@@ -191,6 +198,7 @@ class _EdgeTensorProduct(_TensorProductBase):
         l2_even: bool = False,
         level: int = None,
         strategy: str = "dense",
+        backend: str = "torch",
     ):
         super().__init__(F, L1, L2, L3, path_mode, path_polar_only, l2_even, level)
         self.kernels = nn.ModuleList()
@@ -202,8 +210,14 @@ class _EdgeTensorProduct(_TensorProductBase):
             self.kernels.append(None if single else LinearCombination(n, F))
             self._path_slices.append(slice(offset, offset + len(self.paths[l3])))
             offset += len(self.paths[l3])
-        self.op = EdgeTP(
-            self._flat_paths(), L1, L2, self.L3, strategy, parity=self.parity
+        self.op = MessageTP(
+            self._flat_paths(),
+            L1,
+            L2,
+            self.L3,
+            strategy,
+            parity=self.parity,
+            backend=backend,
         )
 
     @property
@@ -211,7 +225,8 @@ class _EdgeTensorProduct(_TensorProductBase):
         return self.op.strategy
 
     def forward(self, x: Tensor, y: Tensor, R: Tensor) -> Tensor:
-        """
+        """The TP of each edge.
+
         Args:
             x: Shape (..., Nz, F, W1).
             y: Shape (..., W2), with no sector or channel axis.
@@ -220,6 +235,36 @@ class _EdgeTensorProduct(_TensorProductBase):
         Returns:
             Shape (..., Nz', F, W3), with the output weights concatenated.
         """
+        return self.op.edges(x, y, self._weights(R))
+
+    def message(
+        self,
+        x: Tensor,
+        y: Tensor,
+        R: Tensor,
+        sender: Tensor,
+        receiver: Tensor,
+        num_receivers: int,
+    ) -> Tensor:
+        """The TP of each edge with its sender's features, summed onto receivers.
+
+        Args:
+            x: Atom features, shape (Na, Nz, F, W1).
+            y: Shape (E, W2), with no sector or channel axis.
+            R: Radial weights, shape (E, P, F).
+            sender: Sender atom of each edge, shape (E,).
+            receiver: Receiver atom of each edge, shape (E,).
+            num_receivers: Number of receiver atoms.
+
+        Returns:
+            Shape (num_receivers, Nz', F, W3).
+        """
+        W = self._weights(R)
+
+        return self.op(x, y, W, sender, receiver, num_receivers)
+
+    def _weights(self, R: Tensor) -> Tensor:
+        """Radial weights (..., P, F) times the learned ones: (..., e, P, F)."""
         W = []
         for idx, l3 in enumerate(self.L3):
             w = R[..., None, self._path_slices[idx], :]  # (..., 1, Np, F)
@@ -229,7 +274,7 @@ class _EdgeTensorProduct(_TensorProductBase):
                 w = w * kernel.path_weight().view(self.sector_weights, n, -1)
             W.append(w)
 
-        return self.op(x, y, torch.cat(W, dim=-2))  # W (..., e, P, F)
+        return torch.cat(W, dim=-2)
 
 
 class TensorProductWeighted1(_EdgeTensorProduct):
