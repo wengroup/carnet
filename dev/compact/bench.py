@@ -35,7 +35,11 @@ Records
     with a ``reason`` if it cannot run by design (``train`` under ``--compile``).
     If the setup fails (the model, the system, or for compact the check of its
     strategies against dense), every requested step is recorded with the error and
-    ``stage="setup"``. Each record is appended to the output as soon as it is done.
+    ``stage="setup"``. Compact records carry ``reference_check``: ``passed``,
+    ``not applicable`` for dense strategies, or ``skipped: dense reference out of
+    memory`` when only the reference does not fit; the candidate is then still
+    timed, unverified, so capacity runs show where it fits and dense does not.
+    Each record is appended to the output as soon as it is done.
 
 Exit status
     Every record is written first. The process then exits with 1 if any requested
@@ -475,11 +479,20 @@ def benchmark(args, emit) -> None:
             atoms=int(system["num_atoms"].sum()), edges=int(system["edge_idx"].shape[1])
         )
         if args.model == "compact":
-            base["strategy_error"] = strategy_check(model, config, system)
-            error = base["strategy_error"]
+            try:
+                error = strategy_check(model, config, system)
+            except ReferenceOutOfMemory:
+                error = None
+                base["reference_check"] = "skipped: dense reference out of memory"
+            else:
+                base["reference_check"] = (
+                    "not applicable" if error is None else "passed"
+                )
+            base["strategy_error"] = error
             if error is not None and (
                 not math.isfinite(error) or error >= TOLERANCES[args.dtype]
             ):
+                base["reference_check"] = "failed"
                 raise ValueError(
                     f"strategy agreement failed: {error}; "
                     f"tolerance={TOLERANCES[args.dtype]}"
@@ -543,35 +556,55 @@ def strategy_arg(value: str) -> str | list[str]:
     return value.split(",") if "," in value else value
 
 
+class ReferenceOutOfMemory(Exception):
+    """The dense reference of the strategy check does not fit in memory."""
+
+
 def strategy_check(model, config: dict, system: dict) -> float | None:
     """Largest relative difference in energy and forces from the dense strategies.
 
     The dense model gets the parameters of ``model``, so a nonzero value is the
     round-off of the strategies in the benchmark dtype. None for dense itself.
+    The reference is evaluated and released before the candidate.
+
+    Raises:
+        ReferenceOutOfMemory: If the dense reference runs out of memory; an out of
+            memory of the candidate propagates as ``torch.OutOfMemoryError``.
     """
     if config["edge_strategy"] == "dense" and config["atom_strategy"] == "dense":
         return None
-    dense = build_model(
-        "compact", {**config, "edge_strategy": "dense", "atom_strategy": "dense"}
-    )
     p = next(model.parameters())
-    dense = dense.to(device=p.device, dtype=p.dtype)
-    dense.load_state_dict(model.state_dict(), strict=True)
+    try:
+        refs = _dense_reference_outputs(model, config, system)
+    except torch.OutOfMemoryError as error:
+        message = str(error)
+    else:
+        message = None
+    if p.device.type == "cuda":
+        torch.cuda.empty_cache()
+    if message is not None:
+        raise ReferenceOutOfMemory(message)
+    outs = evaluate(model, system, create_graph=False, with_stress=False)
     errors = []
-    outs = [
-        evaluate(m, system, create_graph=False, with_stress=False)
-        for m in (dense, model)
-    ]
-    for ref, out in zip(outs[0][:2], outs[1][:2]):  # energy, forces
-        ref, out = ref.detach(), out.detach()
+    for ref, out in zip(refs, outs[:2]):  # energy, forces
+        out = out.detach()
         errors.append(
             ((out - ref).abs().max() / ref.abs().max().clamp_min(1e-30)).item()
         )
-    del dense, outs
-    if p.device.type == "cuda":
-        torch.cuda.empty_cache()
 
     return max(errors) if all(math.isfinite(e) for e in errors) else float("inf")
+
+
+def _dense_reference_outputs(model, config: dict, system: dict):
+    """Return detached reference values, releasing the reference model on return."""
+    parameter = next(model.parameters())
+    dense = build_model(
+        "compact", {**config, "edge_strategy": "dense", "atom_strategy": "dense"}
+    ).to(device=parameter.device, dtype=parameter.dtype)
+    dense.load_state_dict(model.state_dict(), strict=True)
+    energy, forces, _ = evaluate(dense, system, create_graph=False, with_stress=False)
+
+    return energy.detach(), forces.detach()
 
 
 def check(args, config: dict) -> dict:

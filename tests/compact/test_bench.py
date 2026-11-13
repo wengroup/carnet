@@ -133,6 +133,25 @@ def test_failed_setup_is_recorded(tmp_path, monkeypatch):
     ]
 
 
+def test_reference_oom_still_times_the_candidate(tmp_path, monkeypatch):
+    # capacity: only the dense reference does not fit; the candidate is timed and
+    # its records say that agreement was not checked
+    pytest.importorskip("ase")
+    pytest.importorskip("matscipy")
+
+    def reference_out_of_memory(*args):
+        raise bench.ReferenceOutOfMemory("injected")
+
+    monkeypatch.setattr(bench, "strategy_check", reference_out_of_memory)
+    out = tmp_path / "records.jsonl"
+    argv = f"{TINY} --edge-strategy shared --steps energy --out {out}"
+    assert bench.main(argv.split()) == 0
+    record = json.loads(out.read_text())
+    assert record["status"] == "ok"
+    assert record["strategy_error"] is None
+    assert record["reference_check"] == "skipped: dense reference out of memory"
+
+
 def test_unsupported_step_is_recorded_and_passes(tmp_path, monkeypatch):
     pytest.importorskip("ase")
     pytest.importorskip("matscipy")
@@ -193,6 +212,7 @@ def test_strategy_disagreement_prevents_timing(tmp_path, monkeypatch, error):
     assert len(records) == 2
     assert all(r["stage"] == "setup" for r in records)
     assert all("strategy agreement failed" in r["status"] for r in records)
+    assert all(r["reference_check"] == "failed" for r in records)
 
 
 def test_md_step_rebuilds_neighbors(monkeypatch):
