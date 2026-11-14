@@ -35,6 +35,12 @@ def main(argv=None):
     parser.add_argument("--trials", type=int, default=3)
     parser.add_argument("--warmup", type=int, default=5)
     parser.add_argument("--repeats", type=int, default=20)
+    parser.add_argument(
+        "--steps",
+        nargs="+",
+        choices=["forces", "train", "md"],
+        default=["forces", "train"],
+    )
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args(argv)
@@ -83,7 +89,7 @@ def main(argv=None):
                 "--F",
                 str(case["channels"]),
                 "--steps",
-                "forces,train",
+                ",".join(args.steps),
                 "--device",
                 args.device,
                 "--threads",
@@ -128,9 +134,7 @@ def main(argv=None):
                 dict(row, implementation=implementation, trial=trial) for row in rows
             )
     summary = []
-    for implementation, step in itertools.product(
-        args.implementations, ("forces", "train")
-    ):
+    for implementation, step in itertools.product(args.implementations, args.steps):
         selected = [
             r
             for r in records

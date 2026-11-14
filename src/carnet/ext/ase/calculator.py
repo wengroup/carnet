@@ -31,6 +31,9 @@ class CarnetCalculator(Calculator):
         override_atomic_numbers: Override the atomic numbers in the model with this list.
             If None, the atomic numbers in the model are used. Typically, this should be
             None. And None values are typically used for debugging purposes.
+        model_cls: Energy model class used to reconstruct the checkpoint. Pass
+            ``carnet.compact.model.InteratomicPotential`` for compact checkpoints;
+            their saved configuration selects the execution strategies and backend.
     """
 
     implemented_properties = ["energy", "forces", "stress"]
@@ -42,6 +45,7 @@ class CarnetCalculator(Calculator):
         device: str = "cpu",
         need_stress: bool = True,
         override_atomic_numbers: list[int] = None,
+        model_cls: type[torch.nn.Module] = InteratomicPotential,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -53,7 +57,7 @@ class CarnetCalculator(Calculator):
 
         lit_model = load_model(
             InteratomicPotentialLitModule,
-            InteratomicPotential,
+            model_cls,
             model_path,
             map_location=device,
         )

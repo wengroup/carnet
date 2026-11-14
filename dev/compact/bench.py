@@ -488,7 +488,11 @@ def benchmark(args, emit) -> None:
     setup_start = time.perf_counter()
     try:
         sync(device)
-        model = build_model(args.model, config).to(device=device, dtype=dtype)
+        model = _build_benchmark_model(
+            args.model, config, model_config(args.L, args.layers, args.F)
+        )
+        base["initial_parameters_sha256"] = _parameter_digest(model)
+        model = model.to(device=device, dtype=dtype)
         system = {
             k: (v.to(device, dtype) if v.is_floating_point() else v.to(device))
             for k, v in build_system(args.system, config["r_cut"], args.seed).items()
@@ -574,6 +578,28 @@ def benchmark(args, emit) -> None:
         if device.type == "cuda":
             torch.cuda.empty_cache()
         emit(record)
+
+
+def _build_benchmark_model(kind: str, config: dict, full_config: dict):
+    """Initialize identical parameters despite different module construction orders."""
+    if kind == "full":
+        return build_model(kind, config)
+    # The CPU reference provides parameters only; no full edge arrays are formed.
+    state = build_model("full", full_config).state_dict()
+    model = build_model(kind, config)
+    model.load_state_dict(state, strict=True)
+
+    return model
+
+
+def _parameter_digest(model) -> str:
+    digest = hashlib.sha256()
+    for name, parameter in sorted(model.named_parameters()):
+        digest.update(name.encode())
+        digest.update(str((parameter.dtype, tuple(parameter.shape))).encode())
+        digest.update(parameter.detach().cpu().contiguous().numpy().tobytes())
+
+    return digest.hexdigest()
 
 
 def compact_config(args) -> dict:

@@ -271,7 +271,8 @@ def test_profile_only_excludes_timing(tmp_path, monkeypatch):
         assert all("device_ms" not in scope for scope in scopes)
 
 
-def test_sweep_profiles_after_all_timing_trials(tmp_path, monkeypatch):
+@pytest.mark.parametrize("steps", [("forces", "train"), ("md",)])
+def test_sweep_profiles_after_all_timing_trials(tmp_path, monkeypatch, steps):
     spec = importlib.util.spec_from_file_location(
         "compact_sweep", SCRIPT.with_name("sweep.py")
     )
@@ -289,7 +290,7 @@ def test_sweep_profiles_after_all_timing_trials(tmp_path, monkeypatch):
                 status="ok",
                 **({"profile": []} if profiling else {"median_ms": 10}),
             )
-            for step in ("forces", "train")
+            for step in command[command.index("--steps") + 1].split(",")
         ]
         output.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
@@ -306,6 +307,8 @@ def test_sweep_profiles_after_all_timing_trials(tmp_path, monkeypatch):
                 "triton",
                 "--trials",
                 "2",
+                "--steps",
+                *steps,
                 "--profile",
                 "--out",
                 str(tmp_path),
@@ -319,6 +322,7 @@ def test_sweep_profiles_after_all_timing_trials(tmp_path, monkeypatch):
         for line in (tmp_path / "task-000/summary.jsonl").read_text().splitlines()
     ]
     assert all(row["successful_trials"] == 2 for row in summary)
+    assert {row["step"] for row in summary} == set(steps)
 
 
 def test_profile_failure_exits_nonzero(tmp_path, monkeypatch):
@@ -340,3 +344,13 @@ def test_profile_failure_exits_nonzero(tmp_path, monkeypatch):
     assert record["status"].startswith("error:")
     assert "profile_error" in record
     assert "samples_ms" not in record
+
+
+@pytest.mark.parametrize("layers", [2, 3])
+def test_benchmark_initial_parameters_match(layers):
+    config = bench.model_config(2, layers, F=4)
+    torch.manual_seed(0)
+    full = bench._build_benchmark_model("full", config, config)
+    torch.manual_seed(0)
+    compact = bench._build_benchmark_model("compact", config, config)
+    assert bench._parameter_digest(full) == bench._parameter_digest(compact)
