@@ -7,7 +7,7 @@ Workloads
     ``model``: production MatPES settings (F=128, L=2 or 3, 2 or 3 layers,
     max_degree 3, full polar paths, Chebyshev 8, r_cut 6 A, radial and output
     MLPs 128x128, ZBL on).
-    ``system``: rocksalt NaCl supercells of 8, 1000, 4096 or 8000 atoms
+    ``system``: rocksalt NaCl or diamond Si supercells of 8, 1000, 4096 or 8000 atoms
     (32 neighbors per atom at 6 A), or a batch of jittered small cells.
 
 Steps
@@ -79,7 +79,11 @@ import torch
 TOLERANCES = {"float64": 1e-12, "float32": 1e-4}
 
 SYSTEMS = {"nacl:8": 1, "nacl:1000": 5, "nacl:4096": 8, "nacl:8000": 10}
+SYSTEMS.update(
+    {name.replace("nacl:", "si:"): rep for name, rep in list(SYSTEMS.items())}
+)
 LATTICE_A = 5.64
+SI_LATTICE_A = 5.43
 JITTER = 0.05
 
 
@@ -135,6 +139,7 @@ def build_system(name: str, r_cut: float = 6.0, seed: int = 0) -> dict:
 
     ``nacl:N``: rocksalt NaCl, a = 5.64 A, a cubic supercell of N atoms, with
     positions jittered by 0.05 A so no symmetry makes terms vanish.
+    ``si:N`` uses diamond Si with a = 5.43 A and the same jitter and supercells.
     """
     from ase.build import bulk
     from matscipy.neighbours import neighbour_list
@@ -142,7 +147,13 @@ def build_system(name: str, r_cut: float = 6.0, seed: int = 0) -> dict:
     if name not in SYSTEMS:
         raise ValueError(f"system must be one of {sorted(SYSTEMS)}")
     rep = SYSTEMS[name]
-    atoms = bulk("NaCl", "rocksalt", a=LATTICE_A, cubic=True).repeat((rep, rep, rep))
+    silicon = name.startswith("si:")
+    atoms = bulk(
+        "Si" if silicon else "NaCl",
+        "diamond" if silicon else "rocksalt",
+        a=SI_LATTICE_A if silicon else LATTICE_A,
+        cubic=True,
+    ).repeat((rep, rep, rep))
     rng = np.random.default_rng(seed)
     atoms.positions += rng.normal(scale=JITTER, size=atoms.positions.shape)
     i, j, S = neighbour_list("ijS", atoms, r_cut)
@@ -172,7 +183,8 @@ def evaluate(model, system: dict, create_graph: bool, with_stress: bool = True):
         vec, idx, system["atom_type"], system["num_atoms"], system["atomic_number"]
     )
     inputs = [pos, strain] if with_stress else [pos]
-    grads = torch.autograd.grad(energy.sum(), inputs, create_graph=create_graph)
+    with torch.profiler.record_function("phase/force_derivatives"):
+        grads = torch.autograd.grad(energy.sum(), inputs, create_graph=create_graph)
     forces = -grads[0]
     stress = grads[1] / torch.linalg.det(cell).abs() if with_stress else None
     return energy, forces, stress
@@ -208,8 +220,10 @@ def make_step(model, system: dict, step: str, optimizer=None, *, r_cut: float):
             optimizer.zero_grad(set_to_none=True)
             e, f, s = evaluate(model, system, create_graph=True)
             loss = e.pow(2).mean() + f.pow(2).mean() + s.pow(2).mean()
-            loss.backward()
-            optimizer.step()
+            with torch.profiler.record_function("phase/parameter_backward"):
+                loss.backward()
+            with torch.profiler.record_function("phase/optimizer"):
+                optimizer.step()
             return loss.detach()
 
     else:
@@ -421,13 +435,17 @@ def measurement(args) -> dict:
             "scope": "synthetic timing only",
         },
         workload="synthetic implementation benchmark; not scientific accuracy",
+        profile=args.profile,
+        profile_memory="inclusive net allocation per CPU scope; no per-stage peak",
+        mode="profile" if args.profile else "timing",
+        inference="eval mode, parameter gradients disabled; positional derivatives enabled",
     )
 
 
 def system_spec(args, r_cut: float) -> dict:
     return dict(
         name=args.system,
-        lattice_a=LATTICE_A,
+        lattice_a=SI_LATTICE_A if args.system.startswith("si:") else LATTICE_A,
         jitter=JITTER,
         r_cut=r_cut,
         seed=args.seed,
@@ -518,6 +536,8 @@ def benchmark(args, emit) -> None:
         record = dict(base, step=step)
         try:
             model.load_state_dict(initial_state)
+            model.train(step == "train")
+            model.requires_grad_(step == "train")
             model.zero_grad(set_to_none=True)
             optimizer = (
                 torch.optim.AdamW(model.parameters(), lr=1e-4)
@@ -525,8 +545,23 @@ def benchmark(args, emit) -> None:
                 else None
             )
             run = make_step(runner, system, step, optimizer, r_cut=config["r_cut"])
-            record.update(time_step(run, device, args.warmup, args.repeats))
-            record["status"] = "ok"
+            if args.profile:
+                for _ in range(args.warmup):
+                    run()
+                sync(device)
+                from profiling import profile_step
+
+                try:
+                    record["profile"] = profile_step(model, run, device)
+                except Exception as error:
+                    record["profile_error"] = f"{type(error).__name__}: {error}"
+            else:
+                record.update(time_step(run, device, args.warmup, args.repeats))
+            record["status"] = (
+                f"error: profiling failed: {record['profile_error']}"
+                if "profile_error" in record
+                else "ok"
+            )
         except torch.OutOfMemoryError:
             record["status"] = "oom"
         except Exception as error:
@@ -695,7 +730,7 @@ def main(argv=None) -> int:
     parser.add_argument("--layers", type=int, default=2)
     parser.add_argument("--F", type=int, default=128)
     parser.add_argument("--system", default="nacl:1000", choices=sorted(SYSTEMS))
-    parser.add_argument("--steps", default="energy,forces,train")
+    parser.add_argument("--steps", default="forces,train")
     parser.add_argument(
         "--edge-strategy", default="dense", help="compact only; per layer: a,b"
     )
@@ -719,6 +754,11 @@ def main(argv=None) -> int:
     parser.add_argument("--threads", type=int, default=None, help="CPU threads")
     parser.add_argument("--out", type=Path, default=None, help="append JSON lines")
     parser.add_argument("--check", action="store_true", help="compare with full array")
+    parser.add_argument(
+        "--profile",
+        action="store_true",
+        help="profile only after warmup; do not collect timing samples",
+    )
     args = parser.parse_args(argv)
     if args.warmup < 0 or args.repeats < 1:
         parser.error("warmup must be nonnegative and repeats must be positive")

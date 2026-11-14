@@ -65,12 +65,13 @@ def test_source_state_outside_git(tmp_path):
     assert state["dirty"] is None
 
 
-def test_record(tmp_path):
+@pytest.mark.parametrize("system", ["nacl:8", "si:8"])
+def test_record(tmp_path, system):
     pytest.importorskip("ase")
     pytest.importorskip("matscipy")
     out = tmp_path / "records.jsonl"
     status = bench.main(
-        "--system nacl:8 --F 4 --L 1 --layers 1 --steps energy --warmup 0 --repeats 1 "
+        f"--system {system} --F 4 --L 1 --layers 1 --steps energy --warmup 0 --repeats 1 "
         f"--device cpu --threads 2 --out {out}".split()
     )
     assert status == 0
@@ -87,7 +88,7 @@ def test_record(tmp_path):
     # a default of the model that the workload does not set
     assert record["config"]["F"] == 4
     assert "residual" in record["config"]
-    assert record["system_spec"]["name"] == "nacl:8"
+    assert record["system_spec"]["name"] == system
     assert record["measurement"]["threads"] == 2
     assert record["measurement"]["compile"] is False
 
@@ -242,3 +243,100 @@ def test_md_step_rebuilds_neighbors(monkeypatch):
     assert len(calls) >= 3
     assert set(cutoffs) == {5.0}
     assert not (calls[0] == calls[-1]).all()
+
+
+def test_profile_only_excludes_timing(tmp_path, monkeypatch):
+    pytest.importorskip("ase")
+    pytest.importorskip("matscipy")
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+
+    def unexpected_timing(*args, **kwargs):
+        raise AssertionError("profile-only execution must not collect timings")
+
+    monkeypatch.setattr(bench, "time_step", unexpected_timing)
+    out = tmp_path / "profile.jsonl"
+    status = bench.main(
+        [*TINY.split(), "--steps", "forces,train", "--profile", "--out", str(out)]
+    )
+    assert status == 0
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert {row["step"] for row in rows} == {"forces", "train"}
+    for row in rows:
+        assert row["status"] == "ok"
+        assert "profile_error" not in row
+        assert "samples_ms" not in row
+        assert row["measurement"]["mode"] == "profile"
+        scopes = [e for e in row["profile"] if e["stage"].startswith("stage/")]
+        assert scopes
+        assert all("device_ms" not in scope for scope in scopes)
+
+
+def test_sweep_profiles_after_all_timing_trials(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "compact_sweep", SCRIPT.with_name("sweep.py")
+    )
+    sweep = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sweep)
+    calls = []
+
+    def execute(command, **kwargs):
+        profiling = "--profile" in command
+        calls.append(profiling)
+        output = Path(command[command.index("--out") + 1])
+        rows = [
+            dict(
+                step=step,
+                status="ok",
+                **({"profile": []} if profiling else {"median_ms": 10}),
+            )
+            for step in ("forces", "train")
+        ]
+        output.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(sweep.subprocess, "run", execute)
+    assert (
+        sweep.main(
+            [
+                "--task-index",
+                "0",
+                "--implementations",
+                "dense",
+                "triton",
+                "--trials",
+                "2",
+                "--profile",
+                "--out",
+                str(tmp_path),
+            ]
+        )
+        == 0
+    )
+    assert calls == [False, False, False, False, True, True]
+    summary = [
+        json.loads(line)
+        for line in (tmp_path / "task-000/summary.jsonl").read_text().splitlines()
+    ]
+    assert all(row["successful_trials"] == 2 for row in summary)
+
+
+def test_profile_failure_exits_nonzero(tmp_path, monkeypatch):
+    pytest.importorskip("ase")
+    pytest.importorskip("matscipy")
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import profiling
+
+    def failed_profile(*args, **kwargs):
+        raise RuntimeError("profiler unavailable")
+
+    monkeypatch.setattr(profiling, "profile_step", failed_profile)
+    out = tmp_path / "profile.jsonl"
+    status = bench.main(
+        [*TINY.split(), "--steps", "forces", "--profile", "--out", str(out)]
+    )
+    assert status == 1
+    record = json.loads(out.read_text())
+    assert record["status"].startswith("error:")
+    assert "profile_error" in record
+    assert "samples_ms" not in record
