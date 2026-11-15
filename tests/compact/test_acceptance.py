@@ -28,8 +28,10 @@ from carnet.training.utils import load_model
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 @pytest.mark.parametrize("backend", ["triton", "tilelang"])
-@pytest.mark.parametrize("layers", [2, 3])
-def test_gpu_acceptance(backend, layers, record_property):
+@pytest.mark.parametrize(
+    "layers, strategy", [(2, "fused"), (3, "fused"), (2, "fused_harmonic")]
+)
+def test_gpu_acceptance(backend, layers, strategy, record_property):
     pytest.importorskip(backend)
     torch.set_default_dtype(torch.float32)
     torch.manual_seed(17)
@@ -38,7 +40,7 @@ def test_gpu_acceptance(backend, layers, record_property):
     full = FullIP(**config).cuda()
     dense = CompactIP(**config).cuda()
     fused = CompactIP(
-        **config, edge_strategy="fused", atom_strategy="fused", backend=backend
+        **config, edge_strategy=strategy, atom_strategy="fused", backend=backend
     ).cuda()
     for model in (dense, fused):
         model.load_state_dict(full.state_dict(), strict=True)

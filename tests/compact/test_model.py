@@ -258,6 +258,7 @@ STRATEGIES = [
     ("parity", "full", ["edge_frame", "harmonic_first"], ["self_folded", "shared"]),
     # the fused message and atom TPs, with sectors and species weight tables
     ("parity", "full", "fused", "fused"),
+    ("parity", "full", "fused_harmonic", "fused"),
 ]
 
 

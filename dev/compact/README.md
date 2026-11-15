@@ -168,3 +168,17 @@ rebuilding, ASE stepping, host transfers, setup and compilation are excluded. Th
 earlier `261114-stage4-matched-pilot` full/dense comparison is preserved as historical
 evidence; its GPU recommendation predates these schedule changes. Detailed choices and
 rejected alternatives are recorded in the technical design report.
+
+### Optional harmonic-first GPU contraction
+
+`edge_strategy="fused"` uses direct contraction on both Triton and TileLang.
+Set `edge_strategy="fused_harmonic"` to opt into harmonic contraction shared across
+channel tiles, with either GPU backend; keep `atom_strategy="fused"`.
+The benchmark accepts the same choice via `--edge-strategy fused_harmonic`.
+The existing `harmonic_first` strategy is a separate PyTorch implementation.
+On `backend="torch"`, `fused_harmonic` uses the direct reference evaluation.
+
+The RTX 5090 pilot found only a 2--3% whole-model benefit for TileLang and a
+regression for Triton, so harmonic-first is not the default for either backend.
+See `261115-harmonic-first-paired` under the lab development run directory for
+repeated timings and memory; compilation and warmup were excluded.
