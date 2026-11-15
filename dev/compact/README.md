@@ -118,31 +118,53 @@ model = InteratomicPotential(
     **config,
     edge_strategy="fused",
     atom_strategy="fused",
-    backend="tilelang"
+    backend="triton"
 )
 ```
 
-Triton remains an independently selectable alternative (`backend="triton"`).
+TileLang remains an independently selectable alternative (`backend="tilelang"`).
 Both GPU backends passed the nonmagnetic acceptance and checkpoint/ASE workflow;
 performance recommendations are scoped to the measured device and workload.
 Normalization and path parameterization stay fixed in these implementation
 comparisons. Scientific retraining, capacity sweeps, aligned-edge GPU kernels
 and magnetic GPU optimization are separate deferred work.
 
-### Matched pilot recommendation
+### Measured GPU schedules
 
-The RTX 5090 pilot (`261114-stage4-matched-pilot`, array 17415) uses identical
-initial weights across full PyTorch, compact dense, Triton and TileLang. For
-1000-atom NaCl, L=2, 128 channels and two/three layers, TileLang is the measured
-GPU recommendation: 2.3–2.5 times faster energy-plus-force inference and 2.0–2.1
-times faster training than compact dense, with 73–75% less peak training GPU
-allocation. These are medians across three trials. Triton remains an accepted
-explicit alternative; portable constructor defaults remain dense PyTorch.
+The RTX 5090 schedule comparison (`261115-schedule-final`, acceptance job 17460,
+benchmark array 17461) uses identical initial weights across old and selected
+implementations. The pilot is 1000-atom NaCl, L=2, 128 channels, and two/three layers.
+Timings are medians of three independent trial medians, with five excluded warmups and
+twenty measured steps per workload.
 
-Use model energy-plus-force inference and training timing/memory for this
-selection. Neighbor rebuilding, ASE stepping and host input/output transfers
-are excluded. The opt-in `md` workload is an application-level experiment and
-must be reported separately; its results do not determine the model backend.
-The earlier fixed-seed pilot is preserved, but the matched run is the strict
-implementation comparison. Detailed model-only measurements are in the design
-report and the run's JSONL outputs.
+Triton is the recommended explicit GPU backend for this measured pilot after schedule
+tuning. Its 32-channel tile now uses one warp. TileLang also improves with four ordinary
+events per tile, retaining 32 channels, 128 threads, and 32-event shared-row reductions.
+Both remain supported; portable constructor defaults remain dense PyTorch, with no
+automatic backend selection.
+
+| Backend | Layers | Energy + forces, before → after (ms) | Training, before → after (ms) |
+|---|---:|---:|---:|
+| triton | 2 | 19.35 → 13.59 | 71.82 → 45.53 |
+| tilelang | 2 | 16.58 → 15.82 | 55.06 → 51.71 |
+| triton | 3 | 32.24 → 20.56 | 126.21 → 75.30 |
+| tilelang | 3 | 26.86 → 25.29 | 96.14 → 89.47 |
+
+Peak allocated GPU memory is unchanged by these schedule changes: 2 layers use 0.87 GiB
+for inference and 1.49 GiB for training; 3 layers use 1.09 GiB for inference and 2.48
+GiB for training.
+
+All 18 final GPU acceptance checks passed, covering derivatives and the
+training/checkpoint/ASE workflow. No test inputs or tolerances were changed. These are
+the best schedules among the tested candidates on this pilot, not universal optima
+across hardware and model sizes. Slower schedules and their tests are retained in the
+run's `screening-summary.jsonl`; `comparison.jsonl` contains the repeated final
+measurements. Run files live under
+`/home/mjwen/playground/carnet_dev/261115-schedule-final/`.
+
+Use model energy-plus-force inference and training timing/memory for selection. Neighbor
+rebuilding, ASE stepping, host transfers, setup and compilation are excluded. The opt-in
+`md` workload is an application-level experiment and must be reported separately. The
+earlier `261114-stage4-matched-pilot` full/dense comparison is preserved as historical
+evidence; its GPU recommendation predates these schedule changes. Detailed choices and
+rejected alternatives are recorded in the technical design report.
