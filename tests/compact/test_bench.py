@@ -354,3 +354,35 @@ def test_benchmark_initial_parameters_match(layers):
     torch.manual_seed(0)
     compact = bench._build_benchmark_model("compact", config, config)
     assert bench._parameter_digest(full) == bench._parameter_digest(compact)
+
+
+def test_profile_excludes_cuda_annotation_ranges(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    import profiling
+    import torch
+
+    events = [
+        SimpleNamespace(
+            key=name,
+            device_type=torch.autograd.DeviceType.CUDA,
+            is_user_annotation=annotation,
+            count=1,
+            device_time_total=duration,
+        )
+        for name, annotation, duration in (
+            ("actual_kernel", False, 1000),
+            ("optimizer_range", True, 2000),
+        )
+    ]
+    profile = MagicMock()
+    profile.__enter__.return_value.key_averages.return_value = events
+    monkeypatch.setattr(torch.profiler, "profile", lambda **kwargs: profile)
+    records = profiling.profile_step(
+        torch.nn.Identity(), lambda: None, torch.device("cpu")
+    )
+    assert records == [
+        dict(stage="kernel/actual_kernel", calls=1, device_ms=1.0),
+        dict(stage="device/total_activity", device_ms=1.0),
+    ]

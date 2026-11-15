@@ -66,7 +66,7 @@ def profile_step(model, run, device):
             event
             for event in profile.key_averages()
             if event.device_type == torch.autograd.DeviceType.CUDA
-            and not event.key.startswith(("stage/", "phase/", "tp/"))
+            and not event.is_user_annotation
         ]
         records = [
             dict(
