@@ -175,7 +175,7 @@ def test_unsupported_step_is_recorded_and_passes(tmp_path, monkeypatch):
     "tolerance, strategies, expected",
     [
         # the requested strategies are the ones checked and recorded
-        (None, ("edge_frame", "shared"), 0),
+        (None, ("so2_reference", "shared"), 0),
         (0.0, ("dense", "dense"), 1),
         # an unknown strategy fails the check instead of falling back to dense
         (None, ("bogus", "dense"), 1),

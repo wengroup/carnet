@@ -255,10 +255,11 @@ def test_finite_differences(mode):
 STRATEGIES = [
     ("none", "lite", "shared", "self"),
     ("parity", "lite", "harmonic_first", "folded"),
-    ("parity", "full", ["edge_frame", "harmonic_first"], ["self_folded", "shared"]),
+    ("parity", "full", ["so2_reference", "harmonic_first"], ["self_folded", "shared"]),
     # the fused message and atom TPs, with sectors and species weight tables
     ("parity", "full", "fused", "fused"),
     ("parity", "full", "fused_harmonic", "fused"),
+    ("parity", "full", "so2", "fused"),
 ]
 
 

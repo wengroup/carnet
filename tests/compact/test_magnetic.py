@@ -197,7 +197,7 @@ def test_second_derivatives_in_moments(polyadics, moments):
     "mode, edge, atom",
     [
         ("time_reversal", "harmonic_first", "folded"),
-        ("collinear", "edge_frame", "self_folded"),
+        ("collinear", "so2_reference", "self_folded"),
         ("time_reversal", "fused", "fused"),
     ],
 )

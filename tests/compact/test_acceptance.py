@@ -29,7 +29,8 @@ from carnet.training.utils import load_model
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 @pytest.mark.parametrize("backend", ["triton", "tilelang"])
 @pytest.mark.parametrize(
-    "layers, strategy", [(2, "fused"), (3, "fused"), (2, "fused_harmonic")]
+    "layers, strategy",
+    [(2, "fused"), (3, "fused"), (2, "fused_harmonic"), (2, "so2")],
 )
 def test_gpu_acceptance(backend, layers, strategy, record_property):
     pytest.importorskip(backend)
@@ -85,8 +86,17 @@ def test_gpu_acceptance(backend, layers, strategy, record_property):
     print(json.dumps(dict(backend=backend, layers=layers, atoms=216, errors=metrics)))
 
 
-@pytest.mark.parametrize("backend", ["dense", "triton", "tilelang"])
-def test_training_checkpoint_ase(tmp_path, backend):
+@pytest.mark.parametrize(
+    "backend, strategy",
+    [
+        ("dense", "dense"),
+        ("triton", "fused"),
+        ("tilelang", "fused"),
+        ("triton", "so2"),
+        ("tilelang", "so2"),
+    ],
+)
+def test_training_checkpoint_ase(tmp_path, backend, strategy):
     device = "cpu" if backend == "dense" else "cuda"
     if device == "cuda":
         if not torch.cuda.is_available():
@@ -96,7 +106,7 @@ def test_training_checkpoint_ase(tmp_path, backend):
     torch.manual_seed(23)
     config = _config()
     if backend != "dense":
-        config.update(edge_strategy="fused", atom_strategy="fused", backend=backend)
+        config.update(edge_strategy=strategy, atom_strategy="fused", backend=backend)
     model = CompactIP(**config)
     initial = {
         name: parameter.detach().clone() for name, parameter in model.named_parameters()
