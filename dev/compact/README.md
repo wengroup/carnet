@@ -182,3 +182,35 @@ The RTX 5090 pilot found only a 2--3% whole-model benefit for TileLang and a
 regression for Triton, so harmonic-first is not the default for either backend.
 See `261115-harmonic-first-paired` under the lab development run directory for
 repeated timings and memory; compilation and warmup were excluded.
+
+### Explicit GPU calibration and profile comparison
+
+Calibrate the actual model contractions, including force training, separately
+from performance measurement:
+
+```bash
+python dev/compact/bench.py --model compact --backend triton --device cuda \
+  --edge-strategy fused --atom-strategy fused --system nacl:1000 \
+  --L 2 --F 128 --layers 2 --steps forces,train \
+  --tune-gpu triton-profile.json --out calibration.jsonl
+
+python dev/compact/bench.py --model compact --backend triton --device cuda \
+  --edge-strategy fused --atom-strategy fused --system nacl:1000 \
+  --L 2 --F 128 --layers 2 --steps forces,train --warmup 5 --repeats 20 \
+  --gpu-profile triton-profile.json --out measured.jsonl
+```
+
+Use the same command without `--gpu-profile` for the paired default reference;
+repeat trials and compare initial-parameter hashes. Substitute `tilelang` for
+that backend. `--gpu-schedule '{"block_f":64,"num_warps":2}'` applies a validated
+manual Triton override; TileLang accepts its own schedule fields. These settings
+are not model hyperparameters or checkpoint contents. Profiles can also be
+applied around a loaded model using `natto.ops.gpu_execution`.
+
+Calibration writes the profile plus candidate JSONL (including rejected
+candidates and setup cost). It does not emit model timing samples. Profile
+application records the profile hash and cumulative hit/miss counts alongside
+model timings and memory. Incompatible/missing entries fall back to defaults;
+normal model execution never tunes. Compilation and warmup remain outside the
+measured samples. Synthetic calibration is implementation/performance validation,
+not scientific training or physical validation.

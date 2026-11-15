@@ -70,6 +70,7 @@ import statistics
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 
 import numpy as np
@@ -482,6 +483,13 @@ def benchmark(args, emit) -> None:
         config=resolved_config(args.model, config),
         system_spec=system_spec(args, config["r_cut"]),
         measurement=measurement(args),
+        gpu_execution=dict(
+            profile=str(getattr(args, "gpu_profile", None)),
+            profile_sha256=hashlib.sha256(args.gpu_profile.read_bytes()).hexdigest()
+            if getattr(args, "gpu_profile", None)
+            else None,
+            manual=getattr(args, "gpu_schedule", None),
+        ),
         env=environment(device),
     )
     steps = args.steps.split(",")
@@ -523,6 +531,37 @@ def benchmark(args, emit) -> None:
         initial_state = {
             k: v.detach().cpu().clone() for k, v in model.state_dict().items()
         }
+        if getattr(args, "tune_gpu", None):
+            from natto.ops import tune_gpu
+
+            tuning_start = time.perf_counter()
+            base["setup_ms"] = 1000 * (tuning_start - setup_start)
+            with tune_gpu(args.tune_gpu) as profile:
+                for step in steps:
+                    model.load_state_dict(initial_state)
+                    model.train(step == "train")
+                    model.requires_grad_(step == "train")
+                    optimizer = (
+                        torch.optim.AdamW(model.parameters(), lr=1e-4)
+                        if step == "train"
+                        else None
+                    )
+                    run = make_step(
+                        runner, system, step, optimizer, r_cut=config["r_cut"]
+                    )
+                    run()
+            emit(
+                dict(
+                    base,
+                    step="tune",
+                    status="ok",
+                    profile=str(args.tune_gpu),
+                    contractions=len(profile.entries),
+                    tuning_ms=1000 * (time.perf_counter() - tuning_start),
+                )
+            )
+
+            return
         sync(device)
     except Exception as error:  # out of memory included
         base["setup_ms"] = 1e3 * (time.perf_counter() - setup_start)
@@ -785,16 +824,44 @@ def main(argv=None) -> int:
         action="store_true",
         help="profile only after warmup; do not collect timing samples",
     )
+    parser.add_argument(
+        "--gpu-profile", type=Path, help="apply a saved natto GPU schedule profile"
+    )
+    parser.add_argument(
+        "--gpu-schedule", help="manual backend schedule as a JSON object"
+    )
+    parser.add_argument(
+        "--tune-gpu",
+        type=Path,
+        help="explicit calibration only; save a new profile and candidate JSONL",
+    )
     args = parser.parse_args(argv)
+    if args.gpu_profile or args.gpu_schedule or args.tune_gpu:
+        if (
+            args.model != "compact"
+            or args.backend not in ("triton", "tilelang")
+            or args.device != "cuda"
+        ):
+            parser.error("GPU execution options need a compact CUDA GPU-backend model")
+        if args.check or args.compile or args.profile:
+            parser.error(
+                "GPU calibration/profile application is separate from check, compile and profiler modes"
+            )
+        if args.tune_gpu and (args.gpu_profile or args.gpu_schedule):
+            parser.error("calibration cannot also apply existing execution settings")
     if args.warmup < 0 or args.repeats < 1:
         parser.error("warmup must be nonnegative and repeats must be positive")
     if args.threads:
         torch.set_num_threads(args.threads)
 
     records = []
+    execution_profile = None
 
     def emit(record: dict) -> None:
         """Keep, print, and append to the output at once, so earlier records survive."""
+        if execution_profile is not None:
+            record["gpu_profile_hits"] = execution_profile.hits
+            record["gpu_profile_misses"] = execution_profile.misses
         records.append(record)
         brief = ("env", "config", "system_spec", "measurement")
         print(
@@ -827,7 +894,31 @@ def main(argv=None) -> int:
             )
         emit(record)
     else:
-        benchmark(args, emit)
+        execution = nullcontext()
+        profile = None
+        if args.gpu_profile or args.gpu_schedule:
+            from natto.ops import (
+                GPUProfile,
+                TileLangSchedule,
+                TritonSchedule,
+                gpu_execution,
+            )
+
+            profile = GPUProfile.load(args.gpu_profile) if args.gpu_profile else None
+            execution_profile = profile
+            manual = {}
+            if args.gpu_schedule:
+                cls = TritonSchedule if args.backend == "triton" else TileLangSchedule
+                manual[args.backend] = cls(**json.loads(args.gpu_schedule))
+            execution = gpu_execution(profile=profile, **manual)
+        with execution:
+            benchmark(args, emit)
+        if profile is not None:
+            print(
+                json.dumps(
+                    dict(profile_hits=profile.hits, profile_misses=profile.misses)
+                )
+            )
 
     failed = failures(records)
     if failed:
