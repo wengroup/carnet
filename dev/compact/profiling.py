@@ -7,6 +7,11 @@ miss asynchronous work launched by derivatives. Net allocation is distinct
 from peak live memory, which the benchmark measures for the complete workload.
 """
 
+import json
+from bisect import bisect_right
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
 import torch
 
 
@@ -87,6 +92,7 @@ def profile_step(model, run, device):
             )
             for event in kernels
         )
+        records.extend(_contraction_records(profile))
         records.append(
             dict(
                 stage="device/total_activity",
@@ -98,3 +104,75 @@ def profile_step(model, run, device):
     finally:
         for handle in handles:
             handle.remove()
+
+
+def _contraction_records(profile):
+    """Attribute GPU work using launch correlation, including direct driver calls."""
+    if not any(event.name.startswith("tp/") for event in profile.events()):
+        return []
+    # FunctionEvent.kernels omits direct Triton driver launches in some PyTorch
+    # versions. The exported trace retains their CUPTI correlation identifiers.
+    with TemporaryDirectory(prefix="carnet-profile-") as directory:
+        path = Path(directory) / "trace.json"
+        profile.export_chrome_trace(str(path))
+        events = json.loads(path.read_text())["traceEvents"]
+
+    return _attribute_contractions(events)
+
+
+def _attribute_contractions(events):
+    groups, threads, launches = {}, {}, {}
+    for event in events:
+        if event.get("ph") != "X":
+            continue
+        category, name = event.get("cat"), event.get("name", "")
+        if category == "user_annotation" and name.startswith("tp/"):
+            threads.setdefault((event["pid"], event["tid"]), []).append(event)
+            group = groups.setdefault(
+                name,
+                dict(
+                    stage="contraction/" + name[3:],
+                    calls=0,
+                    device_ms=0.0,
+                    direct_kernel_calls=0,
+                    direct_kernel_ms=0.0,
+                ),
+            )
+            group["calls"] += 1
+        elif category in ("cuda_driver", "cuda_runtime"):
+            correlation = event.get("args", {}).get("correlation")
+            if correlation is not None:
+                launches[correlation] = event
+    for key, scopes in threads.items():
+        scopes.sort(key=lambda event: event["ts"])
+        threads[key] = ([event["ts"] for event in scopes], scopes)
+    for event in events:
+        if event.get("ph") != "X" or event.get("cat") not in (
+            "kernel",
+            "gpu_memcpy",
+            "gpu_memset",
+        ):
+            continue
+        direct = event.get("name") == "_contract_kernel"
+        launch = launches.get(event.get("args", {}).get("correlation"))
+        group = None
+        if launch is not None:
+            starts, scopes = threads.get((launch["pid"], launch["tid"]), ([], []))
+            index = bisect_right(starts, launch["ts"]) - 1
+            if index >= 0:
+                scope = scopes[index]
+                if launch["ts"] < scope["ts"] + scope["dur"]:
+                    group = groups[scope["name"]]
+        if group is None:
+            if direct:
+                raise RuntimeError(
+                    "A direct TP kernel has no correlated contraction scope"
+                )
+            continue
+        duration = event["dur"] / 1000
+        group["device_ms"] += duration
+        if direct:
+            group["direct_kernel_calls"] += 1
+            group["direct_kernel_ms"] += duration
+
+    return list(groups.values())

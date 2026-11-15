@@ -386,3 +386,55 @@ def test_profile_excludes_cuda_annotation_ranges(monkeypatch):
         dict(stage="kernel/actual_kernel", calls=1, device_ms=1.0),
         dict(stage="device/total_activity", device_ms=1.0),
     ]
+
+
+def test_tp_attribution_uses_launch_correlation_and_thread():
+    import profiling
+
+    scopes = [
+        dict(
+            ph="X",
+            cat="user_annotation",
+            name=f"tp/{slot}",
+            pid=1,
+            tid=thread,
+            ts=10,
+            dur=10,
+        )
+        for slot, thread in (("x/indexed", 7), ("w/shared", 8))
+    ]
+    launches = [
+        dict(
+            ph="X",
+            cat="cuda_driver",
+            name="cuLaunchKernelEx",
+            pid=1,
+            tid=thread,
+            ts=12,
+            dur=1,
+            args={"correlation": correlation},
+        )
+        for thread, correlation in ((7, 101), (8, 102))
+    ]
+    # GPU execution is after both CPU scopes and arrives in reverse order.
+    kernels = [
+        dict(
+            ph="X",
+            cat="kernel",
+            name="_contract_kernel",
+            pid=0,
+            tid=1,
+            ts=100,
+            dur=duration,
+            args={"correlation": correlation},
+        )
+        for correlation, duration in ((102, 2000), (101, 1000))
+    ]
+    result = profiling._attribute_contractions([*kernels, *scopes, *launches])
+    assert {r["stage"]: r["direct_kernel_ms"] for r in result} == {
+        "contraction/x/indexed": 1.0,
+        "contraction/w/shared": 2.0,
+    }
+    assert sum(r["direct_kernel_calls"] for r in result) == 2
+    with pytest.raises(RuntimeError):
+        profiling._attribute_contractions([*scopes, *kernels])

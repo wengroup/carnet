@@ -64,12 +64,29 @@ profile-only subprocesses per implementation. Profiles are stored in
 sweep exit unsuccessfully while preserving timing results.
 
 CPU scope times are inclusive and may overlap, so they must not be summed.
-Scope GPU times are omitted because asynchronous derivative work may escape CPU
+Major-stage scope GPU times are omitted because asynchronous derivative work may escape CPU
 scope attribution. CUDA activity records and `device/total_activity` report GPU
 execution durations with overlapping annotation ranges excluded. These durations
 exclude host idle gaps and are distinct from workload wall-clock time. Per-scope
 memory is signed net allocation, not a peak. Whole-workload peak memory belongs
 to the separate timing records. Profile failures are recorded as `profile_error`.
+
+### Contraction attribution
+
+During profiling, natto labels each contraction by backend class, output slot,
+output row mode (`identity`, `indexed`, or `shared`), and whether channels are
+retained or summed. This covers backward and double backward as well as forward.
+The slots are `g` (output), `x` and `y` (inputs), and `w` (weights). A slot label
+is **not** a derivative order: higher derivatives can evaluate `g` again.
+
+`contraction/...` records attribute CUDA kernels through CUDA launch correlation IDs and the enclosing CPU scope on the
+launching thread. GPU execution can occur after that CPU scope has ended. `direct_kernel_ms` and `direct_kernel_calls` count only Triton's direct
+`_contract_kernel`; `device_ms` includes other CUDA work inside that call, such
+as zero-filling and index preparation. These records overlap the aggregate
+kernel records and must not be added to `device/total_activity`. Reconcile the
+sum of direct kernel counts and durations with the aggregate `_contract_kernel`
+record before interpreting a breakdown. This avoids substituting CPU scope
+elapsed time for asynchronous GPU execution time.
 
 ## Nonmagnetic acceptance and ASE integration
 
