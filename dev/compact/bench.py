@@ -7,7 +7,7 @@ Workloads
     ``model``: production MatPES settings (F=128, L=2 or 3, 2 or 3 layers,
     max_degree 3, full polar paths, Chebyshev 8, r_cut 6 A, radial and output
     MLPs 128x128, ZBL on).
-    ``system``: rocksalt NaCl or diamond Si supercells of 8, 1000, 4096 or 8000 atoms
+    ``system``: rocksalt NaCl or diamond Si supercells of 8, 512, 1000, 1024, 4096 or 8000 atoms
     (32 neighbors per atom at 6 A), or a batch of jittered small cells.
 
 Steps
@@ -79,7 +79,14 @@ import torch
 #: Agreement required by ``--check`` and the tests, relative to the largest entry
 TOLERANCES = {"float64": 1e-12, "float32": 1e-4}
 
-SYSTEMS = {"nacl:8": 1, "nacl:1000": 5, "nacl:4096": 8, "nacl:8000": 10}
+SYSTEMS = {
+    "nacl:8": 1,
+    "nacl:512": 4,
+    "nacl:1000": 5,
+    "nacl:1024": (4, 4, 8),
+    "nacl:4096": 8,
+    "nacl:8000": 10,
+}
 SYSTEMS.update(
     {name.replace("nacl:", "si:"): rep for name, rep in list(SYSTEMS.items())}
 )
@@ -138,9 +145,10 @@ def resolved_config(kind: str, config: dict) -> dict:
 def build_system(name: str, r_cut: float = 6.0, seed: int = 0) -> dict:
     """A periodic system with its neighbor list, as tensors.
 
-    ``nacl:N``: rocksalt NaCl, a = 5.64 A, a cubic supercell of N atoms, with
+    ``nacl:N``: rocksalt NaCl, a = 5.64 A, a supercell of N atoms, with
     positions jittered by 0.05 A so no symmetry makes terms vanish.
     ``si:N`` uses diamond Si with a = 5.43 A and the same jitter and supercells.
+    Supercells are cubic except N=1024, which repeats the conventional cell 4x4x8.
     """
     from ase.build import bulk
     from matscipy.neighbours import neighbour_list
@@ -148,13 +156,14 @@ def build_system(name: str, r_cut: float = 6.0, seed: int = 0) -> dict:
     if name not in SYSTEMS:
         raise ValueError(f"system must be one of {sorted(SYSTEMS)}")
     rep = SYSTEMS[name]
+    repeats = (rep, rep, rep) if isinstance(rep, int) else rep
     silicon = name.startswith("si:")
     atoms = bulk(
         "Si" if silicon else "NaCl",
         "diamond" if silicon else "rocksalt",
         a=SI_LATTICE_A if silicon else LATTICE_A,
         cubic=True,
-    ).repeat((rep, rep, rep))
+    ).repeat(repeats)
     rng = np.random.default_rng(seed)
     atoms.positions += rng.normal(scale=JITTER, size=atoms.positions.shape)
     i, j, S = neighbour_list("ijS", atoms, r_cut)
@@ -595,7 +604,11 @@ def benchmark(args, emit) -> None:
                 from profiling import profile_step
 
                 try:
-                    record["profile"] = profile_step(model, run, device)
+                    trace_dir = getattr(args, "trace_dir", None)
+                    trace_path = trace_dir / f"{step}.json" if trace_dir else None
+                    record["profile"] = profile_step(model, run, device, trace_path)
+                    if trace_path is not None:
+                        record["trace_path"] = str(trace_path)
                 except Exception as error:
                     record["profile_error"] = f"{type(error).__name__}: {error}"
             else:
@@ -823,6 +836,9 @@ def main(argv=None) -> int:
         "--profile",
         action="store_true",
         help="profile only after warmup; do not collect timing samples",
+    )
+    parser.add_argument(
+        "--trace-dir", type=Path, help="save Chrome timelines when using --profile"
     )
     parser.add_argument(
         "--gpu-profile", type=Path, help="apply a saved natto GPU schedule profile"

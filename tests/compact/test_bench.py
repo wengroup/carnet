@@ -438,3 +438,47 @@ def test_tp_attribution_uses_launch_correlation_and_thread():
     assert sum(r["direct_kernel_calls"] for r in result) == 2
     with pytest.raises(RuntimeError):
         profiling._attribute_contractions([*scopes, *kernels])
+
+
+@pytest.mark.parametrize("atoms, repeats", [(512, (4, 4, 4)), (1024, (4, 4, 8))])
+def test_benchmark_supercell_sizes(atoms, repeats):
+    """Requested sizes preserve density, composition and periodic neighbors."""
+    system = bench.build_system(f"nacl:{atoms}")
+    assert system["pos"].shape == (atoms, 3)
+    assert system["num_atoms"].item() == atoms
+    numbers, counts = torch.unique(system["atomic_number"], return_counts=True)
+    assert numbers.tolist() == [11, 17]
+    assert counts.tolist() == [atoms // 2, atoms // 2]
+    expected = torch.tensor(repeats, dtype=system["cell"].dtype) * bench.LATTICE_A
+    torch.testing.assert_close(system["cell"], torch.diag(expected))
+    assert torch.linalg.det(system["cell"]) > 0
+    assert system["edge_idx"].shape == (2, atoms * 32)
+    i, j = system["edge_idx"]
+    vectors = system["pos"][j] - system["pos"][i] + system["shifts"] @ system["cell"]
+    distances = vectors.norm(dim=1)
+    assert distances.min() > 2.0
+    assert distances.max() < 6.0
+
+
+def test_timeline_counts_overlapping_gpu_activity_once(tmp_path):
+    spec = importlib.util.spec_from_file_location(
+        "timeline", SCRIPT.with_name("timeline.py")
+    )
+    timeline = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(timeline)
+
+    events = [
+        dict(ph="X", cat="kernel", name="work", ts=start, dur=duration)
+        for start, duration in ((100, 100), (150, 100), (300, 50))
+    ]
+    # An annotation is not GPU work and must not fill the idle gap.
+    events.append(
+        dict(ph="X", cat="user_annotation", name="annotation", ts=0, dur=1000)
+    )
+    path = tmp_path / "trace.json"
+    path.write_text(json.dumps(dict(traceEvents=events)))
+    result = timeline.summarize(path)
+    assert result["span_ms"] == pytest.approx(0.25)
+    assert result["busy_ms"] == pytest.approx(0.20)
+    assert result["gap_ms"] == pytest.approx(0.05)
+    assert result["activity_sum_ms"] == pytest.approx(0.25)

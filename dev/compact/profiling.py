@@ -15,13 +15,14 @@ from tempfile import TemporaryDirectory
 import torch
 
 
-def profile_step(model, run, device):
+def profile_step(model, run, device, trace_path=None):
     """Profile one warmed workload with major forward-stage scopes.
 
     Args:
         model: Full or compact CarNet model used by the benchmark.
         run: Callable performing one complete inference or training step.
         device: Execution device.
+        trace_path: Optional Chrome trace destination for offline timeline analysis.
 
     Returns:
         CPU scope records with inclusive host timing and signed net allocated
@@ -66,6 +67,10 @@ def profile_step(model, run, device):
             run()
             if device.type == "cuda":
                 torch.cuda.synchronize(device)
+        if trace_path is not None:
+            trace_path = Path(trace_path)
+            trace_path.parent.mkdir(parents=True, exist_ok=True)
+            profile.export_chrome_trace(str(trace_path))
         # CUDA annotation ranges overlap kernels and must not enter the total.
         kernels = [
             event
@@ -92,7 +97,7 @@ def profile_step(model, run, device):
             )
             for event in kernels
         )
-        records.extend(_contraction_records(profile))
+        records.extend(_contraction_records(profile, trace_path))
         records.append(
             dict(
                 stage="device/total_activity",
@@ -106,12 +111,16 @@ def profile_step(model, run, device):
             handle.remove()
 
 
-def _contraction_records(profile):
+def _contraction_records(profile, trace_path=None):
     """Attribute GPU work using launch correlation, including direct driver calls."""
     if not any(event.name.startswith("tp/") for event in profile.events()):
         return []
     # FunctionEvent.kernels omits direct Triton driver launches in some PyTorch
     # versions. The exported trace retains their CUPTI correlation identifiers.
+    if trace_path is not None:
+        return _attribute_contractions(
+            json.loads(Path(trace_path).read_text())["traceEvents"]
+        )
     with TemporaryDirectory(prefix="carnet-profile-") as directory:
         path = Path(directory) / "trace.json"
         profile.export_chrome_trace(str(path))
