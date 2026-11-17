@@ -843,9 +843,9 @@ def main(argv=None) -> int:
             or args.device != "cuda"
         ):
             parser.error("GPU execution options need a compact CUDA GPU-backend model")
-        if args.check or args.compile or args.profile:
+        if args.check or args.compile or (args.profile and args.tune_gpu):
             parser.error(
-                "GPU calibration/profile application is separate from check, compile and profiler modes"
+                "GPU execution options cannot combine with check/compile; calibration cannot run under the profiler"
             )
         if args.tune_gpu and (args.gpu_profile or args.gpu_schedule):
             parser.error("calibration cannot also apply existing execution settings")
