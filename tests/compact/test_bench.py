@@ -482,3 +482,31 @@ def test_timeline_counts_overlapping_gpu_activity_once(tmp_path):
     assert result["busy_ms"] == pytest.approx(0.20)
     assert result["gap_ms"] == pytest.approx(0.05)
     assert result["activity_sum_ms"] == pytest.approx(0.25)
+
+
+@pytest.mark.parametrize("existing", ["records", "selection"])
+def test_shared_weight_screen_rejects_existing_outputs(tmp_path, monkeypatch, existing):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    spec = importlib.util.spec_from_file_location(
+        "shared_weights", SCRIPT.with_name("shared_weights.py")
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    output = tmp_path / "screen.jsonl"
+    selection = output.with_suffix(".selection.json")
+    path = output if existing == "records" else selection
+    path.write_text('{"status": "passed"}\n')
+    before = {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+
+    def unexpected_capture(*args, **kwargs):
+        pytest.fail("Existing outputs must be rejected before GPU capture")
+
+    monkeypatch.setattr(module, "_capture", unexpected_capture)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["shared_weights.py", "--L", "2", "--backend", "triton", "--out", str(output)],
+    )
+    with pytest.raises(FileExistsError):
+        module.main()
+    assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before

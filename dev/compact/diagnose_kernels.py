@@ -242,7 +242,7 @@ def _resources(backend, launch, path):
     return records
 
 
-def _capture(rank, slot):
+def _capture(rank, slot, *, system_name="nacl:1000", shared=False):
     from natto.ops import triton as kernels
 
     config = bench.model_config(rank, 2, 128)
@@ -250,7 +250,7 @@ def _capture(rank, slot):
     model = bench.build_model("compact", config).cuda().float()
     system = {
         key: value.cuda().float() if value.is_floating_point() else value.cuda()
-        for key, value in bench.build_system("nacl:1000", config["r_cut"], 0).items()
+        for key, value in bench.build_system(system_name, config["r_cut"], 0).items()
     }
     cases = {}
     original = kernels.contract
@@ -259,11 +259,12 @@ def _capture(rank, slot):
         rows = op.slots[out].rows
         eligible = (
             out == slot
-            and op.num_events == 32000
+            and op.num_events
+            == (len(system["pos"]) if shared else system["edge_idx"].shape[1])
             and (
                 isinstance(rows, torch.Tensor)
                 if slot in ("g", "x")
-                else rows is Rows.IDENTITY
+                else rows is (Rows.SINGLE if shared else Rows.IDENTITY)
             )
         )
         if eligible:
