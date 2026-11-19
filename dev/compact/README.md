@@ -1,7 +1,7 @@
 # Model efficiency benchmarks
 
 `bench.py` measures a full-storage or compact model on jittered periodic
-rocksalt NaCl or diamond Si. `forces` predicts energy and forces in evaluation
+diamond Si at a 5 Angstrom cutoff. `forces` predicts energy and forces in evaluation
 mode with parameter gradients disabled. `train` includes energy, force and stress
 losses, parameter backward and an AdamW update. Neighbor construction is excluded
 from these timed workloads. Model inputs are already on the execution device.
@@ -9,10 +9,16 @@ The legacy opt-in `md` workload is application-level and excluded from model
 comparison and backend selection.
 
 ```sh
-python dev/compact/bench.py --system nacl:1000 --model compact --L 2 --layers 2 \
+python dev/compact/bench.py --system si:1024 --model compact --L 2 --layers 2 \
     --F 128 --steps forces,train --device cuda --warmup 5 --repeats 20 \
     --out measurements.jsonl
 ```
+
+For single-sector nonmagnetic compact models, select weight preparation with
+`--path-weight-mode original|packed|folded`. Triton and TileLang default to `folded` on the RTX 5090. Other targets default to `original`.
+`packed` combines learned factors before multiplying radial outputs. `folded`
+scales the rows and bias of the final radial projection before evaluating it.
+The corresponding model constructor argument is `path_weight_mode`.
 
 Each workload starts from the same seeded model parameters. The benchmark
 constructs canonical full-model parameters on CPU and copies them into compact
@@ -29,12 +35,15 @@ explicitly and still allows candidate capacity measurements.
 
 ## Repeated model matrix
 
-`sweep.py` runs one row of the matrix in serial subprocesses. The default pilot covers
-NaCl with 1000 atoms, L=2, 128 channels, and two or three layers. Si, small
-systems and other model settings remain available through explicit arguments;
-the expanded matrix is reserved for requested or critical comparisons.
+`sweep.py` runs one row of the matrix in serial subprocesses. The default development matrix has two rows:
+L=2 and L=3, each with 128 channels, two layers and 1024 diamond Si atoms at a
+5 Å cutoff. Use `--task-index 0` for L=2 and `--task-index 1` for L=3.
 Each row compares full PyTorch, compact dense PyTorch, Triton and TileLang using
-three trials, five warmups and twenty measurements per workload. Model and input
+the default `--preset quick`, with one independent process per implementation.
+Both timing presets exclude five warmup steps and measure ten steps per trial.
+Use `--preset detailed` for three independent trials when comparing close results.
+For exploratory scaling, including L=3 with 256 channels, use quick mode. Both entry points accept explicit warmup
+and repeat counts; the sweep also accepts an explicit trial count. Model and input
 seeds stay fixed to measure timing variability; implementation order rotates
 between trials. OOM results remain visible in the summary. An existing task
 output directory prevents accidental overwriting.
@@ -44,8 +53,11 @@ python dev/compact/sweep.py --list
 python dev/compact/sweep.py --task-index 0 --out results
 ```
 
-For the expanded matrix, explicitly select `--systems nacl:1000 si:1000
---L 2 3 --layers 2 3 --channels 64 128 256`. Profiling is opt-in and should
+Use `--matrix full` for the 24 combinations of 512/1024 Si atoms, L=2/3,
+two/three layers and 64/128/256 channels at the same cutoff. Preview them with
+`python dev/compact/sweep.py --matrix full --list` and pass `--matrix full`
+when executing a row. Explicit axis flags override either matrix. The timing
+preset is independent of the matrix selection. Profiling is opt-in and should
 be run separately from timing comparisons.
 
 Slurm submission belongs in a dated experiment directory with its own
@@ -207,12 +219,12 @@ from performance measurement:
 
 ```bash
 python dev/compact/bench.py --model compact --backend triton --device cuda \
-  --edge-strategy fused --atom-strategy fused --system nacl:1000 \
+  --edge-strategy fused --atom-strategy fused --system si:1024 \
   --L 2 --F 128 --layers 2 --steps forces,train \
   --tune-gpu triton-profile.json --out calibration.jsonl
 
 python dev/compact/bench.py --model compact --backend triton --device cuda \
-  --edge-strategy fused --atom-strategy fused --system nacl:1000 \
+  --edge-strategy fused --atom-strategy fused --system si:1024 \
   --L 2 --F 128 --layers 2 --steps forces,train --warmup 5 --repeats 20 \
   --gpu-profile triton-profile.json --out measured.jsonl
 ```
@@ -231,3 +243,13 @@ model timings and memory. Incompatible/missing entries fall back to defaults;
 normal model execution never tunes. Compilation and warmup remain outside the
 measured samples. Synthetic calibration is implementation/performance validation,
 not scientific training or physical validation.
+
+
+### Standard benchmark geometry
+
+New runs use jittered diamond Si at a 5 Angstrom cutoff (28 directed neighbors
+per atom for the standard cells). NaCl is no longer an active system choice;
+historical run snapshots and measurements remain unchanged. Report both atoms
+and directed edges. Use `--system si:512` or `si:1024`; capacity studies may use
+explicit ASE conventional-cell repeats, for example `--system si:8x8x16`.
+The architecture and feature-normalization settings otherwise remain unchanged.

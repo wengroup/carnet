@@ -17,6 +17,8 @@ All four ``z2_sym_mode`` values are covered at backbone level: ``none``,
 wraps the first two. Not covered: the LAMMPS ghost-atom exchange.
 """
 
+from functools import cache
+
 import torch
 from natto.ops import GENERAL_STRATEGY, ExactBuffers, Harmonics, slice_sizes, width
 from torch import Tensor, nn
@@ -52,6 +54,27 @@ from carnet.module.rank_defaults import (
 )
 
 
+def default_path_weight_mode(backend: str, device: torch.device) -> str:
+    """Select weight preparation for a single-sector nonmagnetic compact model."""
+    if backend in ("triton", "tilelang") and device.type == "cuda":
+        index = (
+            device.index if device.index is not None else torch.cuda.current_device()
+        )
+
+        return _cuda_path_weight_mode(index)
+
+    return "original"
+
+
+@cache
+def _cuda_path_weight_mode(index: int) -> str:
+    return (
+        "folded"
+        if torch.cuda.get_device_name(index) == "NVIDIA GeForce RTX 5090"
+        else "original"
+    )
+
+
 class AtomicMoment(ExactBuffers):
     """Edge TP of neighbor features with edge harmonics, summed onto atoms.
 
@@ -64,6 +87,8 @@ class AtomicMoment(ExactBuffers):
         L3: Output weights, as for :class:`carnet.compact.product.TensorProduct`.
         num_average_neigh: Average neighbor count; the sum is divided by its root.
         radial_output_dim: Width of the radial basis.
+        path_weight_mode: Use rank-wise multiplication (original), a single packed
+            multiplication, or fold the path factors into the final radial projection.
         radial_mlp_hidden_layers: Hidden layers of the radial MLP; an int means
             that many of width F.
         tp_path_mode, tp_path_polar_only, level: Path selection.
@@ -91,10 +116,17 @@ class AtomicMoment(ExactBuffers):
         Nz: int = 1,
         edge_strategy: str = "dense",
         backend: str = "torch",
+        path_weight_mode: str | None = None,
     ):
         super().__init__()
         self.F = F
         self.L1 = L1
+        if path_weight_mode not in (None, "original", "packed", "folded"):
+            raise ValueError(f"Unknown path weight mode {path_weight_mode!r}")
+        if Nz != 1 and path_weight_mode not in (None, "original"):
+            raise ValueError("Packed and folded path weights require one sector")
+        self.path_weight_mode = path_weight_mode if Nz == 1 else "original"
+        self.backend = backend
         TP = TensorProductWeighted1 if Nz == 1 else TensorProductWeighted2
         self.tp = TP(
             F,
@@ -135,11 +167,34 @@ class AtomicMoment(ExactBuffers):
         Returns:
             (Na, Nz, F, W3).
         """
-        R = self.radial_mlp(radial_basis).view(-1, self.num_paths, self.F)
         n = atom_feats.shape[0]
-        M = self.tp.message(atom_feats, harmonics, R, edge_idx[1], edge_idx[0], n)
+        mode = self.path_weight_mode or default_path_weight_mode(
+            self.backend, radial_basis.device
+        )
+        if mode == "original":
+            R = self.radial_mlp(radial_basis).view(-1, self.num_paths, self.F)
+            M = self.tp.message(atom_feats, harmonics, R, edge_idx[1], edge_idx[0], n)
+        else:
+            W = self._edge_weights(radial_basis, mode)
+            M = self.tp.op(atom_feats, harmonics, W, edge_idx[1], edge_idx[0], n)
 
         return M * self.inv_sqrt_num_average_neigh
+
+    def _edge_weights(self, radial_basis: Tensor, mode: str) -> Tensor:
+        layers = self.radial_mlp.layers
+        projection = layers[-1]
+        factors = self.tp.packed_path_weights(projection.weight).flatten()
+        if mode == "packed":
+            weights = self.radial_mlp(radial_basis) * factors
+        else:
+            hidden = radial_basis
+            for i in range(len(layers) - 1):
+                hidden = layers[i](hidden)
+            weights = nn.functional.linear(
+                hidden, projection.weight * factors[:, None], projection.bias * factors
+            )
+
+        return weights.reshape(radial_basis.shape[0], 1, self.num_paths, self.F)
 
 
 class HyperMoment(nn.Module):
@@ -317,11 +372,16 @@ class Layer(nn.Module):
         edge_strategy: str = "dense",
         atom_strategy: str = "dense",
         backend: str = "torch",
+        path_weight_mode: str | None = None,
     ):
         super().__init__()
         if z2_sym_mode not in NZ:
             raise ValueError(
                 f"z2_sym_mode must be one of {list(NZ)}; got {z2_sym_mode!r}"
+            )
+        if z2_sym_mode != "none" and path_weight_mode not in (None, "original"):
+            raise ValueError(
+                "Packed and folded path weights require nonmagnetic single-sector features"
             )
         Nz = NZ[z2_sym_mode]
         self.z2_sym_mode = z2_sym_mode
@@ -358,7 +418,9 @@ class Layer(nn.Module):
             m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
         )
         if z2_sym_mode in ("none", "parity"):
-            self.atomic_moment = AtomicMoment(Nz=Nz, **am)
+            self.atomic_moment = AtomicMoment(
+                Nz=Nz, path_weight_mode=path_weight_mode, **am
+            )
         elif z2_sym_mode == "collinear":
             self.atomic_moment = AtomicMomentCollinear(**am, **magnetic)
         elif layer_index == 0:
@@ -508,6 +570,7 @@ class Backbone(nn.Module):
         edge_strategy: str | list[str] = "dense",
         atom_strategy: str | list[str] = "dense",
         backend: str = "torch",
+        path_weight_mode: str | None = None,
     ):
         super().__init__()
         self.num_layers = num_layers
@@ -597,6 +660,7 @@ class Backbone(nn.Module):
                     layer_index=i,
                     m_radial_output_dim=m_radial_output_dim,
                     m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+                    path_weight_mode=path_weight_mode,
                     edge_strategy=edge_strategies[i],
                     atom_strategy=atom_strategies[i],
                     backend=backend,
@@ -709,6 +773,7 @@ class InteratomicPotential(nn.Module):
         edge_strategy: str | list[str] = "dense",
         atom_strategy: str | list[str] = "dense",
         backend: str = "torch",
+        path_weight_mode: str | None = None,
     ):
         super().__init__()
         self.backbone = Backbone(
@@ -739,6 +804,7 @@ class InteratomicPotential(nn.Module):
             residual=residual,
             edge_strategy=edge_strategy,
             atom_strategy=atom_strategy,
+            path_weight_mode=path_weight_mode,
             backend=backend,
         )
         self.readout = StructureScalar(

@@ -24,7 +24,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--L", type=int, choices=(2, 3), required=True)
     parser.add_argument("--backend", choices=("triton", "tilelang"), required=True)
-    parser.add_argument("--system", default="nacl:1024")
+    parser.add_argument("--system", default="si:1024")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     selection_path = args.out.with_suffix(".selection.json")

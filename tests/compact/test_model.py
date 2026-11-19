@@ -96,6 +96,22 @@ def test_ip(mode, L):
             assert relative(rb[3][name], g) < RTOL64, name
 
 
+@pytest.mark.parametrize("mode", ["packed", "folded"])
+def test_path_weight_modes(mode):
+    cfg = config()
+    original = InteratomicPotential(r_cut=4.0, **cfg)
+    candidate = InteratomicPotential(r_cut=4.0, path_weight_mode=mode, **cfg)
+    scramble(original)
+    candidate.load_state_dict(original.state_dict())
+    system = (*periodic(5), torch.tensor([0, 1, 2, 0, 1]))
+    expected = force_loss_grad(original, *system)
+    actual = force_loss_grad(candidate, *system)
+    for x, y in zip(actual[:3], expected[:3]):
+        torch.testing.assert_close(x, y, rtol=RTOL64, atol=1e-13)
+    for name, grad in expected[3].items():
+        torch.testing.assert_close(actual[3][name], grad, rtol=RTOL64, atol=1e-13)
+
+
 @pytest.mark.parametrize(
     "options",
     [

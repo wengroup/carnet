@@ -242,7 +242,7 @@ def _resources(backend, launch, path):
     return records
 
 
-def _capture(rank, slot, *, system_name="nacl:1000", shared=False):
+def _capture(rank, slot, *, system_name="si:1024", shared=False):
     from natto.ops import triton as kernels
 
     config = bench.model_config(rank, 2, 128)

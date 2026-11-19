@@ -18,10 +18,16 @@ from pathlib import Path
 def main(argv=None):
     """Run one matrix task and summarize repeat variability and capacity results."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--systems", nargs="+", default=["nacl:1000"])
-    parser.add_argument("--L", nargs="+", type=int, default=[2])
-    parser.add_argument("--layers", nargs="+", type=int, default=[2, 3])
-    parser.add_argument("--channels", nargs="+", type=int, default=[128])
+    parser.add_argument(
+        "--matrix",
+        choices=("development", "full"),
+        default="development",
+        help="Select workloads; explicit axis options override this selection.",
+    )
+    parser.add_argument("--systems", nargs="+")
+    parser.add_argument("--L", nargs="+", type=int, default=[2, 3])
+    parser.add_argument("--layers", nargs="+", type=int)
+    parser.add_argument("--channels", nargs="+", type=int)
     parser.add_argument(
         "--implementations",
         nargs="+",
@@ -32,9 +38,10 @@ def main(argv=None):
     parser.add_argument("--out", type=Path, default=Path("results"))
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--threads", type=int, default=2)
-    parser.add_argument("--trials", type=int, default=3)
-    parser.add_argument("--warmup", type=int, default=5)
-    parser.add_argument("--repeats", type=int, default=20)
+    parser.add_argument("--trials", type=int)
+    parser.add_argument("--preset", choices=("quick", "detailed"), default="quick")
+    parser.add_argument("--warmup", type=int)
+    parser.add_argument("--repeats", type=int)
     parser.add_argument(
         "--steps",
         nargs="+",
@@ -44,6 +51,12 @@ def main(argv=None):
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args(argv)
+    full = args.matrix == "full"
+    args.systems = args.systems or (["si:512", "si:1024"] if full else ["si:1024"])
+    args.layers = args.layers or ([2, 3] if full else [2])
+    args.channels = args.channels or ([64, 128, 256] if full else [128])
+    if args.trials is None:
+        args.trials = 1 if args.preset == "quick" else 3
     matrix = [
         dict(system=s, L=l, layers=d, channels=f)
         for s, l, d, f in itertools.product(
@@ -56,7 +69,11 @@ def main(argv=None):
         return 0
     if args.task_index is None or not 0 <= args.task_index < len(matrix):
         parser.error("task-index must identify a row in --list")
-    if args.trials < 1 or args.repeats < 1 or args.warmup < 0:
+    if (
+        args.trials < 1
+        or (args.repeats is not None and args.repeats < 1)
+        or (args.warmup is not None and args.warmup < 0)
+    ):
         parser.error("trials/repeats must be positive and warmup nonnegative")
     case = matrix[args.task_index]
     folder = args.out / f"task-{args.task_index:03d}"
@@ -94,13 +111,15 @@ def main(argv=None):
                 args.device,
                 "--threads",
                 str(args.threads),
-                "--warmup",
-                str(args.warmup),
-                "--repeats",
-                str(args.repeats),
+                "--preset",
+                args.preset,
                 "--out",
                 str(output),
             ]
+            for option in ("warmup", "repeats"):
+                value = getattr(args, option)
+                if value is not None:
+                    command.extend([f"--{option}", str(value)])
             if implementation in ("triton", "tilelang"):
                 command += [
                     "--edge-strategy",

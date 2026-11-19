@@ -5,10 +5,10 @@ every later backend (compiled PyTorch, fused kernels) is measured the same way.
 
 Workloads
     ``model``: production MatPES settings (F=128, L=2 or 3, 2 or 3 layers,
-    max_degree 3, full polar paths, Chebyshev 8, r_cut 6 A, radial and output
+    max_degree 3, full polar paths, Chebyshev 8, r_cut 5 A, radial and output
     MLPs 128x128, ZBL on).
-    ``system``: rocksalt NaCl or diamond Si supercells of 8, 512, 1000, 1024, 4096 or 8000 atoms
-    (32 neighbors per atom at 6 A), or a batch of jittered small cells.
+    ``system``: diamond Si supercells of 8, 512, 1000, 1024, 4096 or 8000 atoms
+    (28 neighbors per atom at 5 A), or a batch of jittered small cells.
 
 Steps
     ``energy``: forward under ``no_grad``.
@@ -49,10 +49,10 @@ Exit status
 Usage::
 
     python dev/compact/bench.py --model compact --L 2 --layers 2 \
-        --system nacl:1000 --steps energy,forces,train --device cuda --compile \
+        --system si:1000 --steps energy,forces,train --device cuda --compile \
         --out results.jsonl
 
-    python dev/compact/bench.py --check --L 2 --layers 2 --system nacl:8
+    python dev/compact/bench.py --check --L 2 --layers 2 --system si:8
 
 ``--check`` compares the compact model with CarNet's full-array model on the
 workload, with shared parameters, and prints the largest relative differences
@@ -80,29 +80,25 @@ import torch
 TOLERANCES = {"float64": 1e-12, "float32": 1e-4}
 
 SYSTEMS = {
-    "nacl:8": 1,
-    "nacl:512": 4,
-    "nacl:1000": 5,
-    "nacl:1024": (4, 4, 8),
-    "nacl:4096": 8,
-    "nacl:8000": 10,
+    "si:8": 1,
+    "si:512": 4,
+    "si:1000": 5,
+    "si:1024": (4, 4, 8),
+    "si:4096": 8,
+    "si:8000": 10,
 }
-SYSTEMS.update(
-    {name.replace("nacl:", "si:"): rep for name, rep in list(SYSTEMS.items())}
-)
-LATTICE_A = 5.64
 SI_LATTICE_A = 5.43
 JITTER = 0.05
 
 
 def model_config(L: int, layers: int, F: int = 128, z2_sym_mode: str = "none") -> dict:
-    """Production MatPES settings at weight L and the given depth."""
+    """MatPES-sized architecture with a 5 Angstrom benchmark cutoff."""
     return dict(
         F=F,
         feature_max_L=L,
         polyadics_max_L=L,
         num_atom_types=89,
-        r_cut=6.0,
+        r_cut=5.0,
         num_layers=layers,
         num_average_neigh=32.0,
         max_degree=3,
@@ -142,28 +138,19 @@ def resolved_config(kind: str, config: dict) -> dict:
     return {**defaults, **config}
 
 
-def build_system(name: str, r_cut: float = 6.0, seed: int = 0) -> dict:
+def build_system(name: str, r_cut: float = 5.0, seed: int = 0) -> dict:
     """A periodic system with its neighbor list, as tensors.
 
-    ``nacl:N``: rocksalt NaCl, a = 5.64 A, a supercell of N atoms, with
-    positions jittered by 0.05 A so no symmetry makes terms vanish.
-    ``si:N`` uses diamond Si with a = 5.43 A and the same jitter and supercells.
-    Supercells are cubic except N=1024, which repeats the conventional cell 4x4x8.
+    ``si:N`` selects a registered size; ``si:AxBxC`` gives positive integer
+    conventional-cell repeats for capacity studies. Diamond Si uses a = 5.43 A
+    and positions jittered by 0.05 A. Registered sizes are cubic except N=1024,
+    which repeats the conventional cell 4x4x8.
     """
     from ase.build import bulk
     from matscipy.neighbours import neighbour_list
 
-    if name not in SYSTEMS:
-        raise ValueError(f"system must be one of {sorted(SYSTEMS)}")
-    rep = SYSTEMS[name]
-    repeats = (rep, rep, rep) if isinstance(rep, int) else rep
-    silicon = name.startswith("si:")
-    atoms = bulk(
-        "Si" if silicon else "NaCl",
-        "diamond" if silicon else "rocksalt",
-        a=SI_LATTICE_A if silicon else LATTICE_A,
-        cubic=True,
-    ).repeat(repeats)
+    repeats = _supercell_repeats(name)
+    atoms = bulk("Si", "diamond", a=SI_LATTICE_A, cubic=True).repeat(repeats)
     rng = np.random.default_rng(seed)
     atoms.positions += rng.normal(scale=JITTER, size=atoms.positions.shape)
     i, j, S = neighbour_list("ijS", atoms, r_cut)
@@ -177,6 +164,18 @@ def build_system(name: str, r_cut: float = 6.0, seed: int = 0) -> dict:
         atomic_number=torch.as_tensor(numbers, dtype=torch.long),
         num_atoms=torch.tensor([len(atoms)]),
     )
+
+
+def _supercell_repeats(name):
+    if name in SYSTEMS:
+        rep = SYSTEMS[name]
+
+        return (rep, rep, rep) if isinstance(rep, int) else rep
+    if name.startswith("si:"):
+        parts = name[3:].split("x")
+        if len(parts) == 3 and all(p.isdecimal() and int(p) > 0 for p in parts):
+            return tuple(map(int, parts))
+    raise ValueError("system must be a registered Si size or si:AxBxC")
 
 
 def evaluate(model, system: dict, create_graph: bool, with_stress: bool = True):
@@ -429,6 +428,7 @@ def environment(device: torch.device) -> dict:
 
 def measurement(args) -> dict:
     return dict(
+        preset=getattr(args, "preset", None),
         warmup=args.warmup,
         repeats=args.repeats,
         sync="device synchronization before and after every step",
@@ -455,7 +455,7 @@ def measurement(args) -> dict:
 def system_spec(args, r_cut: float) -> dict:
     return dict(
         name=args.system,
-        lattice_a=SI_LATTICE_A if args.system.startswith("si:") else LATTICE_A,
+        lattice_a=SI_LATTICE_A,
         jitter=JITTER,
         r_cut=r_cut,
         seed=args.seed,
@@ -484,6 +484,7 @@ def benchmark(args, emit) -> None:
         layers=args.layers,
         F=args.F,
         system=args.system,
+        path_weight_mode=config.get("path_weight_mode"),
         edge_strategy=config.get("edge_strategy"),
         atom_strategy=config.get("atom_strategy"),
         backend=config.get("backend"),
@@ -518,6 +519,11 @@ def benchmark(args, emit) -> None:
             atoms=int(system["num_atoms"].sum()), edges=int(system["edge_idx"].shape[1])
         )
         if args.model == "compact":
+            from carnet.compact.model import default_path_weight_mode
+
+            base["path_weight_mode"] = config[
+                "path_weight_mode"
+            ] or default_path_weight_mode(args.backend, device)
             try:
                 error = strategy_check(model, config, system)
             except ReferenceOutOfMemory:
@@ -658,6 +664,7 @@ def compact_config(args) -> dict:
     """The compact model's configuration with the requested strategies and backend."""
     return dict(
         model_config(args.L, args.layers, args.F),
+        path_weight_mode=getattr(args, "path_weight_mode", None),
         edge_strategy=strategy_arg(args.edge_strategy),
         atom_strategy=strategy_arg(args.atom_strategy),
         backend=args.backend,
@@ -684,7 +691,19 @@ def strategy_check(model, config: dict, system: dict) -> float | None:
         ReferenceOutOfMemory: If the dense reference runs out of memory; an out of
             memory of the candidate propagates as ``torch.OutOfMemoryError``.
     """
-    if config["edge_strategy"] == "dense" and config["atom_strategy"] == "dense":
+    from carnet.compact.model import default_path_weight_mode
+
+    if (
+        config["edge_strategy"] == "dense"
+        and config["atom_strategy"] == "dense"
+        and (
+            config.get("path_weight_mode")
+            or default_path_weight_mode(
+                config.get("backend", "torch"), next(model.parameters()).device
+            )
+        )
+        == "original"
+    ):
         return None
     p = next(model.parameters())
     try:
@@ -712,7 +731,13 @@ def _dense_reference_outputs(model, config: dict, system: dict):
     """Return detached reference values, releasing the reference model on return."""
     parameter = next(model.parameters())
     dense = build_model(
-        "compact", {**config, "edge_strategy": "dense", "atom_strategy": "dense"}
+        "compact",
+        {
+            **config,
+            "edge_strategy": "dense",
+            "atom_strategy": "dense",
+            "path_weight_mode": "original",
+        },
     ).to(device=parameter.device, dtype=parameter.dtype)
     dense.load_state_dict(model.state_dict(), strict=True)
     energy, forces, _ = evaluate(dense, system, create_graph=False, with_stress=False)
@@ -807,8 +832,14 @@ def main(argv=None) -> int:
     parser.add_argument("--L", type=int, default=2)
     parser.add_argument("--layers", type=int, default=2)
     parser.add_argument("--F", type=int, default=128)
-    parser.add_argument("--system", default="nacl:1000", choices=sorted(SYSTEMS))
+    parser.add_argument(
+        "--system", default="si:1024", help="registered si:N size or si:AxBxC repeats"
+    )
     parser.add_argument("--steps", default="forces,train")
+    parser.add_argument(
+        "--path-weight-mode",
+        choices=("original", "packed", "folded"),
+    )
     parser.add_argument(
         "--edge-strategy", default="dense", help="compact only; per layer: a,b"
     )
@@ -826,8 +857,9 @@ def main(argv=None) -> int:
     )
     parser.add_argument("--dtype", default="float32", choices=["float32", "float64"])
     parser.add_argument("--compile", action="store_true")
-    parser.add_argument("--warmup", type=int, default=5)
-    parser.add_argument("--repeats", type=int, default=20)
+    parser.add_argument("--preset", choices=("quick", "detailed"), default="quick")
+    parser.add_argument("--warmup", type=int)
+    parser.add_argument("--repeats", type=int)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--threads", type=int, default=None, help="CPU threads")
     parser.add_argument("--out", type=Path, default=None, help="append JSON lines")
@@ -852,6 +884,12 @@ def main(argv=None) -> int:
         help="explicit calibration only; save a new profile and candidate JSONL",
     )
     args = parser.parse_args(argv)
+    if args.model == "full" and args.path_weight_mode not in (None, "original"):
+        parser.error("--path-weight-mode packed or folded requires --model compact")
+    if args.warmup is None:
+        args.warmup = 5
+    if args.repeats is None:
+        args.repeats = 10
     if args.gpu_profile or args.gpu_schedule or args.tune_gpu:
         if (
             args.model != "compact"

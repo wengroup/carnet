@@ -287,6 +287,22 @@ class TensorProductWeighted1(_EdgeTensorProduct):
     x: (..., Nz, F, W1), y: (..., W2) with no sector axis, R: (..., P, F).
     """
 
+    def packed_path_weights(self, like: Tensor) -> Tensor:
+        """Collect single-sector weights in radial path order.
+
+        Args:
+            like: Supplies dtype and device for paths with a fixed unit weight.
+
+        Returns:
+            Path factors of shape (paths, channels), including fixed unit rows.
+        """
+        return torch.cat(
+            [
+                like.new_ones((1, self.F)) if kernel is None else kernel.path_weight()
+                for kernel in self.kernels
+            ]
+        )
+
 
 class TensorProductWeighted2(_EdgeTensorProduct):
     r"""Edge TP with radial weights for Nz = 2 features and a sectorless y.

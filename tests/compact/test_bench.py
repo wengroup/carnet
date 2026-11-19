@@ -65,7 +65,7 @@ def test_source_state_outside_git(tmp_path):
     assert state["dirty"] is None
 
 
-@pytest.mark.parametrize("system", ["nacl:8", "si:8"])
+@pytest.mark.parametrize("system", ["si:8"])
 def test_record(tmp_path, system):
     pytest.importorskip("ase")
     pytest.importorskip("matscipy")
@@ -93,7 +93,7 @@ def test_record(tmp_path, system):
     assert record["measurement"]["compile"] is False
 
 
-TINY = "--system nacl:8 --F 4 --L 1 --layers 1 --warmup 0 --repeats 1 --device cpu"
+TINY = "--system si:8 --F 4 --L 1 --layers 1 --warmup 0 --repeats 1 --device cpu"
 
 
 def test_failed_step_exits_nonzero(tmp_path):
@@ -220,7 +220,7 @@ def test_md_step_rebuilds_neighbors(monkeypatch):
     """The full-step workload includes moving geometry and neighbor construction."""
     import matscipy.neighbours
 
-    system = bench.build_system("nacl:8")
+    system = bench.build_system("si:8")
     calls = []
     cutoffs = []
     original = matscipy.neighbours.neighbour_list
@@ -443,21 +443,21 @@ def test_tp_attribution_uses_launch_correlation_and_thread():
 @pytest.mark.parametrize("atoms, repeats", [(512, (4, 4, 4)), (1024, (4, 4, 8))])
 def test_benchmark_supercell_sizes(atoms, repeats):
     """Requested sizes preserve density, composition and periodic neighbors."""
-    system = bench.build_system(f"nacl:{atoms}")
+    system = bench.build_system(f"si:{atoms}")
     assert system["pos"].shape == (atoms, 3)
     assert system["num_atoms"].item() == atoms
     numbers, counts = torch.unique(system["atomic_number"], return_counts=True)
-    assert numbers.tolist() == [11, 17]
-    assert counts.tolist() == [atoms // 2, atoms // 2]
-    expected = torch.tensor(repeats, dtype=system["cell"].dtype) * bench.LATTICE_A
+    assert numbers.tolist() == [14]
+    assert counts.tolist() == [atoms]
+    expected = torch.tensor(repeats, dtype=system["cell"].dtype) * bench.SI_LATTICE_A
     torch.testing.assert_close(system["cell"], torch.diag(expected))
     assert torch.linalg.det(system["cell"]) > 0
-    assert system["edge_idx"].shape == (2, atoms * 32)
+    assert system["edge_idx"].shape == (2, atoms * 28)
     i, j = system["edge_idx"]
     vectors = system["pos"][j] - system["pos"][i] + system["shifts"] @ system["cell"]
     distances = vectors.norm(dim=1)
     assert distances.min() > 2.0
-    assert distances.max() < 6.0
+    assert distances.max() < 5.0
 
 
 def test_timeline_counts_overlapping_gpu_activity_once(tmp_path):
@@ -510,3 +510,12 @@ def test_shared_weight_screen_rejects_existing_outputs(tmp_path, monkeypatch, ex
     with pytest.raises(FileExistsError):
         module.main()
     assert {p.name: p.read_bytes() for p in tmp_path.iterdir()} == before
+
+
+def test_capacity_supercell_matches_registered_geometry():
+    registered = bench.build_system("si:1024")
+    explicit = bench.build_system("si:4x4x8")
+    for key in registered:
+        torch.testing.assert_close(explicit[key], registered[key])
+    with pytest.raises(ValueError):
+        bench.build_system("nacl:1024")
