@@ -4,6 +4,7 @@ import math
 
 import torch
 from torch import Tensor, nn
+from torch.nn import functional as F
 
 
 class LinearCombination(nn.Module):
@@ -526,15 +527,19 @@ class LinearMap3(nn.Module):
         Returns:
             Tensor of shape ``(N, Nz, F', t)``.
         """
-        s_in = self.scale_in[atom_type][:, None, :, None]  # (N, 1, F, 1)
-        s_out = self.scale_out[atom_type][:, None, :, None]  # (N, 1, F', 1)
+        # Embedding looks up the same species rows as table[atom_type]. Its
+        # backward efficiently sums gradients from atoms sharing a species.
+        s_in = F.embedding(atom_type, self.scale_in)[:, None, :, None]  # (N, 1, F, 1)
+        s_out = F.embedding(atom_type, self.scale_out)[
+            :, None, :, None
+        ]  # (N, 1, F', 1)
 
         # (F', F) @ (N, Nz, F, t) -> (N, Nz, F', t); matmul broadcasts.
         out = torch.matmul(self.weight, input * s_in)
         out.mul_(s_out)
 
         if self.bias is not None:
-            b = self.bias[atom_type]  # (N, F')
+            b = F.embedding(atom_type, self.bias)  # (N, F')
             # Invariant bias → even Z2 sector (Nz=0), scalar position (T=0) only.
             out[..., 0, :, 0] = out[..., 0, :, 0] + b
 
