@@ -253,3 +253,26 @@ historical run snapshots and measurements remain unchanged. Report both atoms
 and directed edges. Use `--system si:512` or `si:1024`; capacity studies may use
 explicit ASE conventional-cell repeats, for example `--system si:8x8x16`.
 The architecture and feature-normalization settings otherwise remain unchanged.
+
+## Reciprocal radial weights
+
+The compact nonmagnetic benchmark defaults to `--radial-sharing reciprocal`.
+Use `--radial-sharing directed` for the original one-weight-row-per-edge
+calculation. Both modes retain all directed tensor products.
+
+For a physical graph, prepare the indices once and pass them to the compact
+potential on each evaluation:
+
+```python
+from carnet.compact.reciprocal import ReciprocalEdges
+
+pairs = ReciprocalEdges.from_graph(edge_idx, integer_image_shifts).to(device)
+energy, atomic_energies = model(
+    edge_vectors, edge_idx.to(device), atom_types, num_atoms, reciprocal=pairs
+)
+```
+
+Rebuild the metadata when the edge order, connectivity or image shifts change.
+Unmatched edges get individual weight rows. Omit the metadata for independent
+directed-edge derivatives. Setting `radial_sharing="directed"` on the model
+forces directed execution even when the caller supplies a pair map.

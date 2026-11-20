@@ -519,3 +519,42 @@ def test_capacity_supercell_matches_registered_geometry():
         torch.testing.assert_close(explicit[key], registered[key])
     with pytest.raises(ValueError):
         bench.build_system("nacl:1024")
+
+
+@pytest.mark.parametrize("mode", ["reciprocal", "directed"])
+def test_check_uses_selected_radial_rows(monkeypatch, mode):
+    observed = []
+    evaluate = bench.evaluate
+
+    def observe(model, system, **kwargs):
+        if model.__class__.__module__ == "carnet.compact.model":
+            rows = system.get("reciprocal")
+            observed.append(
+                len(rows.representative_edge)
+                if rows is not None
+                else system["edge_idx"].shape[1]
+            )
+
+        return evaluate(model, system, **kwargs)
+
+    monkeypatch.setattr(bench, "evaluate", observe)
+    status = bench.main(
+        [
+            "--check",
+            "--system",
+            "si:8",
+            "--layers",
+            "1",
+            "--F",
+            "4",
+            "--L",
+            "1",
+            "--device",
+            "cpu",
+            "--radial-sharing",
+            mode,
+        ]
+    )
+    assert status == 0
+    edges = bench.build_system("si:8")["edge_idx"].shape[1]
+    assert observed == [edges // 2 if mode == "reciprocal" else edges] * 2

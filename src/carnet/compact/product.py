@@ -237,7 +237,7 @@ class _EdgeTensorProduct(_TensorProductBase):
         Returns:
             Shape (..., Nz', F, W3), with the output weights concatenated.
         """
-        return self.op.edges(x, y, self._weights(R))
+        return self.op.edges(x, y, self.prepare_weights(R))
 
     def message(
         self,
@@ -261,11 +261,11 @@ class _EdgeTensorProduct(_TensorProductBase):
         Returns:
             Shape (num_receivers, Nz', F, W3).
         """
-        W = self._weights(R)
+        W = self.prepare_weights(R)
 
         return self.op(x, y, W, sender, receiver, num_receivers)
 
-    def _weights(self, R: Tensor) -> Tensor:
+    def prepare_weights(self, R: Tensor) -> Tensor:
         """Radial weights (..., P, F) times the learned ones: (..., e, P, F)."""
         W = []
         for idx, l3 in enumerate(self.L3):

@@ -33,6 +33,7 @@ from carnet.compact.product import (
     TensorProductWeighted1,
     TensorProductWeighted2,
 )
+from carnet.compact.reciprocal import ReciprocalEdges
 from carnet.model._cutoff import as_cutoff_tensor
 from carnet.model.readout import StructureScalar
 from carnet.model.zbl import ZBLEnergy
@@ -156,6 +157,7 @@ class AtomicMoment(ExactBuffers):
         atom_feats: Tensor,
         radial_basis: Tensor,
         harmonics: Tensor,
+        reciprocal: ReciprocalEdges | None = None,
     ) -> Tensor:
         """
         Args:
@@ -172,10 +174,28 @@ class AtomicMoment(ExactBuffers):
             self.backend, radial_basis.device
         )
         if mode == "original":
-            R = self.radial_mlp(radial_basis).view(-1, self.num_paths, self.F)
-            M = self.tp.message(atom_feats, harmonics, R, edge_idx[1], edge_idx[0], n)
+            R = self.radial_mlp(radial_basis).reshape(
+                len(radial_basis), self.num_paths, self.F
+            )
+            W = self.tp.prepare_weights(R)
         else:
             W = self._edge_weights(radial_basis, mode)
+
+        if reciprocal is not None and self.backend == "tilelang":
+            M = reciprocal.two_pass_message(
+                self.tp.op, atom_feats, harmonics, W, edge_idx
+            )
+        elif reciprocal is not None:
+            M = self.tp.op(
+                atom_feats,
+                harmonics,
+                W,
+                edge_idx[1],
+                edge_idx[0],
+                n,
+                weight_rows=reciprocal.weight_rows,
+            )
+        else:
             M = self.tp.op(atom_feats, harmonics, W, edge_idx[1], edge_idx[0], n)
 
         return M * self.inv_sqrt_num_average_neigh
@@ -473,6 +493,7 @@ class Layer(nn.Module):
         radial_basis: Tensor,
         harmonics: Tensor,
         magnetic: dict[str, Tensor] | None = None,
+        reciprocal: ReciprocalEdges | None = None,
     ) -> Tensor:
         """
         Args:
@@ -492,9 +513,10 @@ class Layer(nn.Module):
         x = atom_feats
         if self.linear_channel_input is not None:
             x = self.linear_channel_input(x)
-        am = self.atomic_moment(
-            edge_idx, x, radial_basis, harmonics, **(magnetic or {})
+        options = (
+            {"reciprocal": reciprocal} if reciprocal is not None else (magnetic or {})
         )
+        am = self.atomic_moment(edge_idx, x, radial_basis, harmonics, **options)
         am = self.linear_channel_atomic(am, atom_type)
         hm = self.hyper_moment(am, atom_type)
         if self.linear_channel_hyper is not None:
@@ -571,8 +593,13 @@ class Backbone(nn.Module):
         atom_strategy: str | list[str] = "dense",
         backend: str = "torch",
         path_weight_mode: str | None = None,
+        radial_sharing: str = "reciprocal",
     ):
         super().__init__()
+        if radial_sharing not in ("directed", "reciprocal"):
+            raise ValueError("radial_sharing must be directed or reciprocal")
+        self.radial_sharing = radial_sharing
+        self.backend = backend
         self.num_layers = num_layers
         self.z2_sym_mode = z2_sym_mode
         self.Nz = NZ[z2_sym_mode]
@@ -676,6 +703,7 @@ class Backbone(nn.Module):
         scalar_only: bool = False,
         magmom: Tensor | None = None,
         atomic_number: Tensor | None = None,
+        reciprocal: ReciprocalEdges | None = None,
     ) -> list[Tensor]:
         """
         Args:
@@ -692,15 +720,27 @@ class Backbone(nn.Module):
         if self.Nz == 2:
             x = torch.cat([x, torch.zeros_like(x)], dim=1)
 
+        if self.radial_sharing == "directed" or self.z2_sym_mode not in (
+            "none",
+            "parity",
+        ):
+            reciprocal = None
+        radial_vectors = edge_vector
+        if reciprocal is not None:
+            if len(reciprocal.weight_rows) != edge_idx.shape[1]:
+                raise ValueError(
+                    "reciprocal metadata and graph have different edge counts"
+                )
+            radial_vectors = edge_vector.index_select(0, reciprocal.representative_edge)
         n = nn.functional.normalize(edge_vector, p=2.0, dim=-1)
         harmonics = self.harmonics(n)
-        radial = self.radial_module(torch.linalg.vector_norm(edge_vector, dim=-1))
+        radial = self.radial_module(torch.linalg.vector_norm(radial_vectors, dim=-1))
         magnetic = self._magnetic(magmom, atom_type, atomic_number)
 
         out = []
         size = 1 if scalar_only else width(self.final_output_max_L)
         for i, layer in enumerate(self.layers):
-            x = layer(edge_idx, atom_type, x, radial, harmonics, magnetic)
+            x = layer(edge_idx, atom_type, x, radial, harmonics, magnetic, reciprocal)
             if return_all or i == self.num_layers - 1:
                 out.append(x[..., :size])
         return out
@@ -736,6 +776,9 @@ class InteratomicPotential(nn.Module):
 
     Arguments are those of :class:`carnet.model.ip.InteratomicPotential`, and
     ``edge_strategy``, ``atom_strategy`` and ``backend`` of :class:`Backbone`.
+    With ``radial_sharing="reciprocal"`` (default), pass a graph's
+    :class:`ReciprocalEdges` to share distance-dependent weights. Use
+    ``radial_sharing="directed"`` to evaluate one radial row per edge.
     """
 
     def __init__(
@@ -774,6 +817,7 @@ class InteratomicPotential(nn.Module):
         atom_strategy: str | list[str] = "dense",
         backend: str = "torch",
         path_weight_mode: str | None = None,
+        radial_sharing: str = "reciprocal",
     ):
         super().__init__()
         self.backbone = Backbone(
@@ -805,6 +849,7 @@ class InteratomicPotential(nn.Module):
             edge_strategy=edge_strategy,
             atom_strategy=atom_strategy,
             path_weight_mode=path_weight_mode,
+            radial_sharing=radial_sharing,
             backend=backend,
         )
         self.readout = StructureScalar(
@@ -829,13 +874,19 @@ class InteratomicPotential(nn.Module):
         num_atoms: Tensor,
         atomic_number: Tensor = None,
         batch: Tensor = None,
+        reciprocal: ReciprocalEdges | None = None,
     ) -> tuple[Tensor, Tensor]:
         """
         Returns:
             Energy per configuration (n_configs,) and per atom (n_atoms,).
         """
         feats = self.backbone(
-            edge_vector, edge_idx, atom_type, return_all=True, scalar_only=True
+            edge_vector,
+            edge_idx,
+            atom_type,
+            return_all=True,
+            scalar_only=True,
+            reciprocal=reciprocal,
         )
         energy, e_atom = self.readout(feats, atom_type, atomic_number, num_atoms, batch)
         if self.zbl is not None:

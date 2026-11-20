@@ -189,7 +189,12 @@ def evaluate(model, system: dict, create_graph: bool, with_stress: bool = True):
     idx = system["edge_idx"]
     vec = pos_s[idx[1]] + system["shifts"] @ cell_s - pos_s[idx[0]]
     energy, _ = model(
-        vec, idx, system["atom_type"], system["num_atoms"], system["atomic_number"]
+        vec,
+        idx,
+        system["atom_type"],
+        system["num_atoms"],
+        system["atomic_number"],
+        **({"reciprocal": system["reciprocal"]} if "reciprocal" in system else {}),
     )
     inputs = [pos, strain] if with_stress else [pos]
     with torch.profiler.record_function("phase/force_derivatives"):
@@ -213,6 +218,11 @@ def make_step(model, system: dict, step: str, optimizer=None, *, r_cut: float):
                     system["atom_type"],
                     system["num_atoms"],
                     system["atomic_number"],
+                    **(
+                        {"reciprocal": system["reciprocal"]}
+                        if "reciprocal" in system
+                        else {}
+                    ),
                 )[0]
 
     elif step == "forces":
@@ -287,6 +297,12 @@ def make_md_step(model, system: dict, r_cut: float):
                 ),
                 "shifts": torch.as_tensor(shifts, device=device, dtype=dtype),
             }
+            if "reciprocal" in current:
+                from carnet.compact.reciprocal import ReciprocalEdges
+
+                current["reciprocal"] = ReciprocalEdges.from_graph(
+                    torch.as_tensor(np.stack([i, j])), torch.as_tensor(shifts)
+                ).to(device)
             energy, forces, _ = evaluate(
                 model, current, create_graph=False, with_stress=False
             )
@@ -511,10 +527,13 @@ def benchmark(args, emit) -> None:
         )
         base["initial_parameters_sha256"] = _parameter_digest(model)
         model = model.to(device=device, dtype=dtype)
+        graph = build_system(args.system, config["r_cut"], args.seed)
         system = {
             k: (v.to(device, dtype) if v.is_floating_point() else v.to(device))
-            for k, v in build_system(args.system, config["r_cut"], args.seed).items()
+            for k, v in graph.items()
         }
+        if args.model == "compact":
+            _attach_radial_map(system, graph, config, device)
         base.update(
             atoms=int(system["num_atoms"].sum()), edges=int(system["edge_idx"].shape[1])
         )
@@ -665,6 +684,7 @@ def compact_config(args) -> dict:
     return dict(
         model_config(args.L, args.layers, args.F),
         path_weight_mode=getattr(args, "path_weight_mode", None),
+        radial_sharing=getattr(args, "radial_sharing", "reciprocal"),
         edge_strategy=strategy_arg(args.edge_strategy),
         atom_strategy=strategy_arg(args.atom_strategy),
         backend=args.backend,
@@ -696,6 +716,7 @@ def strategy_check(model, config: dict, system: dict) -> float | None:
     if (
         config["edge_strategy"] == "dense"
         and config["atom_strategy"] == "dense"
+        and ("reciprocal" not in system or config.get("radial_sharing") == "directed")
         and (
             config.get("path_weight_mode")
             or default_path_weight_mode(
@@ -737,12 +758,26 @@ def _dense_reference_outputs(model, config: dict, system: dict):
             "edge_strategy": "dense",
             "atom_strategy": "dense",
             "path_weight_mode": "original",
+            "radial_sharing": "directed",
         },
     ).to(device=parameter.device, dtype=parameter.dtype)
     dense.load_state_dict(model.state_dict(), strict=True)
     energy, forces, _ = evaluate(dense, system, create_graph=False, with_stress=False)
 
     return energy.detach(), forces.detach()
+
+
+def _attach_radial_map(system, graph, config, device):
+    """Attach a physical graph's radial indices for compact reciprocal evaluation."""
+    if config.get("radial_sharing") == "reciprocal" and config["z2_sym_mode"] in (
+        "none",
+        "parity",
+    ):
+        from carnet.compact.reciprocal import ReciprocalEdges
+
+        system["reciprocal"] = ReciprocalEdges.from_graph(
+            graph["edge_idx"], graph["shifts"].long()
+        ).to(device)
 
 
 def check(args, config: dict) -> dict:
@@ -774,6 +809,8 @@ def check(args, config: dict) -> dict:
                 k: (v.to(device, dt) if v.is_floating_point() else v.to(device))
                 for k, v in system.items()
             }
+            if model is compact:
+                _attach_radial_map(s, system, config, device)
             e, f, st = evaluate(model, s, create_graph=True)
             loss = e.pow(2).mean() + f.pow(2).mean() + st.pow(2).mean()
             names, params = zip(*sorted(model.named_parameters()))
@@ -836,6 +873,12 @@ def main(argv=None) -> int:
         "--system", default="si:1024", help="registered si:N size or si:AxBxC repeats"
     )
     parser.add_argument("--steps", default="forces,train")
+    parser.add_argument(
+        "--radial-sharing",
+        choices=("reciprocal", "directed"),
+        default="reciprocal",
+        help="radial evaluation for the compact nonmagnetic model",
+    )
     parser.add_argument(
         "--path-weight-mode",
         choices=("original", "packed", "folded"),

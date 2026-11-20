@@ -74,13 +74,13 @@ def periodic(n: int, seed: int = 0, a: float = 3.2, r_cut: float = 4.0):
 
 def energy_forces_stress(model, pos, cell, edge_idx, shifts, atom_type, training=True):
     """Energy, forces and stress through a strain on positions and cell."""
-    strain = torch.zeros(3, 3, dtype=pos.dtype, requires_grad=True)
+    strain = torch.zeros(3, 3, dtype=pos.dtype, device=pos.device, requires_grad=True)
     sym = 0.5 * (strain + strain.T)
     p = pos.detach().clone().requires_grad_(True)
     p_s = p + p @ sym
     cell_s = cell + cell @ sym
     vec = p_s[edge_idx[1]] + shifts @ cell_s - p_s[edge_idx[0]]
-    num_atoms = torch.tensor([len(pos)])
+    num_atoms = torch.tensor([len(pos)], device=pos.device)
     energy, _ = model(vec, edge_idx, atom_type, num_atoms)
     dE_dp, dE_ds = torch.autograd.grad(energy.sum(), [p, strain], create_graph=training)
     volume = torch.linalg.det(cell).abs()
