@@ -549,7 +549,12 @@ class Backbone(nn.Module):
 
     ``edge_strategy`` and ``atom_strategy`` choose how the TPs of every layer are
     evaluated, or of each layer when given as a list (see :class:`Layer`);
-    ``backend`` is where the ``fused`` strategies of every layer run.
+    ``backend`` selects where fused TPs run. On CUDA, ``backend="triton"``
+    also shares angular geometry when reciprocal radial sharing is active,
+    the supplied edge map contains a reverse pair, and ``polyadics_max_L``
+    is 2 or 3. The backbone evaluates harmonics once per representative
+    and reconstructs reverse directions by rank parity. This applies to
+    dense TP strategies as well, since geometry is prepared before the layers.
 
     Attributes:
         layer_max_L: Maximum weight of the features of each layer, for
@@ -732,8 +737,21 @@ class Backbone(nn.Module):
                     "reciprocal metadata and graph have different edge counts"
                 )
             radial_vectors = edge_vector.index_select(0, reciprocal.representative_edge)
-        n = nn.functional.normalize(edge_vector, p=2.0, dim=-1)
-        harmonics = self.harmonics(n)
+        share_angles = (
+            reciprocal is not None
+            and self.backend == "triton"
+            and edge_vector.is_cuda
+            and len(reciprocal.reverse_edge) > 0
+            and self.harmonics.L in (2, 3)
+        )
+        directions = nn.functional.normalize(
+            radial_vectors if share_angles else edge_vector, dim=-1
+        )
+        harmonics = self.harmonics(directions)
+        if share_angles:
+            from carnet.compact._angular_triton import expand_harmonics
+
+            harmonics = expand_harmonics(harmonics, reciprocal)
         radial = self.radial_module(torch.linalg.vector_norm(radial_vectors, dim=-1))
         magnetic = self._magnetic(magmom, atom_type, atomic_number)
 
