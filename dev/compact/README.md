@@ -276,3 +276,24 @@ Rebuild the metadata when the edge order, connectivity or image shifts change.
 Unmatched edges get individual weight rows. Omit the metadata for independent
 directed-edge derivatives. Setting `radial_sharing="directed"` on the model
 forces directed execution even when the caller supplies a pair map.
+
+## Frozen inference export
+
+Keep the regular compact checkpoint for exact inference and training resumption.
+For a single-sector nonmagnetic potential, export a separate file after training:
+
+```shell
+python -m carnet.compact.frozen compact.ckpt inference.pt --weights ema
+```
+
+Select `running` (the default) or `ema` explicitly when comparing predictions.
+Frozen inference requires float32 checkpoint weights for the selected parameter set
+and records float32 as the inference dtype. The default table has 512 cubic intervals per layer. The export refuses an
+existing destination. Reload with
+`from carnet.compact.frozen import load_frozen` and
+`model = load_frozen("inference.pt", device="cuda")`. Pass the usual compact
+model inputs, including the optional reciprocal edge map. CUDA uses inline
+Triton lookup; CPU uses the PyTorch reference. Keep coordinate gradients
+enabled for forces and stress. Validate the approximation against the same
+checkpoint and parameter set before deploying it, and export again after
+fine-tuning.

@@ -1,0 +1,124 @@
+"""Frozen radial interpolation and artifact publication regressions."""
+
+import lightning
+import pytest
+import torch
+
+from carnet.compact.frozen import _publish, export_frozen, load_frozen
+from carnet.compact.model import InteratomicPotential
+from carnet.training.pl_ip import InteratomicPotentialLitModule
+from tests.compact.test_acceptance import _config
+
+
+def test_bessel_first_interval(tmp_path):
+    config = dict(_config(), radial_basis_type="bessel")
+    model, module = _model(config)
+    checkpoint = tmp_path / "bessel.ckpt"
+    artifact = tmp_path / "bessel.pt"
+    torch.save(
+        {
+            "hyper_parameters": dict(module.hparams),
+            "state_dict": module.state_dict(),
+            "pytorch-lightning_version": lightning.__version__,
+        },
+        checkpoint,
+    )
+    with torch.inference_mode():
+        export_frozen(checkpoint, artifact)
+    model.double()
+    step = config["r_cut"] / 512
+    h = torch.tensor([0.0, 0.25, 0.5, 0.75, 1.0], dtype=torch.float64)[:, None]
+    r = (step * h[:, 0]).requires_grad_()
+    state = torch.load(artifact, weights_only=True)["state"]
+    for i, layer in enumerate(model.backbone.layers):
+        moment = layer.atomic_moment
+        factors = moment.tp.packed_path_weights(
+            moment.radial_mlp.layers[-1].weight
+        ).flatten()
+
+        def exact(r):
+            return moment.radial_mlp(model.backbone.radial_module(r)) * factors
+
+        a, b, c, d = state[f"backbone.layers.{i}.atomic_moment.coefficients"][
+            0
+        ].double()
+        torch.testing.assert_close(
+            a + h * (b + h * (c + h * d)), exact(r), atol=2e-7, rtol=1e-6
+        )
+        # Reverse-mode per-output derivative at the origin is analytically zero.
+        _, slopes = torch.autograd.functional.jvp(exact, r[1:], torch.ones_like(r[1:]))
+        expected = torch.cat((torch.zeros_like(slopes[:1]), slopes))
+        torch.testing.assert_close(
+            (b + h * (2 * c + 3 * h * d)) / step, expected, atol=3e-7, rtol=1e-4
+        )
+
+
+def test_retry_after_partial_write(tmp_path, monkeypatch):
+    path = tmp_path / "export.pt"
+
+    def fail(payload, stream):
+        stream.write(b"partial")
+        raise OSError("injected write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(torch, "save", fail)
+        with pytest.raises(OSError):
+            _publish({}, path)
+    assert list(tmp_path.iterdir()) == []
+    _publish({"version": 1}, path)
+    with pytest.raises(FileExistsError):
+        _publish({"version": 2}, path)
+    assert torch.load(path, weights_only=True) == {"version": 1}
+
+
+def test_frozen_dtype_contract(tmp_path):
+    model, module = _model(_config())
+    payload = dict(
+        hyper_parameters=dict(module.hparams), state_dict=module.state_dict()
+    )
+    key = next(
+        k
+        for k in payload["state_dict"]
+        if k.startswith("model.readout") and k.endswith("weight")
+    )
+    checkpoint, artifact = tmp_path / "regular.pt", tmp_path / "frozen.pt"
+    original = payload["state_dict"][key]
+    payload["state_dict"][key] = original.double().fill_(1.0000000009313226)
+    torch.save(payload, checkpoint)
+    with pytest.raises(ValueError, match="float32"):
+        export_frozen(checkpoint, artifact)
+    assert not artifact.exists()
+    payload["state_dict"][key] = original
+    torch.save(payload, checkpoint)
+    previous = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(torch.float64)
+        export_frozen(checkpoint, artifact, intervals=4)
+        assert torch.load(artifact, weights_only=True)["inference_dtype"] == "float32"
+        for dtype in (torch.float64, torch.float32):
+            torch.set_default_dtype(dtype)
+            restored = load_frozen(artifact)
+            assert {p.dtype for p in restored.parameters()} == {torch.float32}
+            torch.testing.assert_close(
+                restored.state_dict()[key.removeprefix("model.")],
+                original,
+                atol=0,
+                rtol=0,
+            )
+    finally:
+        torch.set_default_dtype(previous)
+
+
+def _model(config):
+    model = InteratomicPotential(**config).float()
+    module = InteratomicPotentialLitModule(
+        model,
+        loss_hparams=dict(
+            type="mse", normalize=True, energy_ratio=1.0, forces_ratio=1.0
+        ),
+        metrics_hparams=dict(type="mae", normalize=True),
+        ema_hparams=dict(beta=0.9),
+        other_hparams=dict(model=config),
+    )
+
+    return model, module

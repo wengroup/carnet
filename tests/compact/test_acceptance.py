@@ -6,6 +6,7 @@ float64 is restricted to the full-storage and compact dense PyTorch references.
 """
 
 import json
+from functools import partial
 
 import numpy as np
 import pytest
@@ -16,7 +17,9 @@ from ase.md.verlet import VelocityVerlet
 from lightning import Trainer
 from torch_geometric.loader import DataLoader
 
+from carnet.compact.frozen import export_frozen, load_frozen
 from carnet.compact.model import InteratomicPotential as CompactIP
+from carnet.compact.reciprocal import ReciprocalEdges
 from carnet.data.data import Config, get_edge_vec_batch
 from carnet.data.transform import ConsecutiveAtomType
 from carnet.ext.ase.calculator import CarnetCalculator
@@ -159,6 +162,28 @@ def test_training_checkpoint_ase(tmp_path, backend, strategy):
     after = restored(batch.clone())[:3]
     for actual, expected in zip(after, before):
         torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
+    if backend == "dense" or (backend == "triton" and strategy == "fused"):
+        artifact = tmp_path / "frozen.pt"
+        with torch.inference_mode():
+            export_frozen(checkpoint, artifact, weights="ema")
+        with torch.inference_mode():
+            frozen = load_frozen(artifact, device=device)
+        reciprocal = ReciprocalEdges.from_graph(
+            batch.edge_index, batch.shift_vector.long()
+        )
+        expected = restored._forward(
+            batch.clone(), partial(restored.ema, reciprocal=reciprocal)
+        )[:3]
+        predicted = restored._forward(
+            batch.clone(), partial(frozen, reciprocal=reciprocal)
+        )[:3]
+        if device == "cuda":
+            moved = load_frozen(artifact).cuda()
+            with pytest.raises(RuntimeError, match="load_frozen"):
+                restored._forward(batch.clone(), moved)
+        for actual, reference in zip(predicted, expected):
+            torch.testing.assert_close(actual, reference, rtol=3e-5, atol=2e-6)
+
     for use_ema in (False, True):
         expected = restored.forward_ema(batch.clone())[:3] if use_ema else after
         atoms = _atoms(repeat=2)
