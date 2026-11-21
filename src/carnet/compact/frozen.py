@@ -40,7 +40,12 @@ def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
     if not state:
         raise ValueError(f"Checkpoint has no {weights} model weights")
     _require_float32(state)
-    config.update(backend="torch", edge_strategy="dense", atom_strategy="dense")
+    config.update(
+        backend="torch",
+        edge_strategy="dense",
+        atom_strategy="dense",
+        radial_silu="torch",
+    )
     model = InteratomicPotential(**config).float()
     model.load_state_dict(state)
     backbone = model.backbone

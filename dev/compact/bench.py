@@ -683,6 +683,7 @@ def compact_config(args) -> dict:
     """The compact model's configuration with the requested strategies and backend."""
     return dict(
         model_config(args.L, args.layers, args.F),
+        radial_silu=getattr(args, "radial_silu", "torch"),
         path_weight_mode=getattr(args, "path_weight_mode", None),
         radial_sharing=getattr(args, "radial_sharing", "reciprocal"),
         edge_strategy=strategy_arg(args.edge_strategy),
@@ -716,6 +717,7 @@ def strategy_check(model, config: dict, system: dict) -> float | None:
     if (
         config["edge_strategy"] == "dense"
         and config["atom_strategy"] == "dense"
+        and config.get("radial_silu", "torch") == "torch"
         and ("reciprocal" not in system or config.get("radial_sharing") == "directed")
         and (
             config.get("path_weight_mode")
@@ -757,6 +759,7 @@ def _dense_reference_outputs(model, config: dict, system: dict):
             **config,
             "edge_strategy": "dense",
             "atom_strategy": "dense",
+            "radial_silu": "torch",
             "path_weight_mode": "original",
             "radial_sharing": "directed",
         },
@@ -794,7 +797,14 @@ def check(args, config: dict) -> dict:
     device = torch.device(args.device)
     full_config = model_config(args.L, args.layers, args.F)
     result = {}
-    for dtype_name in ("float64", "float32"):
+    # The native radial derivatives support FP32 candidates. Every candidate
+    # is still compared to the full-storage PyTorch model evaluated in FP64.
+    dtypes = (
+        ("float64", "float32")
+        if config.get("radial_silu", "torch") == "torch"
+        else ("float32",)
+    )
+    for dtype_name in dtypes:
         dtype = getattr(torch, dtype_name)
         torch.manual_seed(args.seed)
         full = build_model("full", full_config).to(device, dtype)
@@ -880,6 +890,9 @@ def main(argv=None) -> int:
         help="radial evaluation for the compact nonmagnetic model",
     )
     parser.add_argument(
+        "--radial-silu", choices=("torch", "triton", "tilelang"), default="torch"
+    )
+    parser.add_argument(
         "--path-weight-mode",
         choices=("original", "packed", "folded"),
     )
@@ -927,6 +940,8 @@ def main(argv=None) -> int:
         help="explicit calibration only; save a new profile and candidate JSONL",
     )
     args = parser.parse_args(argv)
+    if args.model == "full" and args.radial_silu != "torch":
+        parser.error("GPU radial SiLU requires --model compact")
     if args.model == "full" and args.path_weight_mode not in (None, "original"):
         parser.error("--path-weight-mode packed or folded requires --model compact")
     if args.warmup is None:

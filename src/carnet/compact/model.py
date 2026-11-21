@@ -23,6 +23,7 @@ import torch
 from natto.ops import GENERAL_STRATEGY, ExactBuffers, Harmonics, slice_sizes, width
 from torch import Tensor, nn
 
+from carnet.compact._silu import radial_activation
 from carnet.compact.magnetic import (
     AtomicMomentCollinear,
     AtomicMomentMagnetic,
@@ -118,6 +119,7 @@ class AtomicMoment(ExactBuffers):
         edge_strategy: str = "dense",
         backend: str = "torch",
         path_weight_mode: str | None = None,
+        radial_silu: str = "torch",
     ):
         super().__init__()
         self.F = F
@@ -147,6 +149,7 @@ class AtomicMoment(ExactBuffers):
             in_features=radial_output_dim,
             out_features=F * self.num_paths,
             hidden_features=radial_mlp_hidden_layers,
+            activation=radial_activation(radial_silu),
             out_activation=False,
         )
         self.register_exact("inv_sqrt_num_average_neigh", 1.0 / num_average_neigh**0.5)
@@ -393,6 +396,7 @@ class Layer(nn.Module):
         atom_strategy: str = "dense",
         backend: str = "torch",
         path_weight_mode: str | None = None,
+        radial_silu: str = "torch",
     ):
         super().__init__()
         if z2_sym_mode not in NZ:
@@ -402,6 +406,10 @@ class Layer(nn.Module):
         if z2_sym_mode != "none" and path_weight_mode not in (None, "original"):
             raise ValueError(
                 "Packed and folded path weights require nonmagnetic single-sector features"
+            )
+        if z2_sym_mode != "none" and radial_silu != "torch":
+            raise ValueError(
+                "GPU radial SiLU requires nonmagnetic single-sector features"
             )
         Nz = NZ[z2_sym_mode]
         self.z2_sym_mode = z2_sym_mode
@@ -439,7 +447,7 @@ class Layer(nn.Module):
         )
         if z2_sym_mode in ("none", "parity"):
             self.atomic_moment = AtomicMoment(
-                Nz=Nz, path_weight_mode=path_weight_mode, **am
+                Nz=Nz, path_weight_mode=path_weight_mode, radial_silu=radial_silu, **am
             )
         elif z2_sym_mode == "collinear":
             self.atomic_moment = AtomicMomentCollinear(**am, **magnetic)
@@ -556,6 +564,12 @@ class Backbone(nn.Module):
     and reconstructs reverse directions by rank parity. This applies to
     dense TP strategies as well, since geometry is prepared before the layers.
 
+    For the nonmagnetic model, ``radial_silu`` selects the radial MLP's SiLU
+    derivatives. Choose ``"torch"`` for PyTorch, or explicitly choose
+    ``"triton"`` or ``"tilelang"`` for contiguous CUDA float32 training.
+    The default is ``"torch"`` for every TP backend. GPU derivatives require
+    contiguous CUDA FP32 activations during training. Evaluation uses PyTorch.
+
     Attributes:
         layer_max_L: Maximum weight of the features of each layer, for
             :class:`carnet.compact.heads.AtomicTensor`.
@@ -599,6 +613,7 @@ class Backbone(nn.Module):
         backend: str = "torch",
         path_weight_mode: str | None = None,
         radial_sharing: str = "reciprocal",
+        radial_silu: str = "torch",
     ):
         super().__init__()
         if radial_sharing not in ("directed", "reciprocal"):
@@ -693,6 +708,7 @@ class Backbone(nn.Module):
                     m_radial_output_dim=m_radial_output_dim,
                     m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
                     path_weight_mode=path_weight_mode,
+                    radial_silu=radial_silu,
                     edge_strategy=edge_strategies[i],
                     atom_strategy=atom_strategies[i],
                     backend=backend,
@@ -836,6 +852,7 @@ class InteratomicPotential(nn.Module):
         backend: str = "torch",
         path_weight_mode: str | None = None,
         radial_sharing: str = "reciprocal",
+        radial_silu: str = "torch",
     ):
         super().__init__()
         self.backbone = Backbone(
@@ -867,6 +884,7 @@ class InteratomicPotential(nn.Module):
             edge_strategy=edge_strategy,
             atom_strategy=atom_strategy,
             path_weight_mode=path_weight_mode,
+            radial_silu=radial_silu,
             radial_sharing=radial_sharing,
             backend=backend,
         )
