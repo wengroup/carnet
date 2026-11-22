@@ -62,40 +62,83 @@ def test_dataset_rejects_unknown_column_name_key(tmp_path):
         )
 
 
-def test_processed_prefix_separates_same_basename_caches(tmp_path):
-    first_source = tmp_path / "first" / "train.json"
-    second_source = tmp_path / "second" / "train.json"
-    first_source.parent.mkdir()
-    second_source.parent.mkdir()
-    row = """
-  {
-    "coords": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
-    "atomic_number": [26, 26],
-    "energy": -1.0
-  }
-"""
-    first_source.write_text(f"[{row}]", encoding="utf-8")
-    second_source.write_text(f"[{row}, {row}]", encoding="utf-8")
-    cache_root = tmp_path / "cache"
+def _write_source(path, energy=1.0):
+    import json
 
-    primary = DatasetIP(
-        filename=first_source,
-        target_names=("energy",),
-        root=cache_root,
-        log=False,
-        processed_prefix="primary",
-    )
-    replay = DatasetIP(
-        filename=second_source,
-        target_names=("energy",),
-        root=cache_root,
-        log=False,
-        processed_prefix="replay",
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(
+            [
+                {
+                    "coords": [[0, 0, 0], [1, 0, 0], [3, 0, 0]],
+                    "atomic_number": [26, 26, 26],
+                    "energy": energy,
+                    "other_energy": 9.0,
+                }
+            ]
+        )
     )
 
-    assert primary.processed_paths[0] != replay.processed_paths[0]
-    assert len(primary) == 1
-    assert len(replay) == 2
+
+def test_json_always_reprocesses_source_and_settings(tmp_path):
+    source = tmp_path / "train.json"
+    _write_source(source)
+    first = DatasetIP(source, ["energy"], r_cut=2.1, save_processed=True)
+    assert first[0].edge_index.shape[1] == 4
+    _write_source(source, energy=5.0)
+    changed = DatasetIP(source, ["energy"], r_cut=4.0)
+    assert changed[0].edge_index.shape[1] == 6
+    assert changed[0].y["energy"].item() == 5.0
+    mapped = DatasetIP(source, ["energy"], column_names={"energy": "other_energy"})
+    assert mapped[0].y["energy"].item() == 9.0
+    other = tmp_path / "other" / "train.json"
+    _write_source(other, energy=7.0)
+    assert DatasetIP(other, ["energy"])[0].y["energy"].item() == 7.0
+    assert sorted(p.name for p in tmp_path.iterdir()) == [
+        "other",
+        "train.json",
+        "train.pt",
+    ]
+
+
+def test_processed_roundtrip_without_source_and_runtime_transform(tmp_path):
+    from torch_geometric.loader import DataLoader
+
+    from carnet.data.transform import ConsecutiveAtomType
+    from carnet.training.config import _read_atomic_numbers
+
+    source, output = tmp_path / "train.json", tmp_path / "train.pt"
+    _write_source(source)
+    original = DatasetIP(source, ["energy"], save_processed=True)
+    source.unlink()
+    restored = DatasetIP(output, ["energy"], transform=ConsecutiveAtomType([26]))
+    assert _read_atomic_numbers(output, "atomic_number") == [26]
+    assert torch.equal(restored[0].edge_index, original[0].edge_index)
+    assert torch.equal(restored[0].y["energy"], original[0].y["energy"])
+    assert next(iter(DataLoader(restored, batch_size=1))).num_graphs == 1
+    with pytest.raises(ValueError):
+        DatasetIP(output, ["energy"], r_cut=4.0)
+    with pytest.raises(ValueError):
+        DatasetIP(output, ["energy", "forces"])
+    saved_bytes = output.read_bytes()
+    with pytest.warns(UserWarning, match="already processed"):
+        loaded = DatasetIP(output, ["energy"], save_processed=True)
+    assert loaded[0].y["energy"].item() == original[0].y["energy"].item()
+    assert output.read_bytes() == saved_bytes
+
+
+def test_saving_never_overwrites_and_rejects_legacy_files(tmp_path):
+    source, output = tmp_path / "train.json", tmp_path / "train.pt"
+    _write_source(source)
+    output.write_bytes(b"existing")
+    with pytest.raises(FileExistsError):
+        DatasetIP(source, ["energy"], save_processed=True)
+    assert output.read_bytes() == b"existing"
+    torch.save(({}, {}), output)
+    with pytest.raises(ValueError):
+        DatasetIP(output, ["energy"])
+    with pytest.raises(ValueError):
+        DatasetIP(tmp_path / "train.csv", ["energy"])
 
 
 class _FakeConfig:
@@ -169,3 +212,149 @@ def test_get_magmom_value_range_collinear():
     assert stats["per_species_max"][26] == 3.0
     assert stats["per_species_min"][26] == 2.0
     assert stats["global_max"] == 3.0
+
+
+def test_training_loaders_save_and_reload_processed_splits(tmp_path):
+    import json
+
+    from carnet.training.config import _resolve_data_from_scratch
+    from carnet.training.run import get_dataloaders
+
+    source = tmp_path / "train.json"
+    _write_source(source)
+    rows = json.loads(source.read_text())
+    source.write_text(json.dumps(rows * 2))
+    paths = {split: tmp_path / f"{split}.pt" for split in ("train", "val", "test")}
+    settings = dict(
+        atomic_number=[26],
+        r_cut=5.0,
+        target_names=["energy"],
+        train_batch_size=2,
+        val_batch_size=2,
+        test_batch_size=2,
+    )
+    val_source, test_source = tmp_path / "val.json", tmp_path / "test.json"
+    val_source.write_text(source.read_text())
+    test_source.write_text(source.read_text())
+    original = get_dataloaders(
+        trainset_filename=source,
+        valset_filename=val_source,
+        testset_filename=test_source,
+        save_processed=True,
+        **settings,
+    )
+    source.unlink()
+    config = {"data": {"trainset_filename": paths["train"]}}
+    assert _resolve_data_from_scratch(config)["data"]["atomic_number"] == [26]
+    restored = get_dataloaders(
+        trainset_filename=paths["train"],
+        valset_filename=paths["val"],
+        testset_filename=paths["test"],
+        **settings,
+    )
+    for before, after in zip(original, restored):
+        batch_before, batch_after = next(iter(before)), next(iter(after))
+        assert batch_after.num_graphs == 2
+        assert torch.equal(batch_before.edge_index, batch_after.edge_index)
+        assert torch.equal(batch_before.atom_type, batch_after.atom_type)
+        assert torch.equal(batch_before.y["energy"], batch_after.y["energy"])
+
+
+def test_training_loaders_mix_json_and_processed_inputs(tmp_path):
+    from carnet.training.run import get_dataloaders
+
+    train = tmp_path / "train.json"
+    val = tmp_path / "val.json"
+    test = tmp_path / "test.json"
+    for source in (train, val, test):
+        _write_source(source)
+    DatasetIP(val, ["energy"], save_processed=True)
+    val_pt = val.with_suffix(".pt")
+    saved_bytes = val_pt.read_bytes()
+    with pytest.warns(UserWarning, match="already processed"):
+        loaders = get_dataloaders(
+            atomic_number=[26],
+            r_cut=5.0,
+            target_names=["energy"],
+            trainset_filename=train,
+            valset_filename=val_pt,
+            testset_filename=test,
+            train_batch_size=1,
+            val_batch_size=1,
+            test_batch_size=1,
+            save_processed=True,
+        )
+    assert all(next(iter(loader)).num_graphs == 1 for loader in loaders)
+    assert train.with_suffix(".pt").exists()
+    assert test.with_suffix(".pt").exists()
+    assert val_pt.read_bytes() == saved_bytes
+
+
+@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize("targets", [["energy"], ["energy", "stress"]])
+def test_processed_target_subset_matches_json(tmp_path, count, targets):
+    import json
+
+    from torch_geometric.loader import DataLoader
+
+    source = tmp_path / "train.json"
+    _write_source(source)
+    rows = json.loads(source.read_text())
+    rows[0].update(magmom=[[1, 0, 0]] * 3, stress=[[0, 0, 0]] * 3)
+    source.write_text(json.dumps(rows * count))
+    DatasetIP(source, ["energy", "magmom", "stress"], save_processed=True)
+    raw = DatasetIP(source, targets)
+    loaded = DatasetIP(source.with_suffix(".pt"), targets)
+    for dataset in (raw, loaded):
+        batch = next(iter(DataLoader(dataset, batch_size=count)))
+        expected = set(targets) | ({"has_stress"} if "stress" in targets else set())
+        assert set(batch.y) == expected
+        assert set(dataset[0].y) == expected
+    for key in raw[0].y:
+        assert torch.equal(raw[0].y[key], loaded[0].y[key])
+
+
+def test_repeated_source_saves_once_and_protects_existing_output(tmp_path):
+    from carnet.training.run import get_dataloaders
+
+    source = tmp_path / "train.json"
+    _write_source(source)
+    settings = dict(
+        atomic_number=[26],
+        r_cut=5.0,
+        target_names=["energy"],
+        trainset_filename=source,
+        valset_filename=source,
+        testset_filename=source.parent / "." / source.name,
+        train_batch_size=1,
+        val_batch_size=1,
+        test_batch_size=1,
+        save_processed=True,
+        sampling={"mode": "replay", "replay_trainset_filename": str(source)},
+    )
+    loaders = get_dataloaders(**settings)
+    assert all(next(iter(loader)).num_graphs == 1 for loader in loaders)
+    output = source.with_suffix(".pt")
+    saved_bytes = output.read_bytes()
+    with pytest.raises(FileExistsError):
+        get_dataloaders(**settings)
+    assert output.read_bytes() == saved_bytes
+
+
+def test_failed_save_leaves_no_final_file_and_can_retry(tmp_path, monkeypatch):
+    source = tmp_path / "train.json"
+    _write_source(source)
+    output = source.with_suffix(".pt")
+
+    def interrupted_save(payload, stream):
+        stream.write(b"partial")
+        raise OSError("injected write failure")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(torch, "save", interrupted_save)
+        with pytest.raises(OSError):
+            DatasetIP(source, ["energy"], save_processed=True)
+    assert not output.exists()
+    assert list(tmp_path.iterdir()) == [source]
+    DatasetIP(source, ["energy"], save_processed=True)
+    assert DatasetIP(output, ["energy"])[0].y["energy"].item() == 1.0

@@ -1,7 +1,9 @@
 """PyG InMemoryDataset classes for interatomic potential and tensor property models."""
 
+import os
+import tempfile
 from pathlib import Path
-from typing import Callable, Mapping, Sequence
+from typing import Callable, Mapping
 
 import numpy as np
 import pandas as pd
@@ -9,8 +11,7 @@ import torch
 from sklearn.linear_model import LinearRegression
 from torch import Tensor
 from torch.utils.data import ConcatDataset
-from torch_geometric.data import InMemoryDataset
-from torch_geometric.data.data import BaseData
+from torch_geometric.data import Data, InMemoryDataset
 
 from carnet import warnings
 from carnet.data.data import Config
@@ -42,7 +43,8 @@ class BaseDataset(InMemoryDataset):
     """
     A base dataset to read atomic data for both structures and molecules.
 
-    This input dataset is a pandas DataFrame file, e.g. a json file.
+    Input is a JSON DataFrame or an explicitly selected processed .pt dataset.
+    JSON is always preprocessed anew; saving the result is opt-in.
 
     The below columns are mandatory:
         - `coords`, coordinates of the atoms
@@ -58,6 +60,8 @@ class BaseDataset(InMemoryDataset):
         - `stress`, stress tensor of the system
     """
 
+    PROCESSED_FORMAT_VERSION = 1
+
     def __init__(
         self,
         filename: Path,
@@ -70,11 +74,11 @@ class BaseDataset(InMemoryDataset):
         pre_filter=None,
         log: bool = True,
         column_names: Mapping[str, str] | None = None,
-        processed_prefix: str | None = None,
+        save_processed: bool = False,
     ):
         """
         Args:
-            filename: path to pandas DataFrame file, e.g. a json file.
+            filename: Path to a JSON DataFrame or processed .pt dataset.
             r_cut: cutoff radius.
             target_names: names of the targets (e.g. energy, forces, stress) that will
                 be extracted from the dataframe and stored in the data object.
@@ -84,43 +88,129 @@ class BaseDataset(InMemoryDataset):
                 column names in the dataframe. For example,
                 ``{"magmom": "magmom_ddec6"}`` reads the source column
                 ``magmom_ddec6`` and stores it as ``magmom``.
-            processed_prefix: Optional prefix for the processed-cache filename. Use
-                distinct prefixes when multiple source files may have the same basename.
+            save_processed: Save JSON preprocessing to a sibling .pt file when True.
+                Existing outputs are never overwritten. For .pt inputs, warn and
+                ignore this flag. Defaults to False.
         """
-        self.filename = filename
-        self.target_names = target_names
+        self.filename = str(Path(filename).expanduser().resolve())
+        self.target_names = list(target_names)
         self.r_cut = r_cut
         self.atom_featurizer = atom_featurizer
         self.column_names = self._resolve_column_names(column_names)
-        self.processed_prefix = processed_prefix
-
+        suffix = Path(self.filename).suffix.lower()
+        if suffix not in (".json", ".pt"):
+            raise ValueError("Dataset input must be a .json or .pt file.")
+        if suffix == ".pt" and save_processed:
+            warnings.warn(
+                f"{self.filename} is already processed (.pt); "
+                "ignoring save_processed=True for this file."
+            )
+            save_processed = False
+        output = Path(self.filename).with_suffix(".pt") if save_processed else None
+        if output is not None and output.exists():
+            raise FileExistsError(output)
+        # No process() override: PyG must not search for or write automatic caches.
         super().__init__(root, transform, pre_transform, pre_filter, log=log)
-        self.load(self.processed_paths[0])
+        if suffix == ".pt":
+            if any(
+                fn is not None for fn in (atom_featurizer, pre_transform, pre_filter)
+            ):
+                raise ValueError("Preprocessing callbacks require JSON input.")
+            payload = self.read_processed(self.filename)
+            metadata = payload["metadata"]
+            expected = self._metadata()
+            for key in ("dataset", "r_cut", "collinear", "dtype"):
+                if metadata.get(key) != expected[key]:
+                    raise ValueError(f"Processed dataset has incompatible {key}.")
+            if column_names is not None and metadata["columns"] != self.column_names:
+                raise ValueError("Processed dataset has incompatible column mapping.")
+            if not set(self.target_names).issubset(metadata["targets"]):
+                raise ValueError("Processed dataset is missing requested targets.")
+            targets = set(self.target_names)
+            if "stress" in targets:
+                targets.add("has_stress")
+            payload["data"]["y"] = {
+                key: value
+                for key, value in payload["data"]["y"].items()
+                if key in targets
+            }
+            self._data = Data.from_dict(payload["data"])
+            self.slices = payload["slices"]
+            if self.slices is not None:
+                self.slices["y"] = {
+                    key: value
+                    for key, value in self.slices["y"].items()
+                    if key in targets
+                }
+        else:
+            data_list = self.read_data(self.filename)
+            if pre_filter is not None:
+                data_list = [data for data in data_list if pre_filter(data)]
+            if pre_transform is not None:
+                data_list = [pre_transform(data) for data in data_list]
+            if not data_list:
+                raise ValueError("Dataset contains no structures after preprocessing.")
+            data, self.slices = self.collate(data_list)
+            self._data = Data.from_dict(data.to_dict())
+            if output is not None:
+                payload = {
+                    "metadata": self._metadata(),
+                    "data": self._data.to_dict(),
+                    "slices": self.slices,
+                }
+                output.parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(dir=output.parent) as temporary:
+                    torch.save(payload, temporary)
+                    temporary.flush()
+                    os.fsync(temporary.fileno())
+                    # Publish only a complete file, without replacing an existing one.
+                    os.link(temporary.name, output)
 
-    @property
-    def raw_file_names(self) -> str | list[str] | tuple[str, ...]:
-        return self.filename
+    @staticmethod
+    def read_processed(path: str | Path) -> dict:
+        """Read a processed dataset containing tensors and preprocessing metadata.
 
-    @property
-    def processed_file_names(self) -> str | list[str] | tuple[str, ...]:
-        path = Path(self.filename).expanduser().resolve()
-        filename = path.name
-        name = filename.replace(path.suffix, "_processed.pt")
-        if self.processed_prefix is not None:
-            name = f"{self.processed_prefix}_{name}"
+        Args:
+            path: Path to a CarNet .pt dataset.
 
-        return name
+        Returns:
+            Stored data, slices, and metadata.
 
-    def process(self):
-        data_list = self.read_data(self.raw_paths[0])
+        Raises:
+            ValueError: If the file is not a supported processed dataset.
+        """
+        payload = torch.load(path, map_location="cpu", weights_only=True)
+        if (
+            not isinstance(payload, dict)
+            or not {"metadata", "data", "slices"}.issubset(payload)
+            or not isinstance(payload["metadata"], dict)
+            or not {
+                "dataset",
+                "r_cut",
+                "collinear",
+                "dtype",
+                "targets",
+                "columns",
+            }.issubset(payload["metadata"])
+            or not isinstance(payload["data"], dict)
+            or not {"pos", "atomic_number", "edge_index", "y"}.issubset(payload["data"])
+            or payload["metadata"].get("format_version")
+            != BaseDataset.PROCESSED_FORMAT_VERSION
+        ):
+            raise ValueError("Unsupported processed dataset; regenerate it from JSON.")
 
-        if self.pre_filter is not None:
-            data_list = [data for data in data_list if self.pre_filter(data)]
+        return payload
 
-        if self.pre_transform is not None:
-            data_list = [self.pre_transform(data) for data in data_list]
-
-        self.save(data_list, self.processed_paths[0])
+    def _metadata(self) -> dict:
+        return {
+            "format_version": self.PROCESSED_FORMAT_VERSION,
+            "dataset": type(self).__name__,
+            "r_cut": float(self.r_cut),
+            "targets": self.target_names,
+            "columns": self.column_names,
+            "collinear": getattr(self, "collinear", False),
+            "dtype": str(torch.get_default_dtype()),
+        }
 
     def read_data(self, filename: str) -> list[Config]:
         """Read data from the file and return a list of Config objects."""
@@ -138,23 +228,6 @@ class BaseDataset(InMemoryDataset):
              Scalar tensor.
         """
         return self.num_neigh.to(torch.get_default_dtype()).mean()
-
-    @classmethod
-    def save(cls, data_list: Sequence[BaseData], path: str) -> None:
-        r"""Saves a list of data objects to the file path :obj:`path`."""
-
-        from torch_geometric.io import fs
-
-        data, slices = cls.collate(data_list)
-        # this below line is used in torch_geometric>2.4.0
-        # fs.torch_save((data.to_dict(), slices, data.__class__), path)
-
-        # The below modification makes it go to the original implementation of
-        # torch_geometric<=2.4.0
-        # This will use `Data` instead of `Config` to restore the save dataset it in
-        # the `load` method. This ca avoid shape mismatch error we have enforced in
-        # the `Config` class.
-        fs.torch_save((data.to_dict(), slices), path)
 
     def _get_column(self, row, name: str):
         source_name = self.column_names[name]
@@ -211,7 +284,7 @@ class DatasetIP(BaseDataset):
         log: bool = True,
         collinear: bool = False,
         column_names: Mapping[str, str] | None = None,
-        processed_prefix: str | None = None,
+        save_processed: bool = False,
     ):
         """
         Args:
@@ -234,7 +307,7 @@ class DatasetIP(BaseDataset):
             pre_filter=pre_filter,
             log=log,
             column_names=column_names,
-            processed_prefix=processed_prefix,
+            save_processed=save_processed,
         )
 
     def read_data(self, filename: str) -> list[Config]:

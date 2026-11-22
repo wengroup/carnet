@@ -26,7 +26,7 @@ def get_dataset(
     r_cut: float,
     collinear: bool = False,
     column_names: dict[str, str] | None = None,
-    processed_prefix: str | None = None,
+    save_processed: bool = False,
 ):
     dataset = DatasetIP(
         filename=filename,
@@ -36,7 +36,7 @@ def get_dataset(
         log=False,
         collinear=collinear,
         column_names=column_names,
-        processed_prefix=processed_prefix,
+        save_processed=save_processed,
     )
 
     return dataset
@@ -125,18 +125,29 @@ def get_dataloaders(
     train_prediction_head=None,
     val_prediction_head=None,
     test_prediction_head=None,
+    save_processed=False,
 ):
     sampling_mode = "standard" if sampling is None else sampling.get("mode", "standard")
-    primary_processed_prefix = "primary" if sampling_mode == "replay" else None
-    primary_trainset = get_dataset(
-        trainset_filename,
-        target_names,
-        atomic_number,
-        r_cut,
-        collinear,
-        column_names,
-        primary_processed_prefix,
-    )
+    saved_sources = set()
+
+    def load_dataset(filename):
+        source = Path(filename).expanduser().resolve()
+        should_save = save_processed and source not in saved_sources
+        dataset = get_dataset(
+            filename,
+            target_names,
+            atomic_number,
+            r_cut,
+            collinear,
+            column_names,
+            save_processed=should_save,
+        )
+        if should_save and source.suffix.lower() == ".json":
+            saved_sources.add(source)
+
+        return dataset
+
+    primary_trainset = load_dataset(trainset_filename)
     primary_trainset = _with_prediction_head(primary_trainset, train_prediction_head)
     if sampling_mode == "standard":
         train_loader = build_dataloader(
@@ -152,15 +163,7 @@ def get_dataloaders(
             raise ValueError(
                 "Replay sampling requires `sampling.replay_trainset_filename`."
             )
-        replay_trainset = get_dataset(
-            replay_trainset_filename,
-            target_names,
-            atomic_number,
-            r_cut,
-            collinear,
-            column_names,
-            "replay",
-        )
+        replay_trainset = load_dataset(replay_trainset_filename)
         replay_trainset = _with_prediction_head(
             replay_trainset, sampling.get("replay_prediction_head")
         )
@@ -187,9 +190,7 @@ def get_dataloaders(
     if eval_batch_size_mode is None:
         eval_batch_size_mode = batch_size_mode
 
-    valset = get_dataset(
-        valset_filename, target_names, atomic_number, r_cut, collinear, column_names
-    )
+    valset = load_dataset(valset_filename)
     valset = _with_prediction_head(valset, val_prediction_head)
     val_loader = build_dataloader(
         valset,
@@ -198,9 +199,7 @@ def get_dataloaders(
         shuffle=False,
     )
 
-    testset = get_dataset(
-        testset_filename, target_names, atomic_number, r_cut, collinear, column_names
-    )
+    testset = load_dataset(testset_filename)
     testset = _with_prediction_head(testset, test_prediction_head)
     test_loader = build_dataloader(
         testset,

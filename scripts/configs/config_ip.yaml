@@ -4,6 +4,10 @@ default_dtype: float32
 restore_checkpoint: null
 
 data:
+  # Inputs may be raw .json or explicitly selected processed .pt datasets.
+  save_processed: false
+  # JSON inputs save beside the source (train.json -> train.pt); no overwriting.
+  # For .pt inputs, save_processed is ignored with a warning.
   trainset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
   valset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
   testset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json

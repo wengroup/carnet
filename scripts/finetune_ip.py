@@ -24,7 +24,6 @@ mirroring ``train_ip.py``.
 """
 
 import os
-import shutil
 from pathlib import Path
 from pprint import pprint
 
@@ -97,6 +96,3 @@ if __name__ == "__main__":
     os.environ["WANDB_BASE_URL"] = config.pop("wandb_base_url")
 
     main(config, model_class)
-
-    # Remove the processed data directory to save space
-    shutil.rmtree("./processed", ignore_errors=True)

@@ -1,4 +1,3 @@
-import shutil
 from pathlib import Path
 
 import pytest
@@ -11,8 +10,6 @@ from carnet.data.transform import ConsecutiveAtomType
 
 @pytest.fixture
 def dataset():
-    shutil.rmtree("processed", ignore_errors=True)
-
     filename = Path(carnet.__file__).parents[2] / "examples" / "dataset" / "SiC.json"
 
     dataset = DatasetIP(

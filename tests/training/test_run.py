@@ -83,10 +83,10 @@ def test_get_dataloaders_replay_mode_uses_separate_files_and_exact_quotas(
         "validation": _tagged_dataset(2, 2),
         "test": _tagged_dataset(3, 2),
     }
-    processed_prefixes = {}
+    save_options = {}
 
     def get_dataset(filename, *args, **kwargs):
-        processed_prefixes[filename] = kwargs.get("processed_prefix", args[-1])
+        save_options[filename] = kwargs.get("save_processed")
 
         return datasets[filename]
 
@@ -126,5 +126,5 @@ def test_get_dataloaders_replay_mode_uses_separate_files_and_exact_quotas(
     assert prediction_heads.eq(0).sum().item() == 4
     assert prediction_heads.eq(1).sum().item() == 6
     assert all(batch.num_edges <= 3 for batch in batches)
-    assert processed_prefixes["primary"] == "primary"
-    assert processed_prefixes["replay"] == "replay"
+    assert save_options["primary"] is False
+    assert save_options["replay"] is False

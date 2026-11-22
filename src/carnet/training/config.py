@@ -547,8 +547,9 @@ def _resolve_data_from_scratch(config: dict) -> dict:
         )
         dataset_atomic_numbers = []
         for filename in _get_training_filenames(data_config):
-            df = pd.read_json(filename)
-            dataset_atomic_numbers.extend(df[atomic_number_column].to_list())
+            dataset_atomic_numbers.append(
+                _read_atomic_numbers(filename, atomic_number_column)
+            )
         # Should be sorted, the lammps interfaces uses this
         atomic_numbers = sorted(
             set(itertools.chain.from_iterable(dataset_atomic_numbers))
@@ -614,8 +615,9 @@ def _resolve_data_with_base(config: dict, base_config: dict) -> dict:
     )
     dataset_atomic_numbers = []
     for filename in _get_training_filenames(data_config):
-        df = pd.read_json(filename)
-        dataset_atomic_numbers.extend(df[atomic_number_column].to_list())
+        dataset_atomic_numbers.append(
+            _read_atomic_numbers(filename, atomic_number_column)
+        )
     atomic_numbers = set(itertools.chain.from_iterable(dataset_atomic_numbers))
     if not atomic_numbers.issubset(set(base_atomic_numbers)):
         raise ValueError(
@@ -627,6 +629,20 @@ def _resolve_data_with_base(config: dict, base_config: dict) -> dict:
     print(f"Updated data configs - `{k}`: {base_atomic_numbers}")
 
     return config
+
+
+def _read_atomic_numbers(filename, column):
+    suffix = Path(filename).suffix.lower()
+    if suffix == ".pt":
+        payload = DatasetIP.read_processed(filename)
+
+        return payload["data"]["atomic_number"].unique().tolist()
+    if suffix == ".json":
+        df = pd.read_json(filename)
+
+        return list(itertools.chain.from_iterable(df[column].to_list()))
+
+    raise ValueError("Dataset input must be a .json or .pt file.")
 
 
 def _get_training_filenames(data_config: dict) -> list[str]:

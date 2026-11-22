@@ -9,7 +9,7 @@ from carnet.data.transform import ConsecutiveAtomType
 
 @pytest.fixture
 def dataset():
-    filename = Path(carnet.__file__).parents[2] / "example" / "dataset" / "SiC.json"
+    filename = Path(carnet.__file__).parents[2] / "examples" / "dataset" / "SiC.json"
     dataset = DatasetIP(filename=filename, target_names=("energy", "forces"), log=False)
 
     return dataset
