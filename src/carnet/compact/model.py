@@ -36,6 +36,7 @@ from carnet.compact.product import (
 )
 from carnet.compact.reciprocal import ReciprocalEdges
 from carnet.model._cutoff import as_cutoff_tensor
+from carnet.model.prediction_head import PredictionHeadsMixin
 from carnet.model.readout import StructureScalar
 from carnet.model.zbl import ZBLEnergy
 from carnet.module.linear import (
@@ -805,7 +806,7 @@ class Backbone(nn.Module):
         )
 
 
-class InteratomicPotential(nn.Module):
+class InteratomicPotential(PredictionHeadsMixin, nn.Module):
     """Energy model on the compact backbone.
 
     Arguments are those of :class:`carnet.model.ip.InteratomicPotential`, and
@@ -813,6 +814,8 @@ class InteratomicPotential(nn.Module):
     With ``radial_sharing="reciprocal"`` (default), pass a graph's
     :class:`ReciprocalEdges` to share distance-dependent weights. Use
     ``radial_sharing="directed"`` to evaluate one radial row per edge.
+    ``num_prediction_heads`` independent energy readouts share the backbone;
+    ``prediction_head`` selects one readout per structure, defaulting to head 0.
     """
 
     def __init__(
@@ -853,6 +856,7 @@ class InteratomicPotential(nn.Module):
         path_weight_mode: str | None = None,
         radial_sharing: str = "reciprocal",
         radial_silu: str = "torch",
+        num_prediction_heads: int = 1,
     ):
         super().__init__()
         self.backbone = Backbone(
@@ -897,6 +901,7 @@ class InteratomicPotential(nn.Module):
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
         )
+        self._initialize_prediction_heads(num_prediction_heads)
         if use_zbl:
             self.zbl = ZBLEnergy(trainable=zbl_trainable)
         else:
@@ -911,8 +916,21 @@ class InteratomicPotential(nn.Module):
         atomic_number: Tensor = None,
         batch: Tensor = None,
         reciprocal: ReciprocalEdges | None = None,
+        prediction_head: Tensor | int | None = None,
     ) -> tuple[Tensor, Tensor]:
-        """
+        """Compute energies using the selected readout for each structure.
+
+        Args:
+            edge_vector: Edge displacements, shape (n_edges, 3).
+            edge_idx: Receiver and sender indices, shape (2, n_edges).
+            atom_type: Consecutive species indices, shape (n_atoms,).
+            num_atoms: Atom counts, shape (n_configs,).
+            atomic_number: Atomic numbers, shape (n_atoms,), required for ZBL.
+            batch: Structure index per atom, inferred from counts if omitted.
+            reciprocal: Optional reverse-edge map for shared radial evaluation.
+            prediction_head: One head index per structure, or a scalar selecting
+                the same head for all structures. ``None`` selects head 0.
+
         Returns:
             Energy per configuration (n_configs,) and per atom (n_atoms,).
         """
@@ -924,11 +942,14 @@ class InteratomicPotential(nn.Module):
             scalar_only=True,
             reciprocal=reciprocal,
         )
-        energy, e_atom = self.readout(feats, atom_type, atomic_number, num_atoms, batch)
+        energy, e_atom = self._apply_prediction_head(
+            feats, atom_type, atomic_number, num_atoms, batch, prediction_head
+        )
         if self.zbl is not None:
             zbl_conf, zbl_atom = self.zbl.get_energy(
                 edge_vector, edge_idx, atomic_number, (0, 0), None, batch, num_atoms
             )
             energy = energy + zbl_conf
             e_atom = e_atom + zbl_atom
+
         return energy, e_atom
