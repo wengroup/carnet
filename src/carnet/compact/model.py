@@ -152,6 +152,7 @@ class AtomicMoment(ExactBuffers):
             hidden_features=radial_mlp_hidden_layers,
             activation=radial_activation(radial_silu),
             out_activation=False,
+            bias=False,
         )
         self.register_exact("inv_sqrt_num_average_neigh", 1.0 / num_average_neigh**0.5)
 
@@ -214,9 +215,7 @@ class AtomicMoment(ExactBuffers):
             hidden = radial_basis
             for i in range(len(layers) - 1):
                 hidden = layers[i](hidden)
-            weights = nn.functional.linear(
-                hidden, projection.weight * factors[:, None], projection.bias * factors
-            )
+            weights = nn.functional.linear(hidden, projection.weight * factors[:, None])
 
         return weights.reshape(radial_basis.shape[0], 1, self.num_paths, self.F)
 

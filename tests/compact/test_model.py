@@ -199,6 +199,9 @@ def test_inversion_breaks_without_sectors():
     # all SO(3) paths without a parity sector: not invariant under inversion,
     # in the full-array model as well
     a, b = models(**config(2, "none"))
+    # Make the parity-breaking signal resolvable with bias-free radial networks.
+    scramble(a, scale=0.8)
+    b.load_state_dict(a.state_dict())
     pos, cell, idx, shifts = periodic(5, seed=4)
     types = torch.tensor([0, 1, 2, 0, 1])
     for m in (a, b):

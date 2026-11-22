@@ -54,7 +54,7 @@ class ZBLEnergy(torch.nn.Module):
         self.register_buffer("factor", factor, persistent=False)
 
         # Other constants
-        self.register_buffer("p", torch.tensor(p, dtype=torch.int), persistent=False)
+        self.p = int(p)
         self.register_buffer(
             "covalent_radii",
             torch.tensor(ase.data.covalent_radii, dtype=dtype),
@@ -100,7 +100,7 @@ class ZBLEnergy(torch.nn.Module):
 
         # Make it exactly zero outside r_max
         r_max = self.covalent_radii[Z[i_idx]] + self.covalent_radii[Z[j_idx]]
-        envelope = dimenet_envelope(r / r_max, self.p)
+        envelope = dimenet_envelope(r, r_max, p=self.p)
         envelope.masked_fill_(r > r_max, 0.0)
 
         # 0.5: half to i and half to j

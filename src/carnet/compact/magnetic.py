@@ -151,6 +151,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
             out_features=F * self._n_paths_pos,
             hidden_features=_hidden(F, radial_mlp_hidden_layers),
             out_activation=False,
+            bias=False,
         )
         common = dict(
             F=F,
@@ -224,6 +225,7 @@ class AtomicMomentMagnetic(ExactBuffers):
             out_features=F * self._n_paths_pos,
             hidden_features=_hidden(F, radial_mlp_hidden_layers),
             out_activation=False,
+            bias=False,
         )
         common = dict(
             F=F,
@@ -333,6 +335,7 @@ class AtomicMomentCollinear(ExactBuffers):
             out_features=F * self._n_paths_pos,
             hidden_features=_hidden(F, radial_mlp_hidden_layers),
             out_activation=False,
+            bias=False,
         )
         common = dict(
             F=F,

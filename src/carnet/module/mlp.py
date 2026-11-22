@@ -13,6 +13,7 @@ class MLP(nn.Module):
         out_features: Size of each output sample.
         hidden_features: List of hidden layer sizes. If ``None``, no hidden layers.
         activation: Activation function applied between layers. Default is SiLU.
+        bias: Whether every linear layer includes a bias.
         out_activation: Whether to apply the activation function after the last layer.
     """
 
@@ -23,6 +24,7 @@ class MLP(nn.Module):
         hidden_features: list[int] = None,
         activation: nn.Module = nn.SiLU(),
         out_activation: bool = False,
+        bias: bool = True,
     ):
         super().__init__()
         self.in_features = in_features
@@ -37,7 +39,7 @@ class MLP(nn.Module):
 
         layers = []
         for i in range(len(sizes) - 1):
-            layers.append(nn.Linear(sizes[i], sizes[i + 1]))
+            layers.append(nn.Linear(sizes[i], sizes[i + 1], bias=bias))
             layers.append(activation)
 
         if not out_activation:

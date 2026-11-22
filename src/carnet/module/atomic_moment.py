@@ -93,6 +93,7 @@ class AtomicMoment(nn.Module):
             out_features=F * len(self.all_paths),
             hidden_features=radial_mlp_hidden_layers,
             out_activation=False,
+            bias=False,
         )
 
         self.register_buffer(
@@ -241,6 +242,7 @@ class AtomicMomentMagneticFirst(nn.Module):
             out_features=F * self._n_paths_pos,
             hidden_features=_hidden,
             out_activation=False,
+            bias=False,
         )
 
         # tp_mag_edge: applied per-edge after position product, before scatter.
@@ -414,6 +416,7 @@ class AtomicMomentMagnetic(nn.Module):
             out_features=F * self._n_paths_pos,
             hidden_features=_hidden,
             out_activation=False,
+            bias=False,
         )
 
         # tp_mag_pre: applied per-atom before position product.
@@ -588,6 +591,7 @@ class AtomicMomentCollinear(nn.Module):
             out_features=F * self._n_paths_pos,
             hidden_features=radial_mlp_hidden_layers,
             out_activation=False,
+            bias=False,
         )
 
         # Separate neighbour (pre) and central (post) magnetic products, as in

@@ -131,7 +131,8 @@ def complete_head(mode, tm, seed=0, polar_only=False):
         time_reversal=tm.time_reversal,
         polar_only=polar_only,
     )
-    scramble(backbone, scale=0.4, seed=seed + 1)
+    # Keep odd/axial signals appreciable with bias-free spatial radial networks.
+    scramble(backbone, scale=0.7, seed=seed + 1)
     scramble(head, scale=0.4, seed=seed + 2)
     pos, idx = cluster(5, seed=seed)
 
