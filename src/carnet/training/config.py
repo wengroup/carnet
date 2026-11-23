@@ -836,7 +836,7 @@ def _resolve_atomic_energy_scale(
     Args:
         scale: The ``atomic_energy_scale`` config value: a number (used verbatim) or
             ``"auto"`` (RMS force, or std of the one-body-shift residuals when there are
-            no forces).
+            no forces). A zero statistic or a singleton residual uses a unit scale.
         dataset: The training dataset, used to compute the ``"auto"`` scale.
         target_names: The trained targets; ``"forces"`` selects the RMS-force scale.
         fitted_energies: Per-config energies from a fitted ``atomic_energy_shift``;
@@ -859,7 +859,7 @@ def _resolve_atomic_energy_scale(
     # "auto": use the RMS force when forces are trained; otherwise fall back to the std
     # of the one-body-shift residuals, which needs fitted energies from a fitted shift.
     elif "forces" in target_names:
-        return dataset.get_root_mean_square_force()
+        auto_scale = dataset.get_root_mean_square_force()
     elif fitted_energies is None:
         raise ValueError(
             "`atomic_energy_scale: auto` without forces requires "
@@ -867,7 +867,18 @@ def _resolve_atomic_energy_scale(
             "available to compute residuals."
         )
     else:
-        return dataset.get_std_residual_atomic_energy(fitted_energies)
+        if fitted_energies.numel() == 1:
+            return fitted_energies.new_ones(())
+        auto_scale = dataset.get_std_residual_atomic_energy(fitted_energies)
+
+    if not torch.isfinite(auto_scale):
+        raise ValueError(
+            "Automatic atomic energy scale is nonfinite; check the training targets."
+        )
+    if auto_scale == 0:
+        return torch.ones_like(auto_scale)
+
+    return auto_scale
 
 
 # --------------------------------------------------------------------------------------

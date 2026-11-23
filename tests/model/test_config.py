@@ -2,6 +2,9 @@ import pandas as pd
 import pytest
 import torch
 
+from carnet.data.dataset import DatasetIP
+from carnet.data.transform import ConsecutiveAtomType
+from carnet.model.ip import InteratomicPotential
 from carnet.training.config import (
     _build_atomic_energy_shift_from_file,
     check_config,
@@ -290,3 +293,53 @@ def test_resolve_with_base_numeric_magmom_scale_skips_dataset():
     updated = resolve_model_config(config, dataset=Dataset(), base_config=base_config)
 
     torch.testing.assert_close(updated["model"]["magmom_scale"], torch.tensor(1.0413))
+
+
+def test_zero_force_auto_scale_preserves_energy_gradient(tmp_path):
+    path = tmp_path / "dimers.json"
+    targets = ["energy", "forces"]
+    pd.DataFrame(
+        [
+            dict(
+                atomic_number=[14, 14],
+                coords=[[0.0, 0.0, 0.0], [r, 0.0, 0.0]],
+                energy=e,
+                forces=[[0.0, 0.0, 0.0]] * 2,
+            )
+            for r, e in [(1.5, -1.0), (2.0, 1.0)]
+        ]
+    ).to_json(path)
+    dataset = DatasetIP(path, targets, r_cut=3.0, transform=ConsecutiveAtomType([14]))
+    config = dict(
+        data=dict(atomic_number=[14], r_cut=3.0, target_names=targets),
+        model=dict(
+            F=4,
+            feature_max_L=1,
+            polyadics_max_L=1,
+            num_layers=1,
+            atomic_energy_scale="auto",
+        ),
+    )
+    params = resolve_model_config_ip(config, dataset)["model"]
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(23)
+        model = InteratomicPotential(**params)
+    energies = []
+    for graph in dataset:
+        energy, _ = model(
+            graph.edge_vector,
+            graph.edge_index,
+            graph.atom_type,
+            graph.num_atoms,
+            graph.atomic_number,
+        )
+        energies.append(energy)
+    gap = energies[1] - energies[0]
+    target = dataset[1].y["energy"] - dataset[0].y["energy"]
+    (gap - target).square().backward()
+    grads = torch.cat(
+        [p.grad.flatten() for p in model.backbone.parameters() if p.grad is not None]
+    )
+    assert torch.isfinite(grads).all()
+    assert grads.abs().max() > 0
+    assert params["atomic_energy_scale"].item() == 1.0
