@@ -2,7 +2,11 @@ from pathlib import Path
 
 import torch
 from ase import Atoms
-from ase.calculators.calculator import Calculator, all_changes
+from ase.calculators.calculator import (
+    Calculator,
+    PropertyNotImplementedError,
+    all_changes,
+)
 
 from carnet.data.data import Config, get_edge_vec_single
 from carnet.data.transform import ConsecutiveAtomType
@@ -103,6 +107,7 @@ class CarnetCalculator(Calculator):
 
         # prepare data
         data = Config.from_ase(atoms, r_cut=self.r_cut)
+        compute_stress = self.need_stress and data.has_input_volume.item()
         data.to(self.device)
         data.pos.requires_grad_(True)
 
@@ -110,14 +115,12 @@ class CarnetCalculator(Calculator):
         # is what the model internally expects
         data = self.transform(data)
 
-        has_cell = hasattr(data, "cell") and data.cell is not None
+        if "stress" in properties and not compute_stress:
+            raise PropertyNotImplementedError(
+                "Stress requires an enabled calculator and a supplied finite-volume cell."
+            )
 
-        if self.need_stress:
-            if not has_cell:
-                raise RuntimeError(
-                    "Stress computation is requested but the cell is not present."
-                )
-
+        if compute_stress:
             # apply strain and get strained positions and cell
             strain, strained_pos, strained_cell = apply_strain_single_config(
                 data.pos, data.cell
@@ -125,9 +128,8 @@ class CarnetCalculator(Calculator):
             data.pos = strained_pos
             data.cell = strained_cell
 
-        cell = data.cell if has_cell else None
         edge_vector = get_edge_vec_single(
-            data.pos, data.shift_vector, cell, data.edge_index
+            data.pos, data.shift_vector, data.cell, data.edge_index
         )
 
         # Compute energy
@@ -140,18 +142,20 @@ class CarnetCalculator(Calculator):
         )
 
         # Compute forces (and stress)
-        if self.need_stress:
+        if compute_stress:
             forces, stress = compute_forces_stress_single_config(
                 energy, data.pos, data.cell, strain
             )
             stress = stress.detach().cpu().numpy()
         else:
             forces = compute_forces(energy, data.pos)
-            stress = None
 
-        self.results["energy"] = energy[0].item()
-        self.results["forces"] = forces.detach().cpu().numpy()
-        self.results["stress"] = stress
+        self.results = {
+            "energy": energy[0].item(),
+            "forces": forces.detach().cpu().numpy(),
+        }
+        if compute_stress:
+            self.results["stress"] = stress
 
     def _check_species(self, atoms: Atoms):
         if set(atoms.get_atomic_numbers()) != self.supported_elements:

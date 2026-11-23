@@ -75,6 +75,8 @@ def predict(
         map_location,
     )
 
+    model.need_stress = False
+
     energy = []
     for batch in tqdm.tqdm(loader):
         batch.pos.requires_grad_(False)

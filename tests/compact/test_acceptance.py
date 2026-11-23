@@ -11,8 +11,9 @@ from functools import partial
 import numpy as np
 import pytest
 import torch
-from ase import units
+from ase import Atoms, units
 from ase.build import bulk
+from ase.calculators.calculator import PropertyNotImplementedError
 from ase.md.verlet import VelocityVerlet
 from lightning import Trainer
 from torch_geometric.loader import DataLoader
@@ -199,6 +200,18 @@ def test_training_checkpoint_ase(tmp_path, backend, strategy):
             np.testing.assert_allclose(
                 actual, reference.detach().cpu().numpy().squeeze(), rtol=1e-4, atol=1e-5
             )
+    if backend == "dense":
+        cluster = Atoms(
+            "Na2", positions=[[0, 0, 0], [2.5, 0, 0]], calculator=atoms.calc
+        )
+        energy = cluster.get_potential_energy()
+        forces = cluster.get_forces()
+        with pytest.raises(PropertyNotImplementedError):
+            cluster.get_stress()
+        cluster.set_cell([8, 8, 8])
+        assert np.isfinite(cluster.get_stress()).all()
+        np.testing.assert_allclose(cluster.get_potential_energy(), energy)
+        np.testing.assert_allclose(cluster.get_forces(), forces)
     # Exercise repeated ASE neighbor rebuilding and force evaluation, not physical accuracy.
     atoms.set_velocities(np.zeros((len(atoms), 3)))
     VelocityVerlet(atoms, timestep=0.1 * units.fs).run(2)
@@ -240,6 +253,7 @@ def _data(repeat):
         energy=torch.zeros(1),
         forces=torch.zeros_like(data.pos),
         stress=torch.zeros(3, 3),
+        has_stress_label=torch.tensor([True]),
     )
 
     return data

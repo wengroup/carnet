@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from carnet.data.dataset import DatasetIP
+from carnet.data.dataset import DatasetIP, DatasetTensor
 
 
 def test_get_atomic_number(dataset):
@@ -300,14 +300,18 @@ def test_processed_target_subset_matches_json(tmp_path, count, targets):
     source = tmp_path / "train.json"
     _write_source(source)
     rows = json.loads(source.read_text())
-    rows[0].update(magmom=[[1, 0, 0]] * 3, stress=[[0, 0, 0]] * 3)
+    rows[0].update(
+        cell=torch.eye(3).tolist(), magmom=[[1, 0, 0]] * 3, stress=[[0, 0, 0]] * 3
+    )
     source.write_text(json.dumps(rows * count))
     DatasetIP(source, ["energy", "magmom", "stress"], save_processed=True)
     raw = DatasetIP(source, targets)
     loaded = DatasetIP(source.with_suffix(".pt"), targets)
     for dataset in (raw, loaded):
         batch = next(iter(DataLoader(dataset, batch_size=count)))
-        expected = set(targets) | ({"has_stress"} if "stress" in targets else set())
+        expected = set(targets) | (
+            {"has_stress_label"} if "stress" in targets else set()
+        )
         assert set(batch.y) == expected
         assert set(dataset[0].y) == expected
     for key in raw[0].y:
@@ -358,3 +362,66 @@ def test_failed_save_leaves_no_final_file_and_can_retry(tmp_path, monkeypatch):
     assert list(tmp_path.iterdir()) == [source]
     DatasetIP(source, ["energy"], save_processed=True)
     assert DatasetIP(output, ["energy"])[0].y["energy"].item() == 1.0
+
+
+def test_cellless_tensor_stress_round_trip(tmp_path):
+    import json
+
+    source = tmp_path / "tensor.json"
+    row = dict(
+        coords=[[0, 0, 0], [1, 0, 0]], atomic_number=[14, 14], stress=[[1, 0, 0]] * 3
+    )
+    source.write_text(json.dumps([row]))
+    raw = DatasetTensor(source, ["stress"], save_processed=True)
+    loaded = DatasetTensor(source.with_suffix(".pt"), ["stress"])
+    assert set(loaded[0].y) == {"stress"}
+    torch.testing.assert_close(loaded[0].y["stress"], raw[0].y["stress"])
+
+
+def test_left_handed_cell_rejected_in_json_and_processed_graph(tmp_path):
+    import json
+
+    source = tmp_path / "geometry.json"
+    row = dict(
+        coords=[[0, 0, 0], [1, 0, 0]],
+        atomic_number=[1, 1],
+        energy=0.0,
+        cell=[[4, 0, 0], [0, 4, 0], [0, 0, 4]],
+        pbc=True,
+    )
+    source.write_text(json.dumps([row]))
+    DatasetIP(source, ["energy"], save_processed=True)
+    processed = source.with_suffix(".pt")
+    payload = DatasetIP.read_processed(processed)
+    payload["data"]["cell"][0, 0] = -4
+    torch.save(payload, processed)
+    row["cell"][0][0] = -4
+    source.write_text(json.dumps([row]))
+    for path in (source, processed):
+        with pytest.raises(ValueError, match="determinant"):
+            DatasetIP(path, ["energy"])
+
+
+def test_periodic_slab_requires_full_rank_cell(tmp_path):
+    import json
+
+    slab = dict(
+        coords=[[0, 0, 0], [0.8, 0, 0]],
+        atomic_number=[1, 1],
+        energy=-1.0,
+        forces=[[0.1, 0, 0], [-0.1, 0, 0]],
+        stress=None,
+        cell=[[2, 0, 0], [0, 2, 0], [0, 0, 0]],
+        pbc=[True, True, False],
+    )
+    source = tmp_path / "slab.json"
+    source.write_text(json.dumps([slab]))
+    targets = ["energy", "forces"]
+    with pytest.raises(ValueError, match="cell"):
+        DatasetIP(source, targets, r_cut=1.5)
+
+    slab["cell"][2][2] = 10
+    source.write_text(json.dumps([slab]))
+    boxed = DatasetIP(source, [*targets, "stress"], r_cut=1.5)[0]
+    assert not boxed.y["has_stress_label"].item()
+    assert boxed.shift_vector.any()

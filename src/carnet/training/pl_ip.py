@@ -12,6 +12,7 @@ A single :class:`InteratomicPotentialLitModule` handles both cases:
   and magnetic-force loss/metrics — mirroring how stress is handled.
 """
 
+from itertools import chain
 from typing import Any
 
 import torch
@@ -22,12 +23,14 @@ from torch import nn
 from torchmetrics import MeanAbsoluteError, MeanSquaredError
 
 from carnet.data.data import get_edge_vec_batch
+from carnet.data.sampler import ReplaySampler
 from carnet.model.force_stress import (
     apply_strain,
     compute_forces,
     compute_forces_magnetic_forces,
     compute_forces_stress,
     compute_forces_stress_magnetic_forces,
+    compute_magnetic_forces,
 )
 
 from .loss import HuberLoss, validate_huber_delta
@@ -212,7 +215,7 @@ class InteratomicPotentialLitModule(LightningModule):
             call_kwargs["prediction_head"] = batch.prediction_head
 
         # Magmom on atoms
-        magmom = batch.y.get("magmom", None)
+        magmom = batch.y.get("magmom") if batch.y is not None else None
 
         # requires_grad to enable magnetic-force computation
         if self.need_magnetic_forces:
@@ -233,11 +236,14 @@ class InteratomicPotentialLitModule(LightningModule):
                 e_pred, pos, cell, strain, self.training
             )
             mf_pred = None
-        elif self.need_magnetic_forces:
+        elif self.need_magnetic_forces and self.need_forces:
             f_pred, mf_pred = compute_forces_magnetic_forces(
                 e_pred, pos, magmom, self.training
             )
             s_pred = None
+        elif self.need_magnetic_forces:
+            mf_pred = compute_magnetic_forces(e_pred, magmom, self.training)
+            f_pred = s_pred = None
         elif self.need_forces:
             f_pred = compute_forces(e_pred, pos, self.training)
             s_pred = None
@@ -248,6 +254,36 @@ class InteratomicPotentialLitModule(LightningModule):
             mf_pred = None
 
         return e_pred, f_pred, s_pred, mf_pred
+
+    def on_train_start(self):
+        """Reject a requested stress objective with no training stress labels.
+
+        Raises:
+            ValueError: If stress is requested but no training structure is labeled.
+        """
+        if self.need_stress:
+            loader = self.trainer.train_dataloader
+            dataset = loader.dataset
+            sampler = getattr(loader.batch_sampler, "sampler", loader.sampler)
+            indices = range(len(dataset))
+            if isinstance(sampler, ReplaySampler):
+                indices = chain(
+                    range(sampler.primary_size)
+                    if sampler.primary_samples_per_epoch
+                    else (),
+                    range(sampler.primary_size, len(dataset))
+                    if sampler.replay_samples_per_epoch
+                    else (),
+                )
+            for index in indices:
+                data = dataset[index]
+                if "stress" in data.y and data.y["has_stress_label"].any():
+                    break
+            else:
+                raise ValueError(
+                    "Stress training is requested, but the training dataset has no "
+                    "stress labels. Provide stress labels or set stress_ratio=0."
+                )
 
     def training_step(self, batch, batch_idx):
 
@@ -262,14 +298,13 @@ class InteratomicPotentialLitModule(LightningModule):
         e_pred, f_pred, s_pred, mf_pred = self(batch)
 
         # select only the samples that have stress labels
-        if self.need_stress:
+        if self.need_stress and s_ref is not None:
             s_ref = s_ref.reshape(-1, 3, 3)  # (B*3, 3) -> (B, 3, 3)
 
             # bool to indicate whether a config has stress, shape (B,)
-            has_stress = batch.y.get("has_stress", None)
-            if has_stress is not None:
-                s_pred = s_pred[has_stress]
-                s_ref = s_ref[has_stress]
+            has_stress_label = batch.y["has_stress_label"]
+            s_pred = s_pred[has_stress_label]
+            s_ref = s_ref[has_stress_label]
 
         losses = self.compute_loss(
             e_pred, f_pred, s_pred, e_ref, f_ref, s_ref, num_atoms, mf_pred, mf_ref
@@ -316,14 +351,13 @@ class InteratomicPotentialLitModule(LightningModule):
             e_pred, f_pred, s_pred, mf_pred = self(batch)
 
             # select only the samples that have stress labels
-            if self.need_stress:
+            if self.need_stress and s_ref is not None:
                 s_ref = s_ref.reshape(-1, 3, 3)  # (B*3, 3) -> (B, 3, 3)
 
                 # bool to indicate whether a config has stress, shape (B,)
-                has_stress = batch.y.get("has_stress", None)
-                if has_stress is not None:
-                    s_pred = s_pred[has_stress]
-                    s_ref = s_ref[has_stress]
+                has_stress_label = batch.y["has_stress_label"]
+                s_pred = s_pred[has_stress_label]
+                s_ref = s_ref[has_stress_label]
 
             metrics = self.compute_metrics(
                 e_pred,
@@ -349,10 +383,8 @@ class InteratomicPotentialLitModule(LightningModule):
             e_pred_ema, f_pred_ema, s_pred_ema, mf_pred_ema = self.forward_ema(batch)
 
             # select only the samples that have stress labels
-            if self.need_stress:
-                has_stress = batch.y.get("has_stress", None)
-                if has_stress is not None:
-                    s_pred_ema = s_pred_ema[has_stress]
+            if self.need_stress and s_ref is not None:
+                s_pred_ema = s_pred_ema[has_stress_label]
 
             metrics_ema = self.compute_metrics(
                 e_pred_ema,
@@ -436,7 +468,7 @@ class InteratomicPotentialLitModule(LightningModule):
             loss = loss + f_loss
             losses["train/loss_forces"] = f_loss
 
-        if self.need_stress:
+        if self.need_stress and s_ref is not None and s_ref.numel() > 0:
             s_loss = self.loss_hparams["stress_ratio"] * self.stress_loss_fn(
                 s_pred, s_ref
             )
@@ -544,7 +576,7 @@ class InteratomicPotentialLitModule(LightningModule):
                 f"metrics_{mode}"
             ]
 
-        if self.need_stress:
+        if self.need_stress and s_ref is not None and s_ref.numel() > 0:
             self.stress_metric[f"metrics_{mode}"](s_pred, s_ref)
             metrics[f"{mode}/{self.metrics_type}_s"] = self.stress_metric[
                 f"metrics_{mode}"

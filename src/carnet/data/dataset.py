@@ -19,10 +19,10 @@ from carnet.module.radial import ChebyshevBasis
 
 # Clusters and partially-periodic structures carry no stress. To keep batches
 # homogeneous, DatasetIP stores a zero (3, 3) placeholder for them and marks
-# has_stress=False; the placeholder must be filtered out of the stress loss in training.
+# has_stress_label=False; the placeholder must be filtered out of the stress loss in training.
 _MISSING_STRESS_WARNING = (
     "Some structures have stress=None (e.g. clusters or partially-periodic systems). "
-    "Storing a dummy zero stress for batching and setting has_stress=False -- these "
+    "Storing a dummy zero stress for batching and setting has_stress_label=False -- these "
     "structures are filtered out of the stress loss during training."
 )
 
@@ -126,9 +126,7 @@ class BaseDataset(InMemoryDataset):
                 raise ValueError("Processed dataset has incompatible column mapping.")
             if not set(self.target_names).issubset(metadata["targets"]):
                 raise ValueError("Processed dataset is missing requested targets.")
-            targets = set(self.target_names)
-            if "stress" in targets:
-                targets.add("has_stress")
+            targets = self._prepare_processed_targets(payload["data"])
             payload["data"]["y"] = {
                 key: value
                 for key, value in payload["data"]["y"].items()
@@ -166,8 +164,11 @@ class BaseDataset(InMemoryDataset):
                     # Publish only a complete file, without replacing an existing one.
                     os.link(temporary.name, output)
 
-    @staticmethod
-    def read_processed(path: str | Path) -> dict:
+    def _prepare_processed_targets(self, data: dict) -> set[str]:
+        return set(self.target_names)
+
+    @classmethod
+    def read_processed(cls, path: str | Path) -> dict:
         """Read a processed dataset containing tensors and preprocessing metadata.
 
         Args:
@@ -194,8 +195,7 @@ class BaseDataset(InMemoryDataset):
             }.issubset(payload["metadata"])
             or not isinstance(payload["data"], dict)
             or not {"pos", "atomic_number", "edge_index", "y"}.issubset(payload["data"])
-            or payload["metadata"].get("format_version")
-            != BaseDataset.PROCESSED_FORMAT_VERSION
+            or payload["metadata"].get("format_version") != cls.PROCESSED_FORMAT_VERSION
         ):
             raise ValueError("Unsupported processed dataset; regenerate it from JSON.")
 
@@ -271,6 +271,8 @@ class BaseDataset(InMemoryDataset):
 class DatasetIP(BaseDataset):
     """Dataset for interatomic potentials."""
 
+    PROCESSED_FORMAT_VERSION = 2
+
     def __init__(
         self,
         filename,
@@ -310,11 +312,28 @@ class DatasetIP(BaseDataset):
             save_processed=save_processed,
         )
 
+    def _prepare_processed_targets(self, data: dict) -> set[str]:
+        targets = set(self.target_names)
+        volumes = torch.linalg.det(data["cell"].reshape(-1, 3, 3))
+        if not (torch.isfinite(volumes) & (volumes > 0)).all():
+            raise ValueError(
+                "Processed cell determinants must be finite and positive. Regenerate the dataset from JSON."
+            )
+        if "stress" in targets:
+            targets.add("has_stress_label")
+
+        return targets
+
     def read_data(self, filename: str) -> list[Config]:
-        df = pd.read_json(filename)
+        df = pd.read_json(filename, dtype={self.column_names["pbc"]: object})
 
         def process_a_row(row):
-            y = {name: self._get_column(row, name) for name in self.target_names}
+            y = {
+                name: row.get(self.column_names[name])
+                if name == "stress"
+                else self._get_column(row, name)
+                for name in self.target_names
+            }
             y = _to_numpy(y)
 
             y["energy"] = y["energy"].reshape(1)
@@ -327,29 +346,27 @@ class DatasetIP(BaseDataset):
                 if "magnetic_forces" in y:
                     y["magnetic_forces"] = y["magnetic_forces"][:, 0].reshape(-1)
 
-            if not self._has_column(row, "cell"):
-                cell = None
-            else:
-                cell = np.asarray(self._get_column(row, "cell"))
-
-            if not self._has_column(row, "pbc"):
-                pbc = False
-            else:
-                pbc = self._get_column(row, "pbc")
+            cell = _optional_geometry_value(row.get(self.column_names["cell"]))
+            pbc = _optional_geometry_value(row.get(self.column_names["pbc"]))
 
             # stress can be a 3x3 array, or None (e.g. clusters and partially-periodic
             # structures, which carry no stress). _to_numpy passes None through.
             if "stress" in y:
-                if y["stress"] is None:
-                    # Create a dummy stress for batching, flag has_stress False.
+                if y["stress"] is None or (
+                    y["stress"].ndim == 0 and pd.isna(y["stress"].item())
+                ):
+                    # Create a dummy stress for batching, flag has_stress_label False.
                     warnings.warn(_MISSING_STRESS_WARNING)
                     y["stress"] = np.zeros((3, 3))
-                    has_stress = np.asarray([False])
-                elif y["stress"].shape == (3, 3):
-                    has_stress = np.asarray([True])
+                    has_stress_label = np.asarray([False])
+                elif y["stress"].shape == (3, 3) and np.isfinite(y["stress"]).all():
+                    y["stress"] = y["stress"].astype(float, copy=False)
+                    has_stress_label = np.asarray([True])
                 else:
-                    raise ValueError("Stress should be either a 3x3 array or None.")
-                y["has_stress"] = has_stress
+                    raise ValueError(
+                        "Stress should be either a finite 3x3 array or None."
+                    )
+                y["has_stress_label"] = has_stress_label
 
             data = Config.from_points(
                 pos=np.asarray(self._get_column(row, "coords")),
@@ -360,6 +377,15 @@ class DatasetIP(BaseDataset):
                 x=None,
                 y=y,
             )
+
+            if (
+                "stress" in y
+                and y["has_stress_label"].item()
+                and not data.has_input_volume.item()
+            ):
+                raise ValueError(
+                    f"Structure {row.name}: a stress label requires a finite-volume reference cell."
+                )
 
             return data
 
@@ -619,7 +645,7 @@ class DatasetTensor(BaseDataset):
     """Dataset for tensor property prediction."""
 
     def read_data(self, filename: str) -> list[Config]:
-        df = pd.read_json(filename)
+        df = pd.read_json(filename, dtype={"pbc": object})
 
         def process_a_row(row):
             y = {name: row[name] for name in self.target_names}
@@ -642,15 +668,8 @@ class DatasetTensor(BaseDataset):
                     # prediction has flattened tensor dim.
                     y[k] = v.reshape(1, -1)
 
-            if "cell" not in row:
-                cell = None
-            else:
-                cell = np.asarray(row["cell"])
-
-            if "pbc" not in row:
-                pbc = False
-            else:
-                pbc = row["pbc"]
+            cell = _optional_geometry_value(row.get("cell"))
+            pbc = _optional_geometry_value(row.get("pbc"))
 
             data = Config.from_points(
                 pos=np.asarray(row["coords"]),
@@ -733,6 +752,13 @@ class DatasetMultiTask(DatasetTensor):
             scales[name] = c
 
         return shifts, scales
+
+
+def _optional_geometry_value(value):
+    if pd.api.types.is_scalar(value) and pd.isna(value):
+        return None
+
+    return value
 
 
 def _to_numpy(d):

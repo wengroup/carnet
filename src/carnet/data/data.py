@@ -273,36 +273,65 @@ class Config(Data):
         cls,
         pos: np.ndarray,
         atomic_number: np.ndarray,
-        pbc: bool | tuple[bool, bool, bool],
+        pbc: bool | tuple[bool, bool, bool] | None,
         cell: np.ndarray | None,
         r_cut: float,
         x: dict[str, np.ndarray],
         y: dict[str, np.ndarray],
         **kwargs,
     ):
-        """
+        """Build a neighbor graph and record whether the input defines a volume.
 
         Args:
-            pos:
-            atomic_number:
-            pbc:
-            cell: cell vectors. Ignored, if pbc is False, or [False, False, False].
-            r_cut:
-            x:
-            y:
-            **kwargs:
+            pos: Cartesian coordinates of shape (N, 3).
+            atomic_number: Atomic numbers in coordinate order.
+            pbc: One or three periodic boundary flags. None means nonperiodic.
+            cell: Lattice vectors as rows. A missing or zero nonperiodic cell
+                is stored as an identity matrix with has_input_volume set to false.
+            r_cut: Neighbor cutoff in the same length units as pos.
+            x: Optional input features.
+            y: Optional target tensors.
+            **kwargs: Additional graph tensors.
 
         Returns:
+            A graph with cell, has_input_volume, and periodic image shifts.
 
+        Raises:
+            ValueError: If the boundary flags or cell vectors are invalid.
         """
+        pbc_flags = np.asarray(False if pbc is None else pbc)
+        if pbc_flags.dtype != np.bool_ or pbc_flags.shape not in ((), (3,)):
+            raise ValueError("pbc must be one or three booleans.")
+        pbc_flags = np.broadcast_to(pbc_flags, (3,))
+
+        if cell is not None:
+            cell = np.asarray(cell)
+            if cell.shape != (3, 3) or not np.isfinite(cell).all():
+                raise ValueError("Expected a finite 3x3 cell.")
+        if cell is None or not np.any(cell):
+            if pbc_flags.any():
+                raise ValueError("Periodic axes require a supplied cell.")
+            cell = np.eye(3)
+            has_input_volume = torch.tensor([False])
+        else:
+            volume = torch.linalg.det(
+                torch.as_tensor(cell, dtype=torch.get_default_dtype())
+            )
+            if not torch.isfinite(volume) or volume <= 0:
+                raise ValueError(
+                    "A supplied cell must have a finite, positive determinant."
+                )
+            has_input_volume = torch.tensor([True])
+
         edge_index, shift_vector, edge_vector, num_neigh = get_neigh(
-            coords=pos, r_cut=r_cut, pbc=pbc, cell=cell
+            coords=pos, r_cut=r_cut, pbc=pbc_flags, cell=cell
         )
 
         return cls(
             pos=pos,
             atomic_number=atomic_number,
             cell=cell,
+            has_input_volume=has_input_volume,
             edge_index=edge_index,
             shift_vector=shift_vector,
             edge_vector=edge_vector,
