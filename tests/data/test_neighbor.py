@@ -65,6 +65,15 @@ def _expected_from_triples(triples):
 
 
 @pytest.mark.parametrize("get_neigh", BACKENDS)
+def test_separated_dimer(get_neigh):
+    _, pos, pbc = _dimer()
+    edges, shifts, vectors, counts = get_neigh(pos, r_cut=0.9, pbc=pbc)
+    np.testing.assert_array_equal(counts, [0, 0])
+    assert edges.shape == (2, 0)
+    assert shifts.shape == vectors.shape == (0, 3)
+
+
+@pytest.mark.parametrize("get_neigh", BACKENDS)
 @pytest.mark.parametrize("use_cell", [True, False], ids=["cell=2I", "cell=None"])
 def test_dimer_no_pbc(get_neigh, use_cell):
     cell, pos, pbc = _dimer()

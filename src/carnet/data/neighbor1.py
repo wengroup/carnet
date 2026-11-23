@@ -55,11 +55,7 @@ def get_neigh(
         self_interaction=self_interaction,
     )
 
-    # Some atoms do not have neighbors
     n_atoms = len(coords)
-    if set(first_idx) != set(range(n_atoms)):
-        raise RuntimeError("Some atoms do not have neighbors.")
-
     # Number of neighbors for each atom
     num_neigh = np.bincount(first_idx, minlength=n_atoms)
 

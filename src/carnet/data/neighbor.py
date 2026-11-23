@@ -77,10 +77,6 @@ def get_neigh(
             [edge_vec, np.zeros((n_atoms, 3), dtype=edge_vec.dtype)]
         )
 
-    # Some atoms do not have neighbors
-    if set(first_idx) != set(range(n_atoms)):
-        raise RuntimeError("Some atoms do not have neighbors.")
-
     # Number of neighbors for each atom
     num_neigh = np.bincount(first_idx, minlength=n_atoms)
 

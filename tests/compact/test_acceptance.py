@@ -212,6 +212,16 @@ def test_training_checkpoint_ase(tmp_path, backend, strategy):
         assert np.isfinite(cluster.get_stress()).all()
         np.testing.assert_allclose(cluster.get_potential_energy(), energy)
         np.testing.assert_allclose(cluster.get_forces(), forces)
+
+        isolated_na = Atoms("Na", calculator=atoms.calc)
+        cluster.positions[1, 0] = config["r_cut"] + 0.1
+        np.testing.assert_allclose(
+            cluster.get_potential_energy(),
+            2 * isolated_na.get_potential_energy(),
+            rtol=1e-6,
+            atol=1e-7,
+        )
+        np.testing.assert_array_equal(cluster.get_forces(), np.zeros((2, 3)))
     # Exercise repeated ASE neighbor rebuilding and force evaluation, not physical accuracy.
     atoms.set_velocities(np.zeros((len(atoms), 3)))
     VelocityVerlet(atoms, timestep=0.1 * units.fs).run(2)
