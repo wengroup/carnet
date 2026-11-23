@@ -57,12 +57,18 @@ class InteratomicPotentialLitModule(LightningModule):
         """
         Args:
             model: PyTorch model (InteratomicPotential or InteratomicPotentialMagnetic).
-            other_hparams: Other hyperparameters, which are not used anywhere within
-                but are passed in such that they can be logged automatically.
+            other_hparams: Run configuration saved with the checkpoint. The data section
+                supplies the supported species and graph cutoff for ZBL validation.
         """
         super().__init__()
 
         self.save_hyperparameters(ignore=["model"])
+
+        data_config = (other_hparams or {}).get("data")
+        if getattr(model, "zbl", None) is not None and data_config is not None:
+            model.zbl.validate_cutoff(
+                data_config["atomic_number"], data_config["r_cut"]
+            )
 
         self.model = model
         self.loss_hparams = loss_hparams

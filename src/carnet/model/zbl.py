@@ -99,7 +99,7 @@ class ZBLEnergy(torch.nn.Module):
         v_edges = self.factor * Z[i_idx] * Z[j_idx] * phi / r
 
         # Make it exactly zero outside r_max
-        r_max = self.covalent_radii[Z[i_idx]] + self.covalent_radii[Z[j_idx]]
+        r_max = self.pair_cutoff(Z[i_idx], Z[j_idx])
         envelope = dimenet_envelope(r, r_max, p=self.p)
         envelope.masked_fill_(r > r_max, 0.0)
 
@@ -108,6 +108,30 @@ class ZBLEnergy(torch.nn.Module):
         v_atom = scatter(v_edges, i_idx, dim=0, reduce="sum", dim_size=Z.shape[0])
 
         return v_atom
+
+    def pair_cutoff(self, z_i: Tensor, z_j: Tensor) -> Tensor:
+        """Return the ZBL cutoff in angstroms for pairs of atomic numbers."""
+        return self.covalent_radii[z_i] + self.covalent_radii[z_j]
+
+    def validate_cutoff(self, atomic_numbers: list[int], graph_cutoff: float) -> None:
+        """Check graph coverage of every supported ZBL pair at model setup.
+
+        Args:
+            atomic_numbers: Atomic numbers supported by the model.
+            graph_cutoff: Neighbor-list cutoff in angstroms.
+
+        Raises:
+            ValueError: If a supported pair interacts beyond the graph cutoff.
+        """
+        species = torch.as_tensor(atomic_numbers, device=self.covalent_radii.device)
+        cutoffs = self.pair_cutoff(species[:, None], species[None, :])
+        if (cutoffs > graph_cutoff).any():
+            i, j = divmod(int(cutoffs.argmax()), len(species))
+            symbols = ase.data.chemical_symbols
+            raise ValueError(
+                f"ZBL cutoff for {symbols[atomic_numbers[i]]}-{symbols[atomic_numbers[j]]} "
+                f"is {cutoffs[i, j].item():g} Å, exceeding graph cutoff {graph_cutoff:g} Å."
+            )
 
     def get_energy(
         self,

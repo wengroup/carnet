@@ -121,3 +121,10 @@ def test_zbl_cutoff(p, numbers):
         )
     (energy.square().sum() + first.square().sum()).backward()
     assert all(torch.isfinite(param.grad).all() for param in model.parameters())
+
+
+def test_zbl_setup_rejects_a_truncated_pair():
+    zbl = ZBLEnergy()
+    with pytest.raises(ValueError, match="Si-Si"):
+        zbl.validate_cutoff([1, 14], 2.0)
+    zbl.validate_cutoff([1, 14], 2.22)

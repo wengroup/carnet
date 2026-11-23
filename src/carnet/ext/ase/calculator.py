@@ -81,6 +81,8 @@ class CarnetCalculator(Calculator):
 
         if override_atomic_numbers is not None:
             elements = override_atomic_numbers
+            if getattr(self.model, "zbl", None) is not None:
+                self.model.zbl.validate_cutoff(elements, self.r_cut)
         else:
             elements = lit_model.hparams["other_hparams"]["data"]["atomic_number"]
 
