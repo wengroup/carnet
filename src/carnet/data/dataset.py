@@ -11,10 +11,11 @@ import torch
 from sklearn.linear_model import LinearRegression
 from torch import Tensor
 from torch.utils.data import ConcatDataset
-from torch_geometric.data import Data, InMemoryDataset
+from torch_geometric.data import InMemoryDataset
+from torch_geometric.transforms import Compose
 
 from carnet import warnings
-from carnet.data.data import Config
+from carnet.data.data import Config, add_reciprocal_indices
 from carnet.module.radial import ChebyshevBasis
 
 # Clusters and partially-periodic structures carry no stress. To keep batches
@@ -132,7 +133,7 @@ class BaseDataset(InMemoryDataset):
                 for key, value in payload["data"]["y"].items()
                 if key in targets
             }
-            self._data = Data.from_dict(payload["data"])
+            self._data = Config().update(payload["data"])
             self.slices = payload["slices"]
             if self.slices is not None:
                 self.slices["y"] = {
@@ -149,7 +150,7 @@ class BaseDataset(InMemoryDataset):
             if not data_list:
                 raise ValueError("Dataset contains no structures after preprocessing.")
             data, self.slices = self.collate(data_list)
-            self._data = Data.from_dict(data.to_dict())
+            self._data = Config().update(data.to_dict())
             if output is not None:
                 payload = {
                     "metadata": self._metadata(),
@@ -287,6 +288,7 @@ class DatasetIP(BaseDataset):
         collinear: bool = False,
         column_names: Mapping[str, str] | None = None,
         save_processed: bool = False,
+        reciprocal: bool = True,
     ):
         """
         Args:
@@ -295,9 +297,16 @@ class DatasetIP(BaseDataset):
                 data contains 3-vector magnetic moments for a collinear magnetic
                 system (where all moments are aligned along one axis) and you want
                 to train with :class:`~carnet.model.ip.InteratomicPotentialCollinear`.
+            reciprocal: Prepare one reciprocal edge map per structure for batching.
             For all other args, see :class:`BaseDataset`.
         """
         self.collinear = collinear
+        if reciprocal and Path(filename).suffix.lower() == ".json":
+            pre_transform = (
+                add_reciprocal_indices
+                if pre_transform is None
+                else Compose([pre_transform, add_reciprocal_indices])
+            )
         super().__init__(
             filename=filename,
             target_names=target_names,
@@ -311,6 +320,16 @@ class DatasetIP(BaseDataset):
             column_names=column_names,
             save_processed=save_processed,
         )
+
+        if reciprocal and "reciprocal_index" not in self._data:
+            raise ValueError(
+                "Missing reciprocal indices. Regenerate the processed dataset from JSON."
+            )
+        if not reciprocal and "reciprocal_index" in self._data:
+            for key in ("reciprocal_index", "radial_row"):
+                del self._data[key]
+                if self.slices is not None:
+                    del self.slices[key]
 
     def _prepare_processed_targets(self, data: dict) -> set[str]:
         targets = set(self.target_names)

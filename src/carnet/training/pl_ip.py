@@ -217,6 +217,12 @@ class InteratomicPotentialLitModule(LightningModule):
             atomic_number=batch.atomic_number,
             batch=batch.batch,
         )
+        if (
+            hasattr(batch, "reciprocal")
+            and getattr(getattr(self.model, "backbone", None), "radial_sharing", None)
+            == "reciprocal"
+        ):
+            call_kwargs["reciprocal"] = batch.reciprocal
         if hasattr(batch, "prediction_head"):
             call_kwargs["prediction_head"] = batch.prediction_head
 

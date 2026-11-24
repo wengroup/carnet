@@ -3,7 +3,8 @@
 from pathlib import Path
 
 from lightning import Trainer
-from torch_geometric.loader import DataLoader
+from torch.utils.data import DataLoader
+from torch_geometric.data import Batch
 
 from carnet.data.dataset import ConcatDatasetIP, DatasetIP
 from carnet.data.routing import PredictionHeadDataset
@@ -27,6 +28,7 @@ def get_dataset(
     collinear: bool = False,
     column_names: dict[str, str] | None = None,
     save_processed: bool = False,
+    reciprocal: bool = True,
 ):
     dataset = DatasetIP(
         filename=filename,
@@ -37,9 +39,26 @@ def get_dataset(
         collinear=collinear,
         column_names=column_names,
         save_processed=save_processed,
+        reciprocal=reciprocal,
     )
 
     return dataset
+
+
+def _collate_graphs(graphs):
+    batch = Batch.from_data_list(graphs)
+    if "reciprocal_index" in batch:
+        from natto.ops import WeightRows
+
+        from carnet.compact.reciprocal import ReciprocalEdges
+
+        representatives, reverse = batch.pop("reciprocal_index").unbind()
+        rows = batch.pop("radial_row")
+        batch.reciprocal = ReciprocalEdges(
+            representatives, WeightRows(rows, representatives.numel()), reverse
+        )
+
+    return batch
 
 
 def build_dataloader(
@@ -85,6 +104,7 @@ def build_dataloader(
             batch_size=batch_size,
             shuffle=shuffle,
             drop_last=drop_last,
+            collate_fn=_collate_graphs,
             sampler=sampler,
         )
     elif batch_size_mode in ("edge", "node"):
@@ -99,7 +119,9 @@ def build_dataloader(
                 dataset, sampler=sampler, max_num=batch_size, mode=batch_size_mode
             )
 
-        return DataLoader(dataset, batch_sampler=batch_sampler)
+        return DataLoader(
+            dataset, batch_sampler=batch_sampler, collate_fn=_collate_graphs
+        )
     else:
         raise ValueError(
             "`batch_size_mode` should be 'graph', 'edge', or 'node' "
@@ -126,12 +148,16 @@ def get_dataloaders(
     val_prediction_head=None,
     test_prediction_head=None,
     save_processed=False,
+    reciprocal=True,
 ):
     sampling_mode = "standard" if sampling is None else sampling.get("mode", "standard")
     saved_sources = set()
+    paired_datasets = {}
 
     def load_dataset(filename):
         source = Path(filename).expanduser().resolve()
+        if source in paired_datasets:
+            return paired_datasets[source]
         should_save = save_processed and source not in saved_sources
         dataset = get_dataset(
             filename,
@@ -141,9 +167,13 @@ def get_dataloaders(
             collinear,
             column_names,
             save_processed=should_save,
+            reciprocal=reciprocal,
         )
         if should_save and source.suffix.lower() == ".json":
             saved_sources.add(source)
+
+        if reciprocal:
+            paired_datasets[source] = dataset
 
         return dataset
 

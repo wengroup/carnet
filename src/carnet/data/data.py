@@ -198,6 +198,14 @@ class Config(Data):
             **tensor_kwargs,
         )
 
+    def __inc__(self, key, value, *args, **kwargs):
+        if key == "radial_row":
+            return self.reciprocal_index.size(1)
+        if key == "reciprocal_index":
+            return self.edge_index.size(1)
+
+        return super().__inc__(key, value, *args, **kwargs)
+
     # def tensor_property_to_dict(self):
     #     """
     #     Convert all tensor properties to a dict.
@@ -445,3 +453,14 @@ def get_edge_vec_batch(
         edge_vec = edge_vec + pbc_shift
 
     return edge_vec
+
+
+def add_reciprocal_indices(graph: Data) -> Data:
+    """Prepare one radial row per bond; require a unique reverse for every edge."""
+    from carnet.compact.reciprocal import ReciprocalEdges
+
+    graph.reciprocal_index, graph.radial_row = ReciprocalEdges.graph_indices(
+        graph.edge_index, graph.shift_vector.long()
+    )
+
+    return graph

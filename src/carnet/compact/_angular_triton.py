@@ -19,7 +19,6 @@ def _transfer(
     representatives,
     reverse,
     rows,
-    pairs,
     width: tl.constexpr,
     stride_row,
     stride_component,
@@ -29,7 +28,7 @@ def _transfer(
     k = tl.program_id(0) * block + tl.arange(0, block)
     row, component = k // width, k % width
     first = tl.load(representatives + row, row < rows, 0).to(tl.int64)
-    second = tl.load(reverse + row, row < pairs, 0).to(tl.int64)
+    second = tl.load(reverse + row, row < rows, 0).to(tl.int64)
     sign = _parity(component)
     if expand:
         value = tl.load(
@@ -38,13 +37,13 @@ def _transfer(
             0,
         )
         tl.store(target + first * width + component, value, row < rows)
-        tl.store(target + second * width + component, sign * value, row < pairs)
+        tl.store(target + second * width + component, sign * value, row < rows)
     else:
         a = tl.load(
             source + first * stride_row + component * stride_component, row < rows, 0
         )
         b = tl.load(
-            source + second * stride_row + component * stride_component, row < pairs, 0
+            source + second * stride_row + component * stride_component, row < rows, 0
         )
         tl.store(target + k, a + sign * b, row < rows)
 
@@ -54,9 +53,9 @@ class _Transfer(torch.autograd.Function):
     def forward(ctx, source, representatives, reverse, expand):
         ctx.save_for_backward(representatives, reverse)
         ctx.expand = expand
-        rows, pairs = len(representatives), len(reverse)
+        rows = len(representatives)
         width = source.shape[1]
-        target = source.new_empty((rows + pairs if expand else rows, width))
+        target = source.new_empty((2 * rows if expand else rows, width))
         if rows:
             with torch.cuda.device(source.device):
                 _transfer[(triton.cdiv(rows * width, 256),)](
@@ -65,7 +64,6 @@ class _Transfer(torch.autograd.Function):
                     representatives,
                     reverse,
                     rows,
-                    pairs,
                     width,
                     *source.stride(),
                     expand,

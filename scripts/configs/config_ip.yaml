@@ -4,6 +4,7 @@ default_dtype: float32
 restore_checkpoint: null
 
 data:
+  reciprocal: true # Share radial work for each pair of opposite edges.
   # Inputs may be raw .json or explicitly selected processed .pt datasets.
   save_processed: false
   # JSON inputs save beside the source (train.json -> train.pt); no overwriting.

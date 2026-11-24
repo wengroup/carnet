@@ -33,6 +33,7 @@ def process_config(config: dict, base_config: dict | None = None) -> dict:
         The updated config.
     """
     config = process_config_common(config, base_config)
+    config["data"].setdefault("reciprocal", False)
     config["data"]["collinear"] = False
     print("Updated data configs - `collinear`: False")
     check_magnetic_forces(config)

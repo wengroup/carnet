@@ -273,7 +273,7 @@ energy, atomic_energies = model(
 ```
 
 Rebuild the metadata when the edge order, connectivity or image shifts change.
-Unmatched edges get individual weight rows. Omit the metadata for independent
+Reciprocal sharing requires a unique reverse for every edge. Omit the metadata for independent
 directed-edge derivatives. Setting `radial_sharing="directed"` on the model
 forces directed execution even when the caller supplies a pair map.
 
