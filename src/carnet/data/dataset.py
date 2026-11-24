@@ -360,13 +360,16 @@ class DatasetIP(BaseDataset):
                     y["stress"] = np.zeros((3, 3))
                     has_stress_label = np.asarray([False])
                 elif y["stress"].shape == (3, 3) and np.isfinite(y["stress"]).all():
-                    y["stress"] = y["stress"].astype(float, copy=False)
                     has_stress_label = np.asarray([True])
                 else:
                     raise ValueError(
                         "Stress should be either a finite 3x3 array or None."
                     )
                 y["has_stress_label"] = has_stress_label
+
+            for name in ("energy", "forces", "stress"):
+                if name in y:
+                    y[name] = torch.as_tensor(y[name], dtype=torch.get_default_dtype())
 
             data = Config.from_points(
                 pos=np.asarray(self._get_column(row, "coords")),

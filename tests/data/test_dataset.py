@@ -16,6 +16,23 @@ def test_get_atomic_number(dataset):
     assert torch.allclose(dataset.get_num_average_neigh(), torch.tensor(28.0))
 
 
+def test_integer_energy_and_forces_support_backward(tmp_path):
+    source = tmp_path / "dimer.json"
+    source.write_text(
+        '[{"atomic_number":[14,14],"coords":[[0,0,0],[2,0,0]],'
+        '"energy":-1,"forces":[[0,0,0],[0,0,0]]}]'
+    )
+    targets = ["energy", "forces"]
+    raw = DatasetIP(source, targets, save_processed=True)
+    restored = DatasetIP(source.with_suffix(".pt"), targets)
+    for dataset in (raw, restored):
+        for label in dataset[0].y.values():
+            assert label.dtype == torch.get_default_dtype()
+            prediction = torch.ones_like(label, requires_grad=True)
+            torch.nn.functional.mse_loss(prediction, label).backward()
+            assert torch.isfinite(prediction.grad).all()
+
+
 def test_dataset_ip_reads_mapped_json_columns(tmp_path):
     filename = tmp_path / "mapped.json"
     filename.write_text(
