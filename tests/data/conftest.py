@@ -5,7 +5,7 @@ from torch_geometric.loader.dataloader import DataLoader
 
 import carnet
 from carnet.data.dataset import DatasetIP
-from carnet.data.transform import ConsecutiveAtomType
+from carnet.data.species import SpeciesMap
 
 
 @pytest.fixture
@@ -15,7 +15,7 @@ def dataset():
     dataset = DatasetIP(
         filename=filename,
         target_names=("energy", "forces"),
-        transform=ConsecutiveAtomType(atomic_number=[14, 6]),
+        species_map=SpeciesMap([14, 6]),
         log=False,
     )
 

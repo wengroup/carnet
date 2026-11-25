@@ -8,8 +8,8 @@ from torch import Tensor
 from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.core.convert import Converter
-from carnet.data.dataset import Dataset
-from carnet.data.transform import ConsecutiveAtomType
+from carnet.data.dataset import DatasetTensor
+from carnet.data.species import SpeciesMap
 from carnet.model.tensor_model import AtomicTensorModel
 from carnet.training.pl_tensor_model import AtomicTensorLitModule
 from carnet.training.utils import load_model
@@ -29,11 +29,11 @@ def get_dataloader(
     set.
     """
 
-    dataset = Dataset(
+    dataset = DatasetTensor(
         filename=filename,
         target_names=(target_name, "atomic_selector"),
         r_cut=r_cut,
-        transform=ConsecutiveAtomType(atomic_number),
+        species_map=SpeciesMap(atomic_number),
         log=False,
     )
 

@@ -11,7 +11,7 @@ from lightning import Trainer
 from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetMultiTask
-from carnet.data.transform import ConsecutiveAtomType
+from carnet.data.species import SpeciesMap
 from carnet.model.multitask_model import MultiTaskModel
 from carnet.training.config import read_config
 from carnet.training.pl_multitask_model import MultiTaskLitModule
@@ -25,7 +25,7 @@ def get_dataset(
         filename=filename,
         target_names=target_names,
         r_cut=r_cut,
-        transform=ConsecutiveAtomType(atomic_number),
+        species_map=SpeciesMap(atomic_number),
         log=False,
     )
 

@@ -125,6 +125,7 @@ class AtomicTensorModel(nn.Module):
         atom_type: Tensor,
         num_atoms: Tensor,
         atomic_selector: list[bool] = None,
+        batch: Tensor = None,
     ) -> Tensor:
         """
         Args:
@@ -132,6 +133,7 @@ class AtomicTensorModel(nn.Module):
             edge_idx:
             atom_type:
             num_atoms:
+            batch: Optional graph indices accepted by the shared tensor-model interface.
             atomic_selector: A list of boolean values that indicates the features of which
                 atoms to use for later processing. The length of the list should be equal to
                 the number of atoms. If None, the features of all atoms are used.

@@ -107,7 +107,7 @@ The `natt` library (`github.com/mjwen/natt`) provides `get_H_numerical_even` / `
 
 - Input: a pandas DataFrame file (JSON/CSV) with columns `coords`, `atomic_number`, `energy`, and optionally `cell`, `pbc`, `forces`, `stress`.
 - `BaseDataset` / `DatasetIP` / `DatasetTensor` — PyG `InMemoryDataset` subclasses; pre-process computes neighbor lists (matscipy) and caches to `_processed.pt`.
-- `ConsecutiveAtomType` transform: maps atomic numbers to consecutive integers (0, 1, 2, …) as required by `nn.Embedding`.
+- `SpeciesMap` assigns compact atom types once during dataset setup in ascending atomic-number order.
 
 ### Training (`src/carnet/training/`)
 

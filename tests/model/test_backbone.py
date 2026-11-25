@@ -300,12 +300,9 @@ class TestBackboneMagnetic:
 
         torch.manual_seed(0)
         magmom = torch.randn(total_num_atoms, 3) * 0.5
-        atomic_number = atom_type + 1
 
         # return_all=False, scalar_only=False
-        out = module(
-            edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number
-        )[0]
+        out = module(edge_vector, edge_idx, atom_type, num_atoms, magmom)[0]
         assert out.shape == (total_num_atoms, 2, F, T_out)
 
         # scalar_only=True
@@ -315,7 +312,6 @@ class TestBackboneMagnetic:
             atom_type,
             num_atoms,
             magmom,
-            atomic_number,
             scalar_only=True,
         )[0]
         assert out.shape == (total_num_atoms, 2, F, 1)
@@ -327,7 +323,6 @@ class TestBackboneMagnetic:
             atom_type,
             num_atoms,
             magmom,
-            atomic_number,
             return_all=True,
         )
         assert len(out) == num_layers
@@ -360,10 +355,7 @@ class TestBackboneMagnetic:
         )
 
         magmom = torch.zeros(total_num_atoms, 3, requires_grad=True)
-        atomic_number = atom_type + 1
-        out = module(
-            edge_vector.detach(), edge_idx, atom_type, num_atoms, magmom, atomic_number
-        )[0]
+        out = module(edge_vector.detach(), edge_idx, atom_type, num_atoms, magmom)[0]
 
         assert not out.isnan().any(), "NaN in forward pass with zero magmom"
 
@@ -422,15 +414,10 @@ class TestBackboneMagnetic:
         # Random magnetic moments — well within m_cut so they contribute.
         torch.manual_seed(42)
         magmom = torch.randn(total_num_atoms, 3) * 0.5
-        atomic_number = atom_type + 1
 
         with torch.no_grad():
-            out = module(
-                edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number
-            )[0]
-            out_tr = module(
-                edge_vector, edge_idx, atom_type, num_atoms, -magmom, atomic_number
-            )[0]
+            out = module(edge_vector, edge_idx, atom_type, num_atoms, magmom)[0]
+            out_tr = module(edge_vector, edge_idx, atom_type, num_atoms, -magmom)[0]
 
         # Time-even sector (sector 0) must be invariant under TR.
         assert torch.allclose(out[:, 0], out_tr[:, 0], atol=1e-5), (
@@ -474,15 +461,10 @@ class TestBackboneMagnetic:
 
         torch.manual_seed(42)
         magmom = torch.randn(total_num_atoms, 3) * 0.5
-        atomic_number = atom_type + 1
 
         with torch.no_grad():
-            out = module(
-                edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number
-            )[0]
-            out_tr = module(
-                edge_vector, edge_idx, atom_type, num_atoms, -magmom, atomic_number
-            )[0]
+            out = module(edge_vector, edge_idx, atom_type, num_atoms, magmom)[0]
+            out_tr = module(edge_vector, edge_idx, atom_type, num_atoms, -magmom)[0]
 
         assert torch.allclose(out[:, 0], out_tr[:, 0], atol=1e-5), (
             "Time-even sector changed under time reversal"

@@ -16,6 +16,7 @@ from torch_geometric.transforms import Compose
 
 from carnet import warnings
 from carnet.data.data import Config, add_reciprocal_indices
+from carnet.data.species import SpeciesMap
 from carnet.module.radial import ChebyshevBasis
 
 # Clusters and partially-periodic structures carry no stress. To keep batches
@@ -76,9 +77,11 @@ class BaseDataset(InMemoryDataset):
         log: bool = True,
         column_names: Mapping[str, str] | None = None,
         save_processed: bool = False,
+        species_map: SpeciesMap | None = None,
     ):
         """
         Args:
+            species_map: Assign model-specific atom types once after loading.
             filename: Path to a JSON DataFrame or processed .pt dataset.
             r_cut: cutoff radius.
             target_names: names of the targets (e.g. energy, forces, stress) that will
@@ -164,6 +167,11 @@ class BaseDataset(InMemoryDataset):
                     os.fsync(temporary.fileno())
                     # Publish only a complete file, without replacing an existing one.
                     os.link(temporary.name, output)
+
+        if species_map is not None:
+            self._data.atom_type = species_map.to_atom_type(self._data.atomic_number)
+            if self.slices is not None:
+                self.slices["atom_type"] = self.slices["atomic_number"]
 
     def _prepare_processed_targets(self, data: dict) -> set[str]:
         return set(self.target_names)
@@ -289,6 +297,7 @@ class DatasetIP(BaseDataset):
         column_names: Mapping[str, str] | None = None,
         save_processed: bool = False,
         reciprocal: bool = True,
+        species_map: SpeciesMap | None = None,
     ):
         """
         Args:
@@ -297,6 +306,7 @@ class DatasetIP(BaseDataset):
                 data contains 3-vector magnetic moments for a collinear magnetic
                 system (where all moments are aligned along one axis) and you want
                 to train with :class:`~carnet.model.ip.InteratomicPotentialCollinear`.
+            species_map: Attach model-specific compact types after loading the graphs.
             reciprocal: Prepare one reciprocal edge map per structure for batching.
             For all other args, see :class:`BaseDataset`.
         """
@@ -319,6 +329,7 @@ class DatasetIP(BaseDataset):
             log=log,
             column_names=column_names,
             save_processed=save_processed,
+            species_map=species_map,
         )
 
         if reciprocal and "reciprocal_index" not in self._data:
@@ -423,12 +434,11 @@ class DatasetIP(BaseDataset):
         """
         return _get_mean_atomic_energy(self)
 
-    def get_linear_fit_atomic_energy(self) -> tuple[Tensor, Tensor]:
+    def get_linear_fit_atomic_energy(self) -> tuple[dict[int, float], Tensor]:
         """Get the atomic energy per element by linear fitting.
 
         Returns:
-            atomic_energy: Tensor of shape (max_Z+1,). atomic_energy[Z] is the fitted
-                energy for element Z.
+            atomic_energy: Fitted shifts keyed by observed atomic number.
             fitted_energies: Fitted total energy for each configuration.
                 Shape (n_configs,).
         """
@@ -438,8 +448,11 @@ class DatasetIP(BaseDataset):
         return linear_fit_atomic_energy(atomic_numbers, energies)
 
     def get_linear_fit_atomic_energy_magnetic(
-        self, degree: int, m_cut: Tensor, squared: bool = False
-    ) -> tuple[Tensor, Tensor]:
+        self,
+        degree: int,
+        m_cut: Tensor,
+        squared: bool = False,
+    ) -> tuple[dict[int, list[float]], Tensor]:
         """Fit the one-body magnetic energy E_{0,z}(|m|) via Chebyshev linear regression.
 
         Works for both vector (Na, 3) and collinear scalar (Na,) moments; ``|m|`` is the
@@ -456,7 +469,7 @@ class DatasetIP(BaseDataset):
                 of the model's :class:`OneBodyMagneticEnergy`.
 
         Returns:
-            W: Tensor of shape (max_Z+1, degree+1).
+            W: Lists of degree+1 coefficients keyed by observed atomic number.
             fitted_energies: Fitted total energy for each configuration.
                 Shape (n_configs,).
         """
@@ -473,7 +486,11 @@ class DatasetIP(BaseDataset):
             m_cut = m_cut**2
 
         return linear_fit_atomic_energy_magnetic(
-            atomic_numbers, magmom_magnitudes, energies, degree, m_cut
+            atomic_numbers,
+            magmom_magnitudes,
+            energies,
+            degree,
+            m_cut,
         )
 
     def get_std_residual_atomic_energy(self, fitted_energies: Tensor) -> Tensor:
@@ -857,8 +874,9 @@ def _get_root_mean_square_force(self) -> Tensor:
 
 
 def linear_fit_atomic_energy(
-    atomic_number: list[list[int]], energy: list[float]
-) -> tuple[Tensor, Tensor]:
+    atomic_number: list[list[int]],
+    energy: list[float],
+) -> tuple[dict[int, float], Tensor]:
     """
     Perform a linear fit to get the atomic energy per element.
 
@@ -867,22 +885,19 @@ def linear_fit_atomic_energy(
         energy: total energy for each configuration.
 
     Returns:
-        atomic_energy: Atomic energy per element. The shape is (N+1,), where N is the
-            max atomic number in the dataset. The 0-th element is unused. As such,
-            atomic_energy[Z] gives the atomic energy for element with atomic number Z.
+        atomic_energy: Fitted shifts keyed by observed atomic number.
         fitted_energies: Fitted total energy for each configuration. Shape (n_configs,).
     """
     # Get unique atomic numbers and create mapping between atomic number and index
-    atomic_number_set = set().union(*(set(am) for am in atomic_number))
-    idx_to_atomic_number = {i: z for i, z in enumerate(sorted(atomic_number_set))}
-    atomic_number_to_idx = {v: k for k, v in idx_to_atomic_number.items()}
+    species = sorted({z for atoms in atomic_number for z in atoms})
+    atomic_number_to_idx = {z: i for i, z in enumerate(species)}
 
     # Prepare feature matrix X, where X[i, j] is the count of element j in config i.
     # Note, j is the index, not the atomic number
     X = []
     for am in atomic_number:
         indices = [atomic_number_to_idx[z] for z in am]
-        x = np.bincount(indices, minlength=len(atomic_number_set))
+        x = np.bincount(indices, minlength=len(species))
         X.append(x)
 
     X = np.array(X)
@@ -891,12 +906,7 @@ def linear_fit_atomic_energy(
     model = LinearRegression(fit_intercept=False)
     model.fit(X, energy)
 
-    # Convert to tensor with shape (max_atomic_number + 1,)
-    atomic_energy = torch.zeros(max(atomic_number_set) + 1)
-    for i, e in enumerate(model.coef_):
-        z = idx_to_atomic_number[i]
-        atomic_energy[z] = e
-
+    atomic_energy = dict(zip(species, model.coef_.tolist(), strict=True))
     fitted_energies = torch.tensor(model.predict(X), dtype=torch.get_default_dtype())
 
     return atomic_energy, fitted_energies
@@ -908,7 +918,7 @@ def linear_fit_atomic_energy_magnetic(
     energy: list[float],
     degree: int,
     m_cut: Tensor,
-) -> tuple[Tensor, Tensor]:
+) -> tuple[dict[int, list[float]], Tensor]:
     """Fit the one-body magnetic energy E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|).
 
     Uses ChebyshevBasis (normalized over [0, m_cut]) to compute per-atom features,
@@ -926,18 +936,16 @@ def linear_fit_atomic_energy_magnetic(
             :class:`~carnet.model.readout.OneBodyMagneticEnergy`.
 
     Returns:
-        W: Tensor of shape (max_Z+1, degree+1).
-           W[z, n] is the coefficient for species z and basis function T_n.
+        W: Lists of degree+1 coefficients keyed by observed atomic number.
         fitted_energies: Fitted total energy for each configuration. Shape (n_configs,).
     """
     basis = ChebyshevBasis(degree=degree, r_max=m_cut)
     # Per-species cutoff is indexed by atomic number; pass each atom's Z as idx.
     per_species_cutoff = m_cut.ndim > 0
 
-    atomic_number_set = set().union(*(set(am) for am in atomic_number))
-    idx_to_z = {i: z for i, z in enumerate(sorted(atomic_number_set))}
-    z_to_idx = {v: k for k, v in idx_to_z.items()}
-    n_species = len(atomic_number_set)
+    species = sorted({z for atoms in atomic_number for z in atoms})
+    z_to_idx = {z: i for i, z in enumerate(species)}
+    n_species = len(species)
     n_basis = degree + 1
 
     # Feature matrix X: shape (n_configs, n_species * n_basis)
@@ -962,11 +970,7 @@ def linear_fit_atomic_energy_magnetic(
     result = torch.linalg.lstsq(X, y)
     coefs = result.solution.reshape(n_species, n_basis)
 
-    max_z = max(atomic_number_set)
-    W = torch.zeros(max_z + 1, n_basis)
-    for idx, coef_block in enumerate(coefs):
-        W[idx_to_z[idx]] = coef_block
-
+    W = dict(zip(species, coefs.tolist(), strict=True))
     fitted_energies = (X @ result.solution).to(torch.get_default_dtype())
 
     return W, fitted_energies

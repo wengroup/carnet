@@ -18,7 +18,7 @@ def test_OneBodyMagneticEnergy_output_shape():
     W = torch.zeros(10, 3)  # degree=2, max_Z=9
     module = OneBodyMagneticEnergy(degree=2, m_cut=torch.tensor(4.0), W=W)
     magmom_magnitude = torch.tensor([0.5, 1.0, 2.0, 3.0])
-    atomic_number = torch.tensor([1, 1, 8, 8])
+    atomic_number = torch.tensor([0, 0, 1, 1])
     out = module(magmom_magnitude, atomic_number)
     assert out.shape == (4,)
 
@@ -36,11 +36,11 @@ def test_OneBodyMagneticEnergy_degree0_constant_shift():
     of magmom magnitude, because T0=1 always."""
     e_H, e_O = -1.5, -3.0
     W = torch.zeros(10, 1)
-    W[1, 0] = e_H
-    W[8, 0] = e_O
+    W[0, 0] = e_H
+    W[1, 0] = e_O
     module = OneBodyMagneticEnergy(degree=0, m_cut=torch.tensor(4.0), W=W)
 
-    atomic_number = torch.tensor([1, 1, 8, 8])
+    atomic_number = torch.tensor([0, 0, 1, 1])
     expected = torch.tensor([e_H, e_H, e_O, e_O])
 
     # Should be the same for any magmom magnitude
@@ -146,9 +146,6 @@ def test_StructureScalar_magnetic_forward_shape(batched_config_info):
     n_configs = len(num_atoms)
     total_num_atoms = int(num_atoms.sum())
 
-    # atomic_number: use small Z values so they index into W
-    atomic_number = torch.where(atom_type == 0, torch.tensor(1), torch.tensor(8))
-
     W = torch.zeros(10, 3)  # degree=2
     F, Nz, num_layers = 4, 2, 1
     atom_feats = [torch.zeros(total_num_atoms, Nz, F, 1)]
@@ -168,7 +165,6 @@ def test_StructureScalar_magnetic_forward_shape(batched_config_info):
     v, v_atom = module(
         atom_feats,
         atom_type,
-        atomic_number,
         num_atoms,
         magmom_magnitude=magmom_magnitude,
     )
@@ -185,8 +181,8 @@ def test_StructureScalar_magnetic_shift_applied_correctly(batched_config_info):
     # degree=0: shift is just W[z, 0] regardless of magmom magnitude
     e_H, e_O = -1.5, -3.0
     W = torch.zeros(10, 1)
-    W[1, 0] = e_H
-    W[8, 0] = e_O
+    W[0, 0] = e_H
+    W[1, 0] = e_O
 
     F, Nz, num_layers = 4, 2, 1
     module = StructureScalar(
@@ -209,7 +205,6 @@ def test_StructureScalar_magnetic_shift_applied_correctly(batched_config_info):
     _, v_atom = module(
         atom_feats,
         atom_type,
-        atomic_number,
         num_atoms,
         magmom_magnitude=magmom_magnitude,
     )
@@ -235,9 +230,6 @@ def test_StructureScalar(batched_config_info):
     n_configs = len(num_atoms)
     total_num_atoms = num_atoms.sum()
 
-    # create dummy atomic number
-    atomic_number = torch.ones(len(atom_type), dtype=torch.long)
-
     F = 5
     T = 1
     Nz = 1  # Z2 symmetry sector (1 for mode="none")
@@ -253,7 +245,7 @@ def test_StructureScalar(batched_config_info):
         hidden_features=2,
         num_atom_types=num_atom_types,
     )
-    out, out_atom = module(atom_feats, atom_type, atomic_number, num_atoms)
+    out, out_atom = module(atom_feats, atom_type, num_atoms)
 
     assert out.shape == (n_configs,)
     assert out_atom.shape == (total_num_atoms,)

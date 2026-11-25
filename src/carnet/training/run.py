@@ -13,7 +13,7 @@ from carnet.data.sampler import (
     ReplayDynamicBatchSampler,
     ReplaySampler,
 )
-from carnet.data.transform import ConsecutiveAtomType
+from carnet.data.species import SpeciesMap
 from carnet.utils import timer
 
 from .pl_ip import InteratomicPotentialLitModule
@@ -34,7 +34,7 @@ def get_dataset(
         filename=filename,
         target_names=target_names,
         r_cut=r_cut,
-        transform=ConsecutiveAtomType(atomic_number),
+        species_map=SpeciesMap(atomic_number),
         log=False,
         collinear=collinear,
         column_names=column_names,

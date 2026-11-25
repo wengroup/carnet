@@ -214,7 +214,6 @@ class InteratomicPotentialLitModule(LightningModule):
             edge_idx=batch.edge_index,
             atom_type=batch.atom_type,
             num_atoms=batch.num_atoms,
-            atomic_number=batch.atomic_number,
             batch=batch.batch,
         )
         if (

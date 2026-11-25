@@ -8,7 +8,7 @@ from torch import nn
 from torch_geometric.loader import DataLoader
 
 from carnet.data.data import Config
-from carnet.data.transform import ConsecutiveAtomType
+from carnet.data.species import SpeciesMap
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 
 
@@ -48,7 +48,8 @@ def _module(stress_ratio=1.0, forces_ratio=1.0, magnetic_forces_ratio=0.0):
 
 def _data(labeled):
     atoms = Atoms("Si2", positions=[[0, 0, 0], [1, 0, 0]], cell=[5, 5, 5], pbc=True)
-    data = ConsecutiveAtomType([14])(Config.from_ase(atoms, r_cut=2.0))
+    data = Config.from_ase(atoms, r_cut=2.0)
+    data.atom_type = SpeciesMap([14]).to_atom_type(data.atomic_number)
     data.y = dict(energy=torch.zeros(1), forces=torch.zeros_like(data.pos))
     if labeled is not None:
         data.y.update(
@@ -154,7 +155,7 @@ def _json_dataset(tmp_path, stress, cell=None, omit_stress=False):
     source.write_text(json.dumps([row, row]))
 
     return DatasetIP(
-        source, ["energy", "forces", "stress"], transform=ConsecutiveAtomType([14])
+        source, ["energy", "forces", "stress"], species_map=SpeciesMap([14])
     )
 
 
@@ -287,14 +288,14 @@ def test_mixed_json_periodic_and_missing_cell_batches_and_trains(
             ["energy", "forces", "stress"],
             r_cut=2.0,
             save_processed=True,
-            transform=ConsecutiveAtomType([14]),
+            species_map=SpeciesMap([14]),
         )
     processed = source.with_suffix(".pt")
     loaded = DatasetIP(
         processed,
         ["energy", "forces", "stress"],
         r_cut=2.0,
-        transform=ConsecutiveAtomType([14]),
+        species_map=SpeciesMap([14]),
     )
     model = _module()
     model.log_dict = lambda *args, **kwargs: None

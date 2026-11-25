@@ -13,7 +13,7 @@ def _make_magnetic_model_kwargs(num_atom_types):
         F=4,
         feature_max_L=1,
         polyadics_max_L=1,
-        num_atom_types=num_atom_types,
+        atomic_numbers=list(range(1, num_atom_types + 1)),
         r_cut=5.0,
         num_layers=1,
         num_average_neigh=5.0,
@@ -85,8 +85,6 @@ def test_InteratomicPotentialMagnetic_shift_degree0(batched_config_info):
     """With a degree=0 shift (per-element constant) the model runs without error."""
     _, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = batched_config_info
     n_atoms = int(num_atoms.sum())
-    # atomic_number must be provided when the model uses one_body_magnetic (shift is 2D)
-    atomic_number = atom_type + 1  # map type 0→Z=1, type 1→Z=2
 
     W = torch.zeros(3, 1)  # degree=0 → shape (max_Z+1, 1); max_Z=2 here
     model = InteratomicPotentialMagnetic(
@@ -95,9 +93,7 @@ def test_InteratomicPotentialMagnetic_shift_degree0(batched_config_info):
         atomic_energy_shift_basis_degree=0,
     )
     magmom = torch.rand(n_atoms, 3)
-    energy, e_atom = model(
-        edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number=atomic_number
-    )
+    energy, e_atom = model(edge_vector, edge_idx, atom_type, num_atoms, magmom)
 
     assert energy.shape == (len(num_atoms),)
     assert e_atom.shape == (n_atoms,)
@@ -107,7 +103,6 @@ def test_InteratomicPotentialMagnetic_shift_degree2(batched_config_info):
     """With a degree=2 shift (Chebyshev expansion) the model runs without error."""
     _, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = batched_config_info
     n_atoms = int(num_atoms.sum())
-    atomic_number = atom_type + 1
 
     W = torch.zeros(3, 3)  # degree=2 → shape (max_Z+1, 3)
     model = InteratomicPotentialMagnetic(
@@ -116,9 +111,7 @@ def test_InteratomicPotentialMagnetic_shift_degree2(batched_config_info):
         atomic_energy_shift_basis_degree=2,
     )
     magmom = torch.rand(n_atoms, 3)
-    energy, e_atom = model(
-        edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number=atomic_number
-    )
+    energy, e_atom = model(edge_vector, edge_idx, atom_type, num_atoms, magmom)
 
     assert energy.shape == (len(num_atoms),)
     assert e_atom.shape == (n_atoms,)
@@ -144,15 +137,12 @@ def test_InteratomicPotentialMagnetic_per_species_m_cut(batched_config_info):
         batched_config_info
     )
     n_atoms = int(num_atoms.sum())
-    atomic_number = atom_type + 1  # Z in {1, 2}; max_Z = 2
     magmom = torch.rand(n_atoms, 3)
 
     kwargs = _make_magnetic_model_kwargs(num_atom_types)
     kwargs["m_cut"] = torch.tensor([1.0, 2.0, 4.0])  # indexed by atomic number
     model = InteratomicPotentialMagnetic(**kwargs)
-    energy, e_atom = model(
-        edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number=atomic_number
-    )
+    energy, e_atom = model(edge_vector, edge_idx, atom_type, num_atoms, magmom)
     forces = compute_forces(energy, coords)
 
     assert not energy.isnan().any()
@@ -171,7 +161,7 @@ def _make_collinear_model_kwargs(num_atom_types):
         F=4,
         feature_max_L=1,
         polyadics_max_L=1,
-        num_atom_types=num_atom_types,
+        atomic_numbers=list(range(1, num_atom_types + 1)),
         r_cut=5.0,
         num_layers=2,
         num_average_neigh=5.0,
@@ -204,7 +194,6 @@ def test_InteratomicPotentialCollinear_shift_degree0(batched_config_info):
     """Collinear model with degree=0 shift (per-element constant)."""
     _, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = batched_config_info
     n_atoms = int(num_atoms.sum())
-    atomic_number = atom_type + 1  # map type 0→Z=1, type 1→Z=2
 
     W = torch.zeros(3, 1)  # degree=0; max_Z=2
     model = InteratomicPotentialCollinear(
@@ -213,9 +202,7 @@ def test_InteratomicPotentialCollinear_shift_degree0(batched_config_info):
         atomic_energy_shift_basis_degree=0,
     )
     magmom = torch.rand(n_atoms) * 4 - 2
-    energy, e_atom = model(
-        edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number=atomic_number
-    )
+    energy, e_atom = model(edge_vector, edge_idx, atom_type, num_atoms, magmom)
 
     assert energy.shape == (len(num_atoms),)
     assert e_atom.shape == (n_atoms,)
@@ -229,7 +216,6 @@ def test_InteratomicPotentialCollinear_one_body_in_m_squared(batched_config_info
     """
     _, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = batched_config_info
     n_atoms = int(num_atoms.sum())
-    atomic_number = atom_type + 1
 
     W = torch.zeros(3, 2)  # degree=1; max_Z=2
     W[:, 1] = 1.0
@@ -243,9 +229,7 @@ def test_InteratomicPotentialCollinear_one_body_in_m_squared(batched_config_info
         p.data.zero_()
 
     magmom = torch.linspace(-3.0, 3.0, n_atoms)
-    _, e_atom = model(
-        edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number=atomic_number
-    )
+    _, e_atom = model(edge_vector, edge_idx, atom_type, num_atoms, magmom)
 
     torch.testing.assert_close(e_atom, (magmom / 4.0) ** 2)
 
@@ -256,7 +240,6 @@ def test_InteratomicPotentialCollinear_per_species_cutoff_and_scale(
     """Per-atomic-number m_cut and magmom_scale tensors: forward runs without NaN."""
     _, atom_type, edge_vector, edge_idx, num_atoms, num_atom_types = batched_config_info
     n_atoms = int(num_atoms.sum())
-    atomic_number = atom_type + 1  # Z in {1, 2}; max_Z = 2
     magmom = torch.rand(n_atoms) * 4 - 2
 
     kwargs = _make_collinear_model_kwargs(num_atom_types)
@@ -264,9 +247,7 @@ def test_InteratomicPotentialCollinear_per_species_cutoff_and_scale(
     kwargs["magmom_scale"] = torch.tensor([1.0, 0.5, 2.0])
     kwargs["magnetic_basis_weight_mode"] = "species_scale"
     model = InteratomicPotentialCollinear(**kwargs)
-    energy, e_atom = model(
-        edge_vector, edge_idx, atom_type, num_atoms, magmom, atomic_number=atomic_number
-    )
+    energy, e_atom = model(edge_vector, edge_idx, atom_type, num_atoms, magmom)
 
     assert not energy.isnan().any()
     assert e_atom.shape == (n_atoms,)
@@ -347,7 +328,7 @@ def test_InteratomicPotential(batched_config_info):
         F=F,
         feature_max_L=max_L,
         polyadics_max_L=max_L,
-        num_atom_types=num_atom_types,
+        atomic_numbers=list(range(1, num_atom_types + 1)),
         r_cut=5.0,
         num_layers=2,
         num_average_neigh=1.0,
@@ -360,3 +341,35 @@ def test_InteratomicPotential(batched_config_info):
     forces = compute_forces(energy, coords)
     assert forces.shape == (num_atoms.sum(), 3)
     assert torch.allclose(forces[:4], forces[4:])
+
+
+def test_species_map_zbl_and_elemental_shift():
+    """Unsorted input elements select the same physical rows in readout and ZBL."""
+    from carnet.ext.lammps.mliap import LAMMPS_MLIAP_CarNet
+
+    numbers = torch.tensor([26, 6])
+    shift = torch.arange(27, dtype=torch.get_default_dtype())
+    model = InteratomicPotential(
+        F=2,
+        feature_max_L=0,
+        polyadics_max_L=0,
+        atomic_numbers=[26, 6],
+        r_cut=4.0,
+        num_layers=1,
+        num_average_neigh=1,
+        use_zbl=True,
+        atomic_energy_shift=shift,
+    )
+    model.r_cut = 4.0
+    assert LAMMPS_MLIAP_CarNet(model).element_types == ["C", "Fe"]
+    types = model.species_map.to_atom_type(numbers)
+    assert types.tolist() == [1, 0]
+    assert model.readout.atomic_shift.tolist() == [6, 26]
+    for p in model.readout.parameters():
+        p.data.zero_()
+    idx = torch.tensor([[0, 1], [1, 0]])
+    vec = torch.tensor([[1.0, 0, 0], [-1.0, 0, 0]])
+    _, atomic_energy = model(vec, idx, types, torch.tensor([2]))
+    torch.testing.assert_close(
+        atomic_energy, model.zbl(vec, idx, numbers) + shift[numbers]
+    )

@@ -19,7 +19,7 @@ def test_spatial_cutoff(model_cls, mode):
             F=3,
             feature_max_L=1,
             polyadics_max_L=1,
-            num_atom_types=1,
+            atomic_numbers=[14],
             r_cut=4.0,
             num_layers=2,
             num_average_neigh=2.0,

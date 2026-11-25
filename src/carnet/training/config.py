@@ -73,7 +73,7 @@ def resolve_model_from_scratch_common(
 ) -> dict:
     """Fill the ``model`` config with the dataset-derived fields common to all families.
 
-    Adds ``num_atom_types`` and ``r_cut`` (copied from the ``data`` section) and the
+    Adds ``atomic_numbers`` and ``r_cut`` (copied from the ``data`` section) and the
     dataset-fit ``atomic_energy_shift``, ``atomic_energy_scale``, and
     ``num_average_neigh``, then merges in any family-specific values.
 
@@ -90,11 +90,10 @@ def resolve_model_from_scratch_common(
         The updated config dict.
     """
     # params already provided in the `data` section of the config file
-    num_atom_types = len(config["data"]["atomic_number"])
     r_cut = config["data"]["r_cut"]
     model_config = config["model"]
 
-    for name in ["num_atom_types", "r_cut"]:
+    for name in ["atomic_numbers", "r_cut"]:
         if name in model_config:
             raise ValueError(
                 f"Parameter {name} already provided in the `data` section of the "
@@ -105,12 +104,12 @@ def resolve_model_from_scratch_common(
 
     # atomic_energy_shift: a null config value leaves the model unshifted; otherwise fit
     # from the dataset ("auto") or read per-element constants from a file.
-    shift = model_config.pop("atomic_energy_shift", None)
-    if shift is None:
-        fitted_energies = None
+    shift_setting = model_config.pop("atomic_energy_shift", None)
+    if shift_setting is None:
+        shift = fitted_energies = None
     else:
         shift, fitted_energies = _resolve_atomic_energy_shift(
-            shift,
+            shift_setting,
             dataset,
             config["data"]["atomic_number"],
             config["data"]["atomic_number"],
@@ -118,6 +117,21 @@ def resolve_model_from_scratch_common(
             model_config.get("atomic_energy_shift_basis_degree", 0),
             one_body_squared,
         )
+
+        if shift_setting == "auto":
+            absent = sorted(set(config["data"]["atomic_number"]) - shift.keys())
+            if absent:
+                warnings.warn(
+                    f"Declared atomic numbers {absent} are absent from the training dataset. "
+                    "Using zero placeholders for their atomic energy shifts.",
+                )
+                for z in absent:
+                    shift[z] = (
+                        [0.0]
+                        * (model_config.get("atomic_energy_shift_basis_degree", 0) + 1)
+                        if one_body_m_cut is not None
+                        else 0.0
+                    )
 
     # atomic_energy_scale: a null config value leaves the model unscaled; otherwise a
     # number or "auto" (RMS force, or std of shift residuals when there are no forces).
@@ -138,7 +152,7 @@ def resolve_model_from_scratch_common(
     return _apply_resolved_values(
         config,
         {
-            "num_atom_types": num_atom_types,
+            "atomic_numbers": sorted(config["data"]["atomic_number"]),
             "r_cut": r_cut,
             "atomic_energy_shift": shift,
             "atomic_energy_scale": scale,
@@ -161,7 +175,7 @@ def resolve_model_with_base_common(
     Each of ``atomic_energy_shift``, ``atomic_energy_scale``, and ``num_average_neigh``
     reuses the pretrained value when left ``null`` in the config, or is recomputed from
     the finetuning dataset and warned about if it differs from the pretrained value.
-    ``num_atom_types`` and ``r_cut`` follow the checkpoint, and any family-specific
+    ``atomic_numbers`` and ``r_cut`` follow the checkpoint, and any family-specific
     values are merged in.
 
     Args:
@@ -210,9 +224,17 @@ def resolve_model_with_base_common(
             one_body_squared,
         )
 
-        final_shift = merge_per_species_with_base(
-            final_shift, base_shift, dataset_atomic_numbers, base_atomic_numbers
-        )
+        if base_shift is None:
+            zero = (
+                [0.0] * (base_shift_degree + 1) if one_body_m_cut is not None else 0.0
+            )
+            base_rows = dict.fromkeys(base_atomic_numbers, zero)
+        else:
+            base_rows = base_shift
+        final_shift = {
+            **base_rows,
+            **{z: final_shift[z] for z in dataset_atomic_numbers},
+        }
         should_warn, message = consistency_warning(k, base_shift, final_shift)
         if should_warn:
             warnings.warn(message)
@@ -257,7 +279,7 @@ def resolve_model_with_base_common(
     return _apply_resolved_values(
         config,
         {
-            "num_atom_types": len(base_atomic_numbers),
+            "atomic_numbers": sorted(base_atomic_numbers),
             "r_cut": final_r_cut,
             "atomic_energy_shift": final_shift,
             "atomic_energy_scale": final_scale,
@@ -333,52 +355,32 @@ def check_model_config_keys(model_config: dict, allowed_model_keys: list[str]) -
 
 
 def merge_per_species_with_base(
-    value: torch.Tensor,
-    base_value: torch.Tensor | None,
-    atomic_numbers: list[int],
-    base_atomic_numbers: list[int] | None = None,
+    value: torch.Tensor, base_value: torch.Tensor, atomic_numbers: list[int]
 ) -> torch.Tensor:
-    """Overlay a per-species fine-tuning override onto a pretrained value.
-
-    During fine-tuning the dataset usually covers only a subset of the pretrained
-    model's atomic numbers, so a freshly resolved per-species quantity (an
-    ``atomic_energy_shift``, a per-species magnetic cutoff, a per-species
-    ``magmom_scale``) is only meaningful for the atomic numbers the override covers. This
-    copies the rows for ``atomic_numbers`` from ``value`` onto a copy of ``base_value``,
-    leaving every other atomic number at its pretrained value.
-
-    A 0-D (scalar) ``value`` applies to all atomic numbers uniformly and is returned
-    unchanged.
+    """Update a pretrained magnetic cutoff or moment scale during fine-tuning.
 
     Args:
-        value: The new resolved value: a scalar, or an atomic-number-indexed
-            tensor whose first dimension is the atomic-number axis (optionally followed
-            by coefficient dimensions, as for a magnetic energy shift).
-        base_value: The pretrained value to overlay onto. ``None`` starts from zeros and
-            requires ``base_atomic_numbers`` to size the atomic-number axis.
-        atomic_numbers: Atomic numbers whose rows the new value provides; only these
-            rows are copied from ``value``.
-        base_atomic_numbers: All atomic numbers supported by the model; used only to size
-            the zero base when ``base_value`` is ``None``.
+        value: Shared scalar or a table indexed by atomic number.
+        base_value: Pretrained tensor supplying values outside the fine-tuning subset.
+        atomic_numbers: Elements whose rows should be updated.
 
     Returns:
-        The final tensor, shaped like ``base_value`` (or the zero base).
+        The shared scalar, or a copy of the pretrained table with updated rows.
+
+    Raises:
+        ValueError: If the tables have different trailing dimensions.
     """
     if value.ndim == 0:
         return value
 
-    if base_value is None:
-        shape = (max(base_atomic_numbers) + 1,) + tuple(value.shape[1:])
-        final_value = torch.zeros(shape, dtype=value.dtype, device=value.device)
-    else:
-        if base_value.shape[1:] != value.shape[1:]:
-            raise ValueError(
-                "Resolved per-species value has trailing shape "
-                f"{tuple(value.shape[1:])}, but the pretrained value expects "
-                f"{tuple(base_value.shape[1:])}."
-            )
-        final_value = base_value.clone()
-        value = value.to(dtype=final_value.dtype, device=final_value.device)
+    if base_value.shape[1:] != value.shape[1:]:
+        raise ValueError(
+            "Resolved per-species value has trailing shape "
+            f"{tuple(value.shape[1:])}, but the pretrained value expects "
+            f"{tuple(base_value.shape[1:])}."
+        )
+    final_value = base_value.clone()
+    value = value.to(dtype=final_value.dtype, device=final_value.device)
 
     for z in atomic_numbers:
         final_value[z] = value[z]
@@ -685,7 +687,7 @@ def _resolve_atomic_energy_shift(
     one_body_m_cut: torch.Tensor | None,
     basis_degree: int,
     one_body_squared: bool = False,
-) -> tuple[torch.Tensor, torch.Tensor | None]:
+) -> tuple[dict[int, float | list[float]], torch.Tensor | None]:
     """Resolve a non-null atomic-energy shift from a dataset or file.
 
     Args:
@@ -718,8 +720,8 @@ def _resolve_atomic_energy_shift(
             return dataset.get_linear_fit_atomic_energy_magnetic(
                 basis_degree, one_body_m_cut, squared=one_body_squared
             )
-        else:
-            return dataset.get_linear_fit_atomic_energy()
+
+        return dataset.get_linear_fit_atomic_energy()
     else:
         # Per-element constants read from a file; no fitted energies are produced.
         shift = _build_atomic_energy_shift_from_file(
@@ -739,7 +741,7 @@ def _build_atomic_energy_shift_from_file(
     dataset_atomic_numbers: list[int],
     magnetic_shift: bool,
     basis_degree: int,
-) -> torch.Tensor:
+) -> dict[int, float | list[float]]:
     """Build a per-element atomic-energy shift from a file of coefficients.
 
     The ``energy`` column is the constant (degree-0) energy of each element. A magnetic
@@ -758,8 +760,8 @@ def _build_atomic_energy_shift_from_file(
         basis_degree: Degree of the magnetic basis.
 
     Returns:
-        A ``(max(Z) + 1,)`` tensor, or ``(max(Z) + 1, basis_degree + 1)`` for a
-        magnetic model.
+        A dictionary keyed by atomic number, with a scalar shift or a list of
+        magnetic basis coefficients per element.
 
     Raises:
         ValueError: If the file contains species not supported by the model, omits a
@@ -793,16 +795,14 @@ def _build_atomic_energy_shift_from_file(
             f"unexpected {extra}."
         )
 
-    if magnetic_shift:
-        shift = torch.zeros(max(base_atomic_numbers) + 1, degree + 1)
-    else:
-        shift = torch.zeros(max(base_atomic_numbers) + 1)
+    shift = {
+        z: [0.0] * len(columns) if magnetic_shift else 0.0 for z in base_atomic_numbers
+    }
     for _, row in df.iterrows():
         z = int(row["atomic_number"])
-        if magnetic_shift:
-            shift[z] = torch.tensor([row[c] for c in columns], dtype=shift.dtype)
-        else:
-            shift[z] = row["energy"]
+        shift[z] = (
+            [float(row[c]) for c in columns] if magnetic_shift else float(row["energy"])
+        )
 
     return shift
 
@@ -1009,6 +1009,14 @@ def _values_equal(a, b) -> bool:
     """
     if a is None or b is None:
         return a is b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(
+            _values_equal(
+                torch.as_tensor(a[z], dtype=torch.float64),
+                torch.as_tensor(b[z], dtype=torch.float64),
+            )
+            for z in a
+        )
     if isinstance(a, torch.Tensor) or isinstance(b, torch.Tensor):
         a, b = torch.as_tensor(a), torch.as_tensor(b)
         return a.shape == b.shape and torch.allclose(

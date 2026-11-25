@@ -28,7 +28,7 @@ def config(L=2, mode="none", **kwargs):
         F=4,
         feature_max_L=L,
         polyadics_max_L=L,
-        num_atom_types=3,
+        atomic_numbers=[1, 6, 8],
         num_layers=2,
         num_average_neigh=5.0,
         max_degree=3,
@@ -65,6 +65,7 @@ def force_loss_grad(model, pos, cell, idx, shifts, types):
 @pytest.mark.parametrize("L", [1, 2, 3])
 def test_backbone(mode, L):
     kwargs = config(L, mode)
+    kwargs["num_atom_types"] = len(kwargs.pop("atomic_numbers"))
     a = full_backbone.Backbone(r_cut=torch.tensor(4.0), **kwargs)
     b = Backbone(r_cut=torch.tensor(4.0), **kwargs)
     scramble(a)

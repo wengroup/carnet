@@ -1,7 +1,8 @@
 import pytest
 import torch
 
-from carnet.data.dataset import DatasetIP, DatasetTensor
+from carnet.data.dataset import DatasetIP, DatasetMultiTask, DatasetTensor
+from carnet.data.species import SpeciesMap
 
 
 def test_get_atomic_number(dataset):
@@ -118,17 +119,18 @@ def test_json_always_reprocesses_source_and_settings(tmp_path):
     ]
 
 
-def test_processed_roundtrip_without_source_and_runtime_transform(tmp_path):
+def test_processed_roundtrip_with_model_species(tmp_path):
     from torch_geometric.loader import DataLoader
 
-    from carnet.data.transform import ConsecutiveAtomType
     from carnet.training.config import _read_atomic_numbers
 
     source, output = tmp_path / "train.json", tmp_path / "train.pt"
     _write_source(source)
     original = DatasetIP(source, ["energy"], save_processed=True)
     source.unlink()
-    restored = DatasetIP(output, ["energy"], transform=ConsecutiveAtomType([26]))
+    assert "atom_type" not in DatasetIP.read_processed(output)["data"]
+    restored = DatasetIP(output, ["energy"], species_map=SpeciesMap([26, 6]))
+    assert restored[0].atom_type.tolist() == [1, 1, 1]
     assert _read_atomic_numbers(output, "atomic_number") == [26]
     assert torch.equal(restored[0].edge_index, original[0].edge_index)
     assert torch.equal(restored[0].y["energy"], original[0].y["energy"])
@@ -381,7 +383,8 @@ def test_failed_save_leaves_no_final_file_and_can_retry(tmp_path, monkeypatch):
     assert DatasetIP(output, ["energy"])[0].y["energy"].item() == 1.0
 
 
-def test_cellless_tensor_stress_round_trip(tmp_path):
+@pytest.mark.parametrize("dataset_cls", [DatasetTensor, DatasetMultiTask])
+def test_cellless_tensor_stress_round_trip(tmp_path, dataset_cls):
     import json
 
     source = tmp_path / "tensor.json"
@@ -389,8 +392,14 @@ def test_cellless_tensor_stress_round_trip(tmp_path):
         coords=[[0, 0, 0], [1, 0, 0]], atomic_number=[14, 14], stress=[[1, 0, 0]] * 3
     )
     source.write_text(json.dumps([row]))
-    raw = DatasetTensor(source, ["stress"], save_processed=True)
-    loaded = DatasetTensor(source.with_suffix(".pt"), ["stress"])
+    raw = dataset_cls(
+        source, ["stress"], save_processed=True, species_map=SpeciesMap([14])
+    )
+    loaded = dataset_cls(
+        source.with_suffix(".pt"), ["stress"], species_map=SpeciesMap([14, 6])
+    )
+    assert raw[0].atom_type.tolist() == [0, 0]
+    assert loaded[0].atom_type.tolist() == [1, 1]
     assert set(loaded[0].y) == {"stress"}
     torch.testing.assert_close(loaded[0].y["stress"], raw[0].y["stress"])
 

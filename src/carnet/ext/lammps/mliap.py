@@ -90,13 +90,13 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
         self.device = device
 
         # Set standard MLIAP Unified fields
-        self.element_types = [chemical_symbols[s] for s in model.atomic_numbers]
+        self.element_types = [
+            chemical_symbols[s]
+            for s in model.species_map.atomic_numbers_by_type.tolist()
+        ]
         self.rcutfac = 0.5 * model.r_cut  # 0.5: a 2 is multiplied in mliap_unified.cpp
         self.ndescriptors = 1
         self.nparams = 1
-
-        # Mapping consecutive indices to atomic numbers
-        self.mapping = torch.as_tensor(model.atomic_numbers)
 
         # Eval mode: no-op for the current IP backbone (no dropout / BatchNorm /
         # other train-vs-eval modules), but protects inference against any such
@@ -127,7 +127,6 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
 
         self.device = device
         self.model = self.model.to(self.device)
-        self.mapping = self.mapping.to(self.device)
 
         self.initialized = True
         logging.info(f"LAMMPS_MLIAP_CarNet model loaded on {self.device}")
@@ -167,7 +166,6 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
         edge_index: torch.Tensor,
         atom_type: torch.Tensor,
         num_atoms: torch.Tensor,
-        atomic_number: torch.Tensor,
         batch: torch.Tensor,
         lammps_natoms: Tuple[int, int],
         lammps_class: Any,
@@ -180,7 +178,6 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
             edge_index,
             atom_type,
             num_atoms,
-            atomic_number,
             batch,
             lammps_natoms=lammps_natoms,
             lammps_class=lammps_class,
@@ -203,9 +200,6 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
         # consecutive atom type carnet expects
         atom_type = torch.as_tensor(data.elems, dtype=DTYPE_INT, device=self.device)
 
-        # Get atomic number (in periodic table) from atom type
-        atomic_number = self.mapping[atom_type]
-
         return {
             "edge_vector": torch.as_tensor(
                 data.rij, dtype=self.dtype, device=self.device
@@ -219,7 +213,6 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
             ),
             "atom_type": atom_type,
             "num_atoms": torch.tensor([ntotal], dtype=DTYPE_INT, device=self.device),
-            "atomic_number": atomic_number,
             "batch": torch.zeros(ntotal, dtype=DTYPE_INT, device=self.device),
             "lammps_natoms": (nlocal, nghost),
             "lammps_class": data,

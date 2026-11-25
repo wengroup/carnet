@@ -27,7 +27,7 @@ def test_mixed_heads(mode, use_zbl):
     for model in (full, compact):
         p = pos.clone().requires_grad_()
         energy, atomic = model(
-            p[idx[1]] - p[idx[0]], idx, types, counts, numbers, prediction_head=heads
+            p[idx[1]] - p[idx[0]], idx, types, counts, prediction_head=heads
         )
         forces = -torch.autograd.grad(energy.sum(), p, create_graph=True)[0]
         loss = energy.square().sum() + forces.square().sum()
@@ -55,7 +55,6 @@ def test_mixed_heads(mode, use_zbl):
             edges,
             types[sl],
             torch.tensor([len(p)]),
-            numbers[sl],
             prediction_head=head,
         )
         force = -torch.autograd.grad(energy.sum(), p)[0]

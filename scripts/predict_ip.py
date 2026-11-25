@@ -7,10 +7,9 @@ import tqdm
 from torch import Tensor
 from torch_geometric.loader.dataloader import DataLoader
 
-from carnet.data.dataset import DatasetIP
-from carnet.data.transform import ConsecutiveAtomType
 from carnet.model.ip import InteratomicPotentialMagnetic
 from carnet.training.pl_ip import InteratomicPotentialLitModule
+from carnet.training.run import get_dataset
 from carnet.training.utils import load_model
 
 
@@ -24,12 +23,12 @@ def get_dataloader(
     set.
     """
 
-    dataset = DatasetIP(
+    dataset = get_dataset(
         filename=filename,
         target_names=["energy", "magmom"],
         r_cut=r_cut,
-        transform=ConsecutiveAtomType(atomic_number),
-        log=False,
+        atomic_number=atomic_number,
+        reciprocal=False,
     )
 
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)

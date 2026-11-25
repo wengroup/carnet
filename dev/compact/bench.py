@@ -97,7 +97,7 @@ def model_config(L: int, layers: int, F: int = 128, z2_sym_mode: str = "none") -
         F=F,
         feature_max_L=L,
         polyadics_max_L=L,
-        num_atom_types=89,
+        atomic_numbers=list(range(1, 90)),
         r_cut=5.0,
         num_layers=layers,
         num_average_neigh=32.0,
@@ -193,7 +193,6 @@ def evaluate(model, system: dict, create_graph: bool, with_stress: bool = True):
         idx,
         system["atom_type"],
         system["num_atoms"],
-        system["atomic_number"],
         **({"reciprocal": system["reciprocal"]} if "reciprocal" in system else {}),
     )
     inputs = [pos, strain] if with_stress else [pos]
@@ -217,7 +216,6 @@ def make_step(model, system: dict, step: str, optimizer=None, *, r_cut: float):
                     idx,
                     system["atom_type"],
                     system["num_atoms"],
-                    system["atomic_number"],
                     **(
                         {"reciprocal": system["reciprocal"]}
                         if "reciprocal" in system

@@ -138,7 +138,7 @@ def complete_head(mode, tm, seed=0, polar_only=False):
 
     def predict(positions, magmom=None):
         vec = positions[idx[1]] - positions[idx[0]]
-        kwargs = {} if magmom is None else dict(magmom=magmom, atomic_number=TYPES + 1)
+        kwargs = {} if magmom is None else dict(magmom=magmom)
         feats = backbone(vec, idx, TYPES, return_all=True, **kwargs)
 
         return tm.embed(head(feats))

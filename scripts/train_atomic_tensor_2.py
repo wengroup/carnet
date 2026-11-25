@@ -14,7 +14,7 @@ import torch
 from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetTensor
-from carnet.data.transform import ConsecutiveAtomType
+from carnet.data.species import SpeciesMap
 from carnet.model.tensor_model import AtomicTensorModel
 from carnet.training.config import read_config
 from carnet.training.trainer import TensorPyTorchTrainer
@@ -28,7 +28,7 @@ def get_dataset(
         filename=filename,
         target_names=target_names,
         r_cut=r_cut,
-        transform=ConsecutiveAtomType(atomic_number),
+        species_map=SpeciesMap(atomic_number),
         log=False,
     )
 

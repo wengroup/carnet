@@ -35,8 +35,8 @@ class StructureScalar(nn.Module):
             layer sizes of the MLP. If an integer, it is interpreted as the number of
             hidden layers, and the hidden layer sizes are set to in_features.
         num_atom_types: Number of atomic types.
-        atomic_shift: Shift of the output. Shape ``(max_Z+1,)`` for a constant
-            per-element offset; shape ``(max_Z+1, degree+1)`` for a Chebyshev expansion
+        atomic_shift: Shift of the output. Shape ``(num_atom_types,)`` for a constant
+            per-element offset; shape ``(num_atom_types, degree+1)`` for a Chebyshev expansion
             used when ``atomic_energy_shift_mode`` is "magnetic". If None, no shift.
         atomic_scale: Scale of the output. The atomic shift and scale are used to
             transform the output. The final output for each atomic configuration is
@@ -53,7 +53,7 @@ class StructureScalar(nn.Module):
             not a user-facing config key.
         m_cut: Magnitude cutoff for the Chebyshev basis; required when
             ``atomic_energy_shift_mode`` is "magnetic". A 0-D tensor or a per-species
-            ``(max_Z+1,)`` tensor indexed by atomic number.
+            ``(num_atom_types,)`` tensor indexed by atom type.
         m_one_body_degree: Chebyshev degree passed to :class:`OneBodyMagneticEnergy`;
             only used when ``atomic_energy_shift_mode`` is "magnetic".
         m_one_body_squared: ``squared`` flag passed to :class:`OneBodyMagneticEnergy`;
@@ -126,7 +126,6 @@ class StructureScalar(nn.Module):
         self,
         atom_feats: list[Tensor],
         atom_type: Tensor,
-        atomic_number: Tensor,
         num_atoms: Tensor,
         batch: Tensor = None,
         magmom_magnitude: Tensor = None,
@@ -137,10 +136,6 @@ class StructureScalar(nn.Module):
                 where `Nz` is the Z2 symmetry sector dimension and `F` is the
                 channel dimension.
             atom_type: The atomic type of each atom. Shape (n_atoms,).
-            atomic_number: The atomic numbers of each atom. 1D tensor. Note the
-                difference between atom_type and atomic_numbers: the former is the
-                consecutive index of the atomic species in the dataset, while the latter
-                is the actual atomic number according to the periodic table.
             num_atoms: The number of atoms in each atomic configuration.
                 Shape (n_config,)
             batch: Tensor of shape (n_atoms,) that identifies the configuration each
@@ -166,15 +161,15 @@ class StructureScalar(nn.Module):
             if self.atomic_scale.ndim == 0:
                 v_atom *= self.atomic_scale
             else:
-                v_atom *= self.atomic_scale[atomic_number]
+                v_atom *= self.atomic_scale[atom_type]
 
         if self.one_body_magnetic is not None:
-            v_atom += self.one_body_magnetic(magmom_magnitude, atomic_number)
+            v_atom += self.one_body_magnetic(magmom_magnitude, atom_type)
         elif self.atomic_shift is not None:
             if self.atomic_shift.ndim == 0:
                 v_atom += self.atomic_shift
             else:
-                v_atom += self.atomic_shift[atomic_number]
+                v_atom += self.atomic_shift[atom_type]
 
         # Bias for each atomic type
         if self.element_bias is not None:
@@ -201,9 +196,9 @@ class OneBodyMagneticEnergy(nn.Module):
         degree: Maximum Chebyshev polynomial degree. The basis has ``degree+1``
             functions T_0 … T_degree. Controls the :class:`ChebyshevBasis`.
         m_cut: Magnitude cutoff for Chebyshev normalization (r_min=0, r_max=m_cut).
-            A 0-D tensor (shared by all species) or a per-species ``(max_Z+1,)`` tensor
-            indexed by atomic number (aligned with ``W``).
-        W: Fitted coefficient tensor of shape ``(max_Z+1, degree+1)``.
+            A 0-D tensor (shared by all species) or a per-species ``(num_atom_types,)`` tensor
+            indexed by atom type (aligned with ``W``).
+        W: Fitted coefficient tensor of shape ``(num_atom_types, degree+1)``.
            W[z, n] is the weight for species z and basis function T_n.
         squared: If True, expand in ``(|m| / m_cut)^2``, which is smooth at ``m = 0``.
             Must match the ``squared`` setting of the fit that produced ``W``.
@@ -225,20 +220,20 @@ class OneBodyMagneticEnergy(nn.Module):
         # over [0, 1].
         self.basis = ChebyshevBasis(degree=degree, r_max=m_cut**2 if squared else m_cut)
 
-    def forward(self, magmom_magnitude: Tensor, atomic_number: Tensor) -> Tensor:
+    def forward(self, magmom_magnitude: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
             magmom_magnitude: Per-atom magnetic moment magnitude ||m_i||. Shape (n_atoms,).
-            atomic_number: Atomic number of each atom. Shape (n_atoms,). Also selects
+            atom_type: Compact type of each atom. Shape (n_atoms,). Also selects
                 the per-species cutoff when ``m_cut`` is a per-species tensor.
 
         Returns:
             Per-atom one-body energy. Shape (n_atoms,).
         """
         x = magmom_magnitude**2 if self.squared else magmom_magnitude
-        T = self.basis(x, idx=atomic_number)  # (n_atoms, degree+1)
+        T = self.basis(x, idx=atom_type)  # (n_atoms, degree+1)
 
-        return (self.W[atomic_number] * T).sum(-1)
+        return (self.W[atom_type] * T).sum(-1)
 
 
 class AtomicTensor(nn.Module):

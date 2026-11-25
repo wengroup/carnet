@@ -35,6 +35,7 @@ from carnet.compact.product import (
     TensorProductWeighted2,
 )
 from carnet.compact.reciprocal import ReciprocalEdges
+from carnet.data.species import SpeciesMap
 from carnet.model._cutoff import as_cutoff_tensor
 from carnet.model.prediction_head import PredictionHeadsMixin
 from carnet.model.readout import StructureScalar
@@ -550,7 +551,7 @@ class Backbone(nn.Module):
     which keeps it smooth at m = 0, and that the ``separate`` direction mode (m / |m|,
     singular at m = 0) is removed: the moment direction is m / m0 with a required
     ``magmom_scale`` m0, one for the data set (``by_dataset``, the default) or one per
-    atomic number (``by_species``). With ``by_species``, a species whose moments are
+    atom type (``by_species``). With ``by_species``, a species whose moments are
     zero or small (C in Fe-C) gets the floored scale 0.1 x the global RMS from
     ``carnet.data.dataset.get_magmom_rms_per_species``, so small moments on those atoms
     are amplified about 10x. Full-array ``time_reversal`` checkpoints do not transfer.
@@ -647,7 +648,7 @@ class Backbone(nn.Module):
             if magmom_scale is None:
                 raise ValueError(
                     "time_reversal needs magmom_scale: the moment scale m0, one value "
-                    "for 'by_dataset' or one per atomic number for 'by_species'"
+                    "for 'by_dataset' or one per atom type for 'by_species'"
                 )
             self.register_buffer("magmom_scale", magmom_scale, persistent=False)
             # basis of m^2 on [0, m_cut^2], as in collinear: smooth at m = 0
@@ -723,14 +724,12 @@ class Backbone(nn.Module):
         return_all: bool = False,
         scalar_only: bool = False,
         magmom: Tensor | None = None,
-        atomic_number: Tensor | None = None,
         reciprocal: ReciprocalEdges | None = None,
     ) -> list[Tensor]:
         """
         Args:
             magmom: Magnetic moments, (Na, 3) for ``time_reversal`` and (Na,)
                 for ``collinear``.
-            atomic_number: (Na,), for per-species magnetic cutoffs and scales.
 
         Returns:
             Features of every layer (``return_all``) or the last, each
@@ -769,7 +768,7 @@ class Backbone(nn.Module):
 
             harmonics = expand_harmonics(harmonics, reciprocal)
         radial = self.radial_module(torch.linalg.vector_norm(radial_vectors, dim=-1))
-        magnetic = self._magnetic(magmom, atom_type, atomic_number)
+        magnetic = self._magnetic(magmom, atom_type)
 
         out = []
         size = 1 if scalar_only else width(self.final_output_max_L)
@@ -779,16 +778,14 @@ class Backbone(nn.Module):
                 out.append(x[..., :size])
         return out
 
-    def _magnetic(self, magmom, atom_type, atomic_number) -> dict[str, Tensor] | None:
+    def _magnetic(self, magmom, atom_type) -> dict[str, Tensor] | None:
         if self.z2_sym_mode == "collinear":
-            radial = self.magmom_radial_module(magmom**2, idx=atomic_number)
+            radial = self.magmom_radial_module(magmom**2, idx=atom_type)
             if self.magmom_radial_species_scale is not None:
                 radial = radial * self.magmom_radial_species_scale[atom_type]
             scale = self.magmom_scale
             if scale.ndim > 0:
-                if atomic_number is None:
-                    raise ValueError("a per-species magmom_scale needs atomic_number")
-                scale = scale[atomic_number]
+                scale = scale[atom_type]
             return dict(magmom_radial=radial, magmom_scaled=magmom / scale)
         if self.z2_sym_mode != "time_reversal":
             return None
@@ -796,11 +793,11 @@ class Backbone(nn.Module):
         if self.magmom_polyadics_mode == "by_dataset":
             direction = magmom / self.magmom_scale
         else:
-            direction = magmom / self.magmom_scale[atomic_number].unsqueeze(-1)
+            direction = magmom / self.magmom_scale[atom_type].unsqueeze(-1)
         return dict(
             magmom_harmonics=self.harmonics(direction),
             magmom_radial=self.magmom_radial_module(
-                (magmom * magmom).sum(dim=-1), idx=atomic_number
+                (magmom * magmom).sum(dim=-1), idx=atom_type
             ),
         )
 
@@ -822,7 +819,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         F: int,
         feature_max_L: int,
         polyadics_max_L: int,
-        num_atom_types: int,
+        atomic_numbers: list[int],
         r_cut: float,
         num_layers: int,
         num_average_neigh: float,
@@ -843,7 +840,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         hyper_moment_weight_mode: str = "species_none",
         residual: bool = True,
         output_mlp_hidden_layers: list[int] | int = 2,
-        atomic_energy_shift: Tensor = None,
+        atomic_energy_shift: dict[int, float | list[float]] | Tensor | None = None,
         atomic_energy_scale: Tensor = None,
         element_bias: bool = True,
         use_zbl: bool = False,
@@ -858,6 +855,10 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         num_prediction_heads: int = 1,
     ):
         super().__init__()
+        self.species_map = SpeciesMap(atomic_numbers)
+        num_atom_types = len(atomic_numbers)
+        atomic_energy_scale = self.species_map.compact_table(atomic_energy_scale)
+        atomic_energy_shift = self.species_map.compact_table(atomic_energy_shift)
         self.backbone = Backbone(
             F=F,
             feature_max_L=feature_max_L,
@@ -912,7 +913,6 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         edge_idx: Tensor,
         atom_type: Tensor,
         num_atoms: Tensor,
-        atomic_number: Tensor = None,
         batch: Tensor = None,
         reciprocal: ReciprocalEdges | None = None,
         prediction_head: Tensor | int | None = None,
@@ -924,7 +924,6 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             edge_idx: Receiver and sender indices, shape (2, n_edges).
             atom_type: Consecutive species indices, shape (n_atoms,).
             num_atoms: Atom counts, shape (n_configs,).
-            atomic_number: Atomic numbers, shape (n_atoms,), required for ZBL.
             batch: Structure index per atom, inferred from counts if omitted.
             reciprocal: Optional reverse-edge map for shared radial evaluation.
             prediction_head: One head index per structure, or a scalar selecting
@@ -942,11 +941,17 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             reciprocal=reciprocal,
         )
         energy, e_atom = self._apply_prediction_head(
-            feats, atom_type, atomic_number, num_atoms, batch, prediction_head
+            feats, atom_type, num_atoms, batch, prediction_head
         )
         if self.zbl is not None:
             zbl_conf, zbl_atom = self.zbl.get_energy(
-                edge_vector, edge_idx, atomic_number, (0, 0), None, batch, num_atoms
+                edge_vector,
+                edge_idx,
+                self.species_map.to_atomic_number(atom_type),
+                (0, 0),
+                None,
+                batch,
+                num_atoms,
             )
             energy = energy + zbl_conf
             e_atom = e_atom + zbl_atom

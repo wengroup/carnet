@@ -3,7 +3,7 @@ import pytest
 import torch
 
 from carnet.data.dataset import DatasetIP
-from carnet.data.transform import ConsecutiveAtomType
+from carnet.data.species import SpeciesMap
 from carnet.model.ip import InteratomicPotential
 from carnet.training.config import (
     _build_atomic_energy_shift_from_file,
@@ -25,6 +25,24 @@ def test_check_config_rejects_ratio_without_target():
         check_config(config)
 
 
+def test_auto_shift_warns_and_fills_absent_elements(tmp_path):
+    path = tmp_path / "carbon.json"
+    pd.DataFrame(
+        [{"atomic_number": [6], "coords": [[0, 0, 0]], "energy": 0.0}]
+    ).to_json(path)
+    config = {
+        "data": {"atomic_number": [6, 26], "r_cut": 5.0},
+        "model": {"atomic_energy_shift": "auto", "num_average_neigh": 1.0},
+    }
+    with pytest.warns(UserWarning, match=r"\[26\].*absent"):
+        params = resolve_model_config_ip(config, DatasetIP(path, ["energy"]))["model"]
+    assert params["atomic_energy_shift"] == {6: 0.0, 26: 0.0}
+    model = InteratomicPotential(
+        F=2, feature_max_L=0, polyadics_max_L=0, num_layers=1, **params
+    )
+    torch.testing.assert_close(model.readout.atomic_shift, torch.tensor([0.0, 0.0]))
+
+
 def test_shift_file_from_scratch_builds_full_tensor(tmp_path):
     shift_path = tmp_path / "shift.json"
     pd.DataFrame({"atomic_number": [13, 26], "energy": [-5.0, -3.0]}).to_json(
@@ -42,9 +60,9 @@ def test_shift_file_from_scratch_builds_full_tensor(tmp_path):
     updated = resolve_model_config_ip(config, dataset=None)
     shift = updated["model"]["atomic_energy_shift"]
 
-    assert shift.shape == (27,)
-    torch.testing.assert_close(shift[13], torch.tensor(-5.0))
-    torch.testing.assert_close(shift[26], torch.tensor(-3.0))
+    assert set(shift) == {13, 26}
+    assert shift[13] == -5.0
+    assert shift[26] == -3.0
 
 
 def test_shift_file_from_scratch_requires_all_species(tmp_path):
@@ -72,7 +90,7 @@ def test_shift_file_finetune_requires_all_dataset_species(tmp_path):
     pd.DataFrame({"atomic_number": [13], "energy": [-5.0]}).to_json(shift_path)
     base_config = {
         "model": {
-            "atomic_energy_shift": torch.ones(27),
+            "atomic_energy_shift": {13: 1.0, 26: 1.0},
             "atomic_energy_scale": torch.tensor(1.0),
             "num_average_neigh": torch.tensor(4.0),
         }
@@ -104,7 +122,7 @@ def test_resolve_with_base_overrides_magnetic_shift(tmp_path):
     pd.DataFrame({"atomic_number": [13, 26], "energy": [-5.0, -9.0]}).to_json(
         shift_path
     )
-    pretrained_shift = torch.ones(27, 1)
+    pretrained_shift = {13: [1.0], 26: [1.0]}
     config_ckpt = {
         "model": {
             "m_cut": torch.tensor(3.0),
@@ -128,9 +146,9 @@ def test_resolve_with_base_overrides_magnetic_shift(tmp_path):
     shift = updated["model"]["atomic_energy_shift"]
 
     torch.testing.assert_close(updated["model"]["m_cut"], torch.tensor(2.3))
-    assert shift.shape == (27, 1)
-    torch.testing.assert_close(shift[13], torch.tensor([-5.0]))
-    torch.testing.assert_close(shift[26], pretrained_shift[26])
+    assert set(shift) == {13, 26}
+    assert shift[13] == [-5.0]
+    assert shift[26] == pretrained_shift[26]
 
 
 def test_resolve_with_base_recomputes_per_species_m_cut():
@@ -152,7 +170,7 @@ def test_resolve_with_base_recomputes_per_species_m_cut():
     base_config = {
         "model": {
             "m_cut": checkpoint_cutoff,
-            "atomic_energy_shift": torch.zeros(27),
+            "atomic_energy_shift": {13: 0.0, 26: 0.0},
             "atomic_energy_scale": torch.tensor(1.0),
             "num_average_neigh": torch.tensor(4.0),
         }
@@ -201,7 +219,7 @@ def test_resolve_with_base_recomputes_magmom_scale():
             "m_cut": torch.ones(27),
             "magmom_scale": torch.zeros(27),
             "magmom_polyadics_mode": "by_species",
-            "atomic_energy_shift": torch.zeros(27),
+            "atomic_energy_shift": {13: 0.0, 26: 0.0},
             "atomic_energy_scale": torch.tensor(1.0),
             "num_average_neigh": torch.tensor(4.0),
         }
@@ -253,9 +271,9 @@ def test_shift_file_reads_magnetic_coefficients(tmp_path):
         str(shift_path), [13, 26], [26], True, 1
     )
 
-    assert shift.shape == (27, 2)
-    torch.testing.assert_close(shift[26], torch.tensor([-7.0, 0.5]))
-    torch.testing.assert_close(shift[13], torch.zeros(2))
+    assert set(shift) == {13, 26}
+    assert shift[26] == [-7.0, 0.5]
+    assert shift[13] == [0.0, 0.0]
 
     with pytest.raises(ValueError, match="energy_1"):
         _build_atomic_energy_shift_from_file(str(shift_path), [13, 26], [26], True, 0)
@@ -274,7 +292,7 @@ def test_resolve_with_base_numeric_magmom_scale_skips_dataset():
             "m_cut": torch.ones(27),
             "magmom_scale": torch.tensor(1.0),
             "magmom_polyadics_mode": "by_dataset",
-            "atomic_energy_shift": torch.zeros(27),
+            "atomic_energy_shift": {13: 0.0, 26: 0.0},
             "atomic_energy_scale": torch.tensor(1.0),
             "num_average_neigh": torch.tensor(4.0),
         }
@@ -309,7 +327,7 @@ def test_zero_force_auto_scale_preserves_energy_gradient(tmp_path):
             for r, e in [(1.5, -1.0), (2.0, 1.0)]
         ]
     ).to_json(path)
-    dataset = DatasetIP(path, targets, r_cut=3.0, transform=ConsecutiveAtomType([14]))
+    dataset = DatasetIP(path, targets, r_cut=3.0, species_map=SpeciesMap([14]))
     config = dict(
         data=dict(atomic_number=[14], r_cut=3.0, target_names=targets),
         model=dict(
@@ -331,7 +349,6 @@ def test_zero_force_auto_scale_preserves_energy_gradient(tmp_path):
             graph.edge_index,
             graph.atom_type,
             graph.num_atoms,
-            graph.atomic_number,
         )
         energies.append(energy)
     gap = energies[1] - energies[0]

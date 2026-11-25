@@ -82,10 +82,8 @@ def inputs(mode, seed=0):
 def run(model, mode, pos, idx, magmom, types, compact):
     vec = pos[idx[1]] - pos[idx[0]]
     if compact:
-        return model(
-            vec, idx, types, return_all=True, magmom=magmom, atomic_number=types + 1
-        )
-    return model(vec, idx, types, torch.tensor([5]), magmom, types + 1, return_all=True)
+        return model(vec, idx, types, return_all=True, magmom=magmom)
+    return model(vec, idx, types, torch.tensor([5]), magmom, return_all=True)
 
 
 @pytest.mark.parametrize("mode", ["time_reversal", "collinear"])

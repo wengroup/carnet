@@ -42,7 +42,6 @@ def export_model_for_lammps_mliap(
 
     # Extract metadata from LitModule hyperparameters
     hparams = lit_model.hparams["other_hparams"]["data"]
-    model.atomic_numbers = hparams["atomic_number"]
     model.r_cut = hparams["r_cut"]
 
     mliap_model = LAMMPS_MLIAP_CarNet(model)

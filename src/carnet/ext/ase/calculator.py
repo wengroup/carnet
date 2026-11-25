@@ -1,7 +1,6 @@
 from pathlib import Path
 
 import torch
-from ase import Atoms
 from ase.calculators.calculator import (
     Calculator,
     PropertyNotImplementedError,
@@ -9,7 +8,6 @@ from ase.calculators.calculator import (
 )
 
 from carnet.data.data import Config, get_edge_vec_single
-from carnet.data.transform import ConsecutiveAtomType
 from carnet.model.force_stress import (
     apply_strain_single_config,
     compute_forces,
@@ -32,9 +30,6 @@ class CarnetCalculator(Calculator):
         device: Device to run the model on. Options: "cpu", "cuda", "mps" etc.
         need_stress: This calculator can compute stress. But if you don't need stress,
             you can set this to `False` to save some computation time.
-        override_atomic_numbers: Override the atomic numbers in the model with this list.
-            If None, the atomic numbers in the model are used. Typically, this should be
-            None. And None values are typically used for debugging purposes.
         model_cls: Energy model class used to reconstruct the checkpoint. Pass
             ``carnet.compact.model.InteratomicPotential`` for compact checkpoints;
             their saved configuration selects the execution strategies and backend.
@@ -48,7 +43,6 @@ class CarnetCalculator(Calculator):
         use_ema_params: bool = True,
         device: str = "cpu",
         need_stress: bool = True,
-        override_atomic_numbers: list[int] = None,
         model_cls: type[torch.nn.Module] = InteratomicPotential,
         **kwargs,
     ):
@@ -57,7 +51,6 @@ class CarnetCalculator(Calculator):
         self.use_ema_params = use_ema_params
         self.device = torch.device(device)
         self.need_stress = need_stress
-        self.override_atomic_numbers = override_atomic_numbers
 
         lit_model = load_model(
             InteratomicPotentialLitModule,
@@ -79,18 +72,6 @@ class CarnetCalculator(Calculator):
 
         self.r_cut = lit_model.hparams["other_hparams"]["data"]["r_cut"]
 
-        if override_atomic_numbers is not None:
-            elements = override_atomic_numbers
-            if getattr(self.model, "zbl", None) is not None:
-                self.model.zbl.validate_cutoff(elements, self.r_cut)
-        else:
-            elements = lit_model.hparams["other_hparams"]["data"]["atomic_number"]
-
-        self.supported_elements = set(elements)
-
-        # Convert atomic number to atom type (consecutive integer starting from 0)
-        self.transform = ConsecutiveAtomType(elements, device=self.device)
-
         self.results = {}
 
     def calculate(self, atoms=None, properties=["energy"], system_changes=all_changes):
@@ -104,9 +85,6 @@ class CarnetCalculator(Calculator):
         """
         super().calculate(atoms, properties, system_changes)
 
-        # not needed, since self.transform will check it
-        # self._check_species(atoms)
-
         # prepare data
         data = Config.from_ase(atoms, r_cut=self.r_cut)
         compute_stress = self.need_stress and data.has_input_volume.item()
@@ -115,7 +93,7 @@ class CarnetCalculator(Calculator):
 
         # convert atomic numbers to consecutive integer code starting from 0, which
         # is what the model internally expects
-        data = self.transform(data)
+        data.atom_type = self.model.species_map.to_atom_type(data.atomic_number)
 
         if "stress" in properties and not compute_stress:
             raise PropertyNotImplementedError(
@@ -140,7 +118,6 @@ class CarnetCalculator(Calculator):
             data.edge_index,
             data.atom_type,
             data.num_atoms,
-            data.atomic_number,
         )
 
         # Compute forces (and stress)
@@ -158,11 +135,3 @@ class CarnetCalculator(Calculator):
         }
         if compute_stress:
             self.results["stress"] = stress
-
-    def _check_species(self, atoms: Atoms):
-        if set(atoms.get_atomic_numbers()) != self.supported_elements:
-            raise ValueError(
-                f"Supported atomic numbers should be in "
-                f"{sorted(self.supported_elements)}, "
-                f"got {sorted(set(atoms.get_atomic_numbers()))}."
-            )

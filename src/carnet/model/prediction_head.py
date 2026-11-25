@@ -23,7 +23,6 @@ class PredictionHeadsMixin:
         self,
         all_scalar_feats: list[Tensor],
         atom_type: Tensor,
-        atomic_number: Tensor,
         num_atoms: Tensor,
         batch: Tensor,
         prediction_head: Tensor | int | None = None,
@@ -34,7 +33,6 @@ class PredictionHeadsMixin:
         Args:
             all_scalar_feats: Scalar atomic features from every backbone layer.
             atom_type: Consecutive atom-type index per atom.
-            atomic_number: Atomic number per atom.
             num_atoms: Number of atoms per graph.
             batch: Graph index per atom.
             prediction_head: Prediction-head index per graph. ``None`` selects head 0.
@@ -47,7 +45,6 @@ class PredictionHeadsMixin:
             return self.readout(
                 all_scalar_feats,
                 atom_type,
-                atomic_number,
                 num_atoms,
                 batch,
                 **readout_kwargs,
@@ -79,7 +76,6 @@ class PredictionHeadsMixin:
             energy, e_atom = head(
                 all_scalar_feats,
                 atom_type,
-                atomic_number,
                 num_atoms,
                 batch,
                 **readout_kwargs,

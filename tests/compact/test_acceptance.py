@@ -22,7 +22,7 @@ from carnet.compact.frozen import export_frozen, load_frozen
 from carnet.compact.model import InteratomicPotential as CompactIP
 from carnet.compact.reciprocal import ReciprocalEdges
 from carnet.data.data import Config, get_edge_vec_batch
-from carnet.data.transform import ConsecutiveAtomType
+from carnet.data.species import SpeciesMap
 from carnet.ext.ase.calculator import CarnetCalculator
 from carnet.model.force_stress import apply_strain, compute_forces_stress
 from carnet.model.ip import InteratomicPotential as FullIP
@@ -235,7 +235,7 @@ def _config(F=16, layers=2):
         F=F,
         feature_max_L=2,
         polyadics_max_L=2,
-        num_atom_types=2,
+        atomic_numbers=[11, 17],
         r_cut=6.0,
         num_layers=layers,
         num_average_neigh=32.0,
@@ -257,7 +257,8 @@ def _atoms(repeat):
 
 
 def _data(repeat):
-    data = ConsecutiveAtomType([11, 17])(Config.from_ase(_atoms(repeat), r_cut=6.0))
+    data = Config.from_ase(_atoms(repeat), r_cut=6.0)
+    data.atom_type = SpeciesMap([11, 17]).to_atom_type(data.atomic_number)
     # Synthetic labels solely exercise all training losses.
     data.y = dict(
         energy=torch.zeros(1),
@@ -281,7 +282,6 @@ def _outputs(model, batch):
         batch.edge_index,
         batch.atom_type,
         batch.num_atoms,
-        batch.atomic_number,
         batch.batch,
     )
     forces, stress = compute_forces_stress(

@@ -5,6 +5,8 @@ from typing import Any, Optional, Tuple
 import torch
 from torch import Tensor, nn
 
+from carnet.data.species import SpeciesMap
+
 from ._cutoff import as_cutoff_tensor
 from .backbone import Backbone, BackboneCollinear, BackboneMagnetic
 from .prediction_head import PredictionHeadsMixin
@@ -30,7 +32,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         F: int,
         feature_max_L: int,
         polyadics_max_L: int,
-        num_atom_types: int,
+        atomic_numbers: list[int],
         r_cut: float,
         num_layers: int,
         num_average_neigh: float,
@@ -56,7 +58,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         residual: bool = True,
         # output
         output_mlp_hidden_layers: list[int] | int = 2,
-        atomic_energy_shift: Tensor = None,
+        atomic_energy_shift: dict[int, float | list[float]] | Tensor | None = None,
         atomic_energy_scale: Tensor = None,
         element_bias: bool = True,
         # zbl
@@ -77,6 +79,10 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             For all other args, see :class:`~carnet.model.backbone.Backbone`.
         """
         super().__init__()
+        self.species_map = SpeciesMap(atomic_numbers)
+        num_atom_types = len(atomic_numbers)
+        atomic_energy_scale = self.species_map.compact_table(atomic_energy_scale)
+        atomic_energy_shift = self.species_map.compact_table(atomic_energy_shift)
         r_cut = as_cutoff_tensor(r_cut, "r_cut")
 
         self.backbone = Backbone(
@@ -128,7 +134,6 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         edge_idx: Tensor,
         atom_type: Tensor,
         num_atoms: Tensor,
-        atomic_number: Tensor = None,
         batch: Tensor = None,
         lammps_natoms: Tuple[int, int] = (0, 0),
         lammps_class: Optional[Any] = None,
@@ -140,9 +145,6 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             edge_idx: Edge index tensor. Shape (2, n_edges).
             atom_type: Atom type of each atom. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
-            atomic_number: Atomic number of each atom. Shape (n_atoms,).
-                Distinct from ``atom_type``: e.g. for [H, H, O], atom_type=[0,0,1]
-                while atomic_number=[1,1,8].
             batch: Configuration index of each atom. Shape (n_atoms,).
                 If None, inferred from num_atoms.
             lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
@@ -169,15 +171,14 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         # If in LAMMPS mode, `all_scalar_feats` is already truncated in the backbone,
         # but other arguments like `atom_type` are not. So we perform the truncation
         # here to ensure the correct size in the readout.
-        atomic_number_orig = atomic_number
-        atom_type, num_atoms, atomic_number, batch, _ = _lammps_postprocess(
-            lammps_class, lammps_natoms, atom_type, num_atoms, atomic_number, batch
+        all_atom_types = atom_type
+        atom_type, num_atoms, batch, _ = _lammps_postprocess(
+            lammps_class, lammps_natoms, atom_type, num_atoms, batch
         )
 
         energy, e_atom = self._apply_prediction_head(
             all_scalar_feats,
             atom_type,
-            atomic_number,
             num_atoms,
             batch,
             prediction_head,
@@ -187,7 +188,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             zbl_conf, zbl_atom = self.zbl.get_energy(
                 edge_vector,
                 edge_idx,
-                atomic_number_orig,
+                self.species_map.to_atomic_number(all_atom_types),
                 lammps_natoms,
                 lammps_class,
                 batch,
@@ -218,7 +219,7 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
         F: int,
         feature_max_L: int,
         polyadics_max_L: int,
-        num_atom_types: int,
+        atomic_numbers: list[int],
         r_cut: float,  # distance cutoff
         num_layers: int,
         num_average_neigh: float,
@@ -250,7 +251,7 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
         residual: bool = True,
         # output
         output_mlp_hidden_layers: list[int] | int = 2,
-        atomic_energy_shift: Tensor = None,
+        atomic_energy_shift: dict[int, float | list[float]] | Tensor | None = None,
         atomic_energy_scale: Tensor = None,
         atomic_energy_shift_basis_degree: int = 0,
         element_bias: bool = True,
@@ -268,7 +269,7 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
                 (float / dict / ``auto_global`` / ``auto_per_species``) into this tensor.
             m_radial_basis_degree: Polynomial degree for the magmom Chebyshev basis.
             m_radial_mlp_hidden_layers: Hidden-layer sizes for the magmom radial MLPs.
-            atomic_energy_shift: Pre-fitted coefficient tensor of shape
+            atomic_energy_shift: Mapping from atomic number to fitted coefficients, or a tensor of shape
                 ``(max_Z+1, atomic_energy_shift_basis_degree+1)`` for a Chebyshev
                 expansion E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_cut) via
                 :class:`~carnet.model.readout.OneBodyMagneticEnergy`.
@@ -279,9 +280,15 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
             For all other args, see :class:`InteratomicPotential`.
         """
         super().__init__()
+        self.species_map = SpeciesMap(atomic_numbers)
+        num_atom_types = len(atomic_numbers)
+        atomic_energy_scale = self.species_map.compact_table(atomic_energy_scale)
+        atomic_energy_shift = self.species_map.compact_table(atomic_energy_shift)
         r_cut = as_cutoff_tensor(r_cut, "r_cut")
         m_cut = as_cutoff_tensor(m_cut, "m_cut")
 
+        m_cut = self.species_map.compact_table(m_cut)
+        magmom_scale = self.species_map.compact_table(magmom_scale)
         self.backbone = BackboneMagnetic(
             F=F,
             feature_max_L=feature_max_L,
@@ -340,7 +347,6 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
         atom_type: Tensor,
         num_atoms: Tensor,
         magmom: Tensor,
-        atomic_number: Tensor = None,
         batch: Tensor = None,
         lammps_natoms: Tuple[int, int] = (0, 0),
         lammps_class: Optional[Any] = None,
@@ -353,7 +359,6 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
             atom_type: Atom type of each atom. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
             magmom: Per-atom magnetic moment vectors. Shape (n_atoms, 3). Required.
-            atomic_number: Atomic number of each atom. Shape (n_atoms,).
             batch: Configuration index of each atom. Shape (n_atoms,).
             lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
             lammps_class: The LAMMPS MLIAP Python object.
@@ -370,7 +375,6 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
             atom_type,
             num_atoms,
             magmom,
-            atomic_number,
             return_all=True,
             scalar_only=True,
             lammps_natoms=lammps_natoms,
@@ -381,13 +385,12 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
         # If in LAMMPS mode, `all_scalar_feats` is already truncated in the backbone,
         # but other arguments like `atom_type` are not. So we perform the truncation
         # here to ensure the correct size in the readout.
-        atomic_number_orig = atomic_number
-        atom_type, num_atoms, atomic_number, batch, magmom = _lammps_postprocess(
+        all_atom_types = atom_type
+        atom_type, num_atoms, batch, magmom = _lammps_postprocess(
             lammps_class,
             lammps_natoms,
             atom_type,
             num_atoms,
-            atomic_number,
             batch,
             magmom=magmom,
         )
@@ -395,7 +398,6 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
         energy, e_atom = self._apply_prediction_head(
             all_scalar_feats,
             atom_type,
-            atomic_number,
             num_atoms,
             batch,
             prediction_head,
@@ -406,7 +408,7 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
             zbl_conf, zbl_atom = self.zbl.get_energy(
                 edge_vector,
                 edge_idx,
-                atomic_number_orig,
+                self.species_map.to_atomic_number(all_atom_types),
                 lammps_natoms,
                 lammps_class,
                 batch,
@@ -436,7 +438,7 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
         F: int,
         feature_max_L: int,
         polyadics_max_L: int,
-        num_atom_types: int,
+        atomic_numbers: list[int],
         r_cut: float,
         num_layers: int,
         num_average_neigh: float,
@@ -468,7 +470,7 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
         residual: bool = True,
         # output
         output_mlp_hidden_layers: list[int] | int = 2,
-        atomic_energy_shift: Tensor = None,
+        atomic_energy_shift: dict[int, float | list[float]] | Tensor | None = None,
         atomic_energy_scale: Tensor = None,
         atomic_energy_shift_basis_degree: int = 0,
         element_bias: bool = True,
@@ -490,7 +492,7 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
             m_radial_mlp_hidden_layers: Hidden-layer sizes for the magnetic MLPs.
             magnetic_basis_weight_mode: Species conditioning of the magnetic basis,
                 ``"species_none"`` or ``"species_scale"``.
-            atomic_energy_shift: Pre-fitted coefficient tensor of shape
+            atomic_energy_shift: Mapping from atomic number to fitted coefficients, or a tensor of shape
                 ``(max_Z+1, atomic_energy_shift_basis_degree+1)`` for a Chebyshev
                 expansion E_{0,z}(m) = Σ_n W[z,n] T_n((m/m_cut)^2) via
                 :class:`~carnet.model.readout.OneBodyMagneticEnergy`. If ``None``, no
@@ -501,9 +503,15 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
             For all other args, see :class:`InteratomicPotential`.
         """
         super().__init__()
+        self.species_map = SpeciesMap(atomic_numbers)
+        num_atom_types = len(atomic_numbers)
+        atomic_energy_scale = self.species_map.compact_table(atomic_energy_scale)
+        atomic_energy_shift = self.species_map.compact_table(atomic_energy_shift)
         r_cut = as_cutoff_tensor(r_cut, "r_cut")
         m_cut = as_cutoff_tensor(4.0 if m_cut is None else m_cut, "m_cut")
 
+        m_cut = self.species_map.compact_table(m_cut)
+        magmom_scale = self.species_map.compact_table(magmom_scale)
         self.backbone = BackboneCollinear(
             F=F,
             feature_max_L=feature_max_L,
@@ -563,7 +571,6 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
         atom_type: Tensor,
         num_atoms: Tensor,
         magmom: Tensor,
-        atomic_number: Tensor = None,
         batch: Tensor = None,
         lammps_natoms: Tuple[int, int] = (0, 0),
         lammps_class: Optional[Any] = None,
@@ -576,7 +583,6 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
             atom_type: Atom type of each atom. Shape (n_atoms,).
             num_atoms: Number of atoms per configuration. Shape (n_configs,).
             magmom: Signed scalar magnetic moment per atom. Shape (n_atoms,).
-            atomic_number: Atomic number of each atom. Shape (n_atoms,).
             batch: Configuration index of each atom. Shape (n_atoms,).
             lammps_natoms: (n_local, n_ghost) for LAMMPS MLIAP.
             lammps_class: The LAMMPS MLIAP Python object.
@@ -593,20 +599,18 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
             atom_type,
             num_atoms,
             magmom,
-            atomic_number,
             return_all=True,
             scalar_only=True,
             lammps_natoms=lammps_natoms,
             lammps_class=lammps_class,
         )
 
-        atomic_number_orig = atomic_number
-        atom_type, num_atoms, atomic_number, batch, magmom = _lammps_postprocess(
+        all_atom_types = atom_type
+        atom_type, num_atoms, batch, magmom = _lammps_postprocess(
             lammps_class,
             lammps_natoms,
             atom_type,
             num_atoms,
-            atomic_number,
             batch,
             magmom=magmom,
         )
@@ -614,7 +618,6 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
         energy, e_atom = self._apply_prediction_head(
             all_scalar_feats,
             atom_type,
-            atomic_number,
             num_atoms,
             batch,
             prediction_head,
@@ -625,7 +628,7 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
             zbl_conf, zbl_atom = self.zbl.get_energy(
                 edge_vector,
                 edge_idx,
-                atomic_number_orig,
+                self.species_map.to_atomic_number(all_atom_types),
                 lammps_natoms,
                 lammps_class,
                 batch,
@@ -642,7 +645,6 @@ def _lammps_postprocess(
     lammps_natoms,
     atom_type,
     num_atoms,
-    atomic_number,
     batch,
     magmom=None,
 ):
@@ -653,10 +655,8 @@ def _lammps_postprocess(
         num_atoms = torch.tensor(
             [n_real], device=num_atoms.device, dtype=num_atoms.dtype
         )
-        if atomic_number is not None:
-            atomic_number = atomic_number[:n_real]
         if batch is not None:
             batch = batch[:n_real]
         if magmom is not None:
             magmom = magmom[:n_real]
-    return atom_type, num_atoms, atomic_number, batch, magmom
+    return atom_type, num_atoms, batch, magmom

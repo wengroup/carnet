@@ -111,7 +111,7 @@ def test_batched_reciprocal_training(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ReciprocalEdges, "graph_indices", unexpected)
     source = source.with_suffix(".pt")
-    model_config = config(L=1, num_atom_types=1, r_cut=3.0)
+    model_config = config(L=1, atomic_numbers=[14], r_cut=3.0)
     loader_args = dict(
         atomic_number=[14],
         r_cut=3.0,
