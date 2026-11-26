@@ -521,8 +521,10 @@ def test_capacity_supercell_matches_registered_geometry():
         bench.build_system("nacl:1024")
 
 
-@pytest.mark.parametrize("mode", ["reciprocal", "directed"])
-def test_check_uses_selected_radial_rows(monkeypatch, mode):
+@pytest.mark.parametrize(
+    ("mode", "system_name"), [("reciprocal", "si:1x1x1"), ("directed", "si:8")]
+)
+def test_check_uses_selected_radial_rows(monkeypatch, mode, system_name):
     observed = []
     evaluate = bench.evaluate
 
@@ -542,7 +544,7 @@ def test_check_uses_selected_radial_rows(monkeypatch, mode):
         [
             "--check",
             "--system",
-            "si:8",
+            system_name,
             "--layers",
             "1",
             "--F",
@@ -556,5 +558,8 @@ def test_check_uses_selected_radial_rows(monkeypatch, mode):
         ]
     )
     assert status == 0
-    edges = bench.build_system("si:8")["edge_idx"].shape[1]
-    assert observed == [edges // 2 if mode == "reciprocal" else edges] * 2
+    edges = [
+        bench.build_system("si:8", strained=strained)["edge_idx"].shape[1]
+        for strained in (False, True)
+    ]
+    assert observed == [n // 2 if mode == "reciprocal" else n for n in edges] * 2

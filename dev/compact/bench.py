@@ -138,13 +138,16 @@ def resolved_config(kind: str, config: dict) -> dict:
     return {**defaults, **config}
 
 
-def build_system(name: str, r_cut: float = 5.0, seed: int = 0) -> dict:
+def build_system(
+    name: str, r_cut: float = 5.0, seed: int = 0, *, strained: bool = False
+) -> dict:
     """A periodic system with its neighbor list, as tensors.
 
     ``si:N`` selects a registered size; ``si:AxBxC`` gives positive integer
     conventional-cell repeats for capacity studies. Diamond Si uses a = 5.43 A
     and positions jittered by 0.05 A. Registered sizes are cubic except N=1024,
-    which repeats the conventional cell 4x4x8.
+    which repeats the conventional cell 4x4x8. The optional strained geometry
+    compresses and shears the cell before neighbor construction for stress checks.
     """
     from ase.build import bulk
     from matscipy.neighbours import neighbour_list
@@ -153,6 +156,9 @@ def build_system(name: str, r_cut: float = 5.0, seed: int = 0) -> dict:
     atoms = bulk("Si", "diamond", a=SI_LATTICE_A, cubic=True).repeat(repeats)
     rng = np.random.default_rng(seed)
     atoms.positions += rng.normal(scale=JITTER, size=atoms.positions.shape)
+    if strained:
+        deformation = np.array([[0.85, 0.06, 0], [0.06, 0.88, 0], [0, 0, 0.90]])
+        atoms.set_cell(atoms.cell.array @ deformation, scale_atoms=True)
     i, j, S = neighbour_list("ijS", atoms, r_cut)
     numbers = atoms.get_atomic_numbers()
     return dict(
@@ -790,7 +796,8 @@ def check(args, config: dict) -> dict:
             full-array model takes the rest of it.
 
     Returns:
-        The relative errors and whether they pass, per dtype.
+        Per-dtype errors and pass flags. For one conventional Si cell, unstrained stress uses an
+        absolute error in eV/Angstrom^3 and strained stress uses relative errors.
     """
     device = torch.device(args.device)
     full_config = model_config(args.L, args.layers, args.F)
@@ -802,6 +809,7 @@ def check(args, config: dict) -> dict:
         if config.get("radial_silu", "torch") == "torch"
         else ("float32",)
     )
+    single_cell = _supercell_repeats(args.system) == (1, 1, 1)
     for dtype_name in dtypes:
         dtype = getattr(torch, dtype_name)
         torch.manual_seed(args.seed)
@@ -812,14 +820,18 @@ def check(args, config: dict) -> dict:
         ref64.load_state_dict(full.state_dict(), strict=True)
         system = build_system(args.system, seed=args.seed)
 
-        def outputs(model, dt):
+        def prepare(model, dt, system):
             s = {
                 k: (v.to(device, dt) if v.is_floating_point() else v.to(device))
                 for k, v in system.items()
             }
             if model is compact:
                 _attach_radial_map(s, system, config, device)
-            e, f, st = evaluate(model, s, create_graph=True)
+
+            return s
+
+        def outputs(model, dt):
+            e, f, st = evaluate(model, prepare(model, dt, system), create_graph=True)
             loss = e.pow(2).mean() + f.pow(2).mean() + st.pow(2).mean()
             names, params = zip(*sorted(model.named_parameters()))
             g = torch.autograd.grad(loss, params, allow_unused=True)
@@ -828,15 +840,43 @@ def check(args, config: dict) -> dict:
 
         reference = outputs(ref64, torch.float64)
         mine = outputs(compact, dtype)
-        result[dtype_name] = {
+        names = ("energy", "forces", "stress", "grad")
+        errors = {
             name: float((a - b).abs().max() / b.abs().max())
-            for name, a, b in zip(
-                ("energy", "forces", "stress", "grad"), mine, reference
-            )
+            for name, a, b in zip(names, mine, reference)
+            if name != "stress" or not single_cell
         }
-        result[dtype_name]["pass"] = all(
-            v < TOLERANCES[dtype_name] for v in result[dtype_name].values()
-        )
+        tolerance = TOLERANCES[dtype_name]
+        if single_cell:
+            # The jittered cell has nearly zero stress with the benchmark weights.
+            stress_abs = float((mine[2] - reference[2]).abs().max())
+            abs_tolerance = 1e-10 if dtype == torch.float32 else 1e-16
+            strained = build_system(args.system, seed=args.seed, strained=True)
+            stress64 = evaluate(
+                ref64, prepare(ref64, torch.float64, strained), create_graph=False
+            )[2].double()
+            stress = evaluate(
+                compact, prepare(compact, dtype, strained), create_graph=False
+            )[2].double()
+            shear = torch.triu_indices(3, 3, offset=1)
+            for label, a, b in (
+                ("normal", stress.diag(), stress64.diag()),
+                ("shear", stress[shear[0], shear[1]], stress64[shear[0], shear[1]]),
+            ):
+                scale = float(b.abs().max())
+                if not scale > 1e-5:
+                    raise ValueError(
+                        f"Strained Si reference {label} stress too small: {scale}"
+                    )
+                errors[f"stress_{label}"] = float((a - b).abs().max()) / scale
+                print(f"Strained Si reference {label} stress maximum: {scale:.6g}")
+            passed = stress_abs < abs_tolerance and all(
+                v < tolerance for v in errors.values()
+            )
+            errors["stress_abs_unstrained"] = stress_abs
+        else:
+            passed = all(v < tolerance for v in errors.values())
+        result[dtype_name] = {**errors, "pass": passed}
     print(json.dumps(result, indent=1))
     return result
 
@@ -898,7 +938,7 @@ def main(argv=None) -> int:
         "--edge-strategy", default="dense", help="compact only; per layer: a,b"
     )
     parser.add_argument(
-        "--atom-strategy", default="dense", help="compact only; per layer: a,b"
+        "--atom-strategy", default="fused", help="compact only; per layer: a,b"
     )
     parser.add_argument(
         "--backend",
