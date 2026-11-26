@@ -6,7 +6,7 @@ import torch
 from carnet.compact.model import Backbone
 from carnet.compact.operators import to_compact
 
-from .helpers import cluster, rotation, scramble
+from .helpers import cluster, periodic, rotation, scramble
 
 full = pytest.importorskip("carnet.model.backbone")
 
@@ -110,6 +110,50 @@ def test_derivatives(mode):
         out.append(torch.autograd.grad(e, [p, m]))
     for x, y in zip(*out):
         torch.testing.assert_close(y, x, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("edge_strategy", ["dense", "fused"])
+def test_noncollinear_message_force_loss(edge_strategy):
+    # The full-array oracle performs the original per-edge TP and receiver scatter.
+    oracle, candidate = magnetic(
+        "time_reversal", strategies={"edge_strategy": edge_strategy}
+    )
+    pos, cell, idx, shifts = periodic(5, seed=2)
+    _, _, moments, types = inputs("time_reversal", seed=2)
+
+    def evaluate(model, compact):
+        positions = pos.clone().requires_grad_()
+        magmom = moments.clone().requires_grad_()
+        strain = torch.zeros_like(cell, requires_grad=True)
+        displacement = positions[idx[1]] + shifts @ cell - positions[idx[0]]
+        vectors = displacement @ (torch.eye(3) + (strain + strain.T) / 2)
+        if compact:
+            features = model(vectors, idx, types, return_all=True, magmom=magmom)
+        else:
+            features = model(
+                vectors, idx, types, torch.tensor([len(pos)]), magmom, return_all=True
+            )
+        # Identical time-even scalar readout for both backbone representations.
+        energy = features[-1][:, 0, :, 0].square().sum()
+        dp, dm, ds = torch.autograd.grad(
+            energy, (positions, magmom, strain), create_graph=True
+        )
+        params = dict(model.named_parameters())
+        grads = torch.autograd.grad(
+            dp.square().mean(), params.values(), allow_unused=True
+        )
+
+        return (energy, -dp, -dm, ds / cell.det()), dict(zip(params, grads))
+
+    expected, expected_grads = evaluate(oracle, False)
+    actual, actual_grads = evaluate(candidate, True)
+    for x, y in zip(actual, expected):
+        torch.testing.assert_close(x, y, rtol=1e-11, atol=1e-12)
+    assert actual_grads.keys() == expected_grads.keys()
+    for name, expected_grad in expected_grads.items():
+        torch.testing.assert_close(
+            actual_grads[name], expected_grad, rtol=1e-11, atol=1e-12, msg=name
+        )
 
 
 @pytest.mark.parametrize("mode", ["time_reversal", "collinear"])

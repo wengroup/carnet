@@ -253,8 +253,7 @@ class AtomicMomentMagnetic(ExactBuffers):
         i_idx, j_idx = edge_idx[0], edge_idx[1]
         R = self.pos_radial_mlp(radial_basis).view(-1, self._n_paths_pos, self.F)
         pre = self.tp_mag_pre(atom_feats, magmom_harmonics, magmom_radial)
-        edge = self.tp_pos(pre[j_idx], harmonics, R)
-        M = scatter(edge, i_idx, reduce="sum", dim=0, dim_size=atom_feats.shape[0])
+        M = self.tp_pos.message(pre, harmonics, R, j_idx, i_idx, atom_feats.shape[0])
         M = M * self.inv_sqrt_num_average_neigh
         return self.tp_mag_post(M, magmom_harmonics, magmom_radial)
 

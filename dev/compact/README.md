@@ -137,8 +137,8 @@ not silently fall back when unavailable.
 ## Execution selection
 
 Model constructors retain portable defaults: `edge_strategy="dense"`,
-`atom_strategy="dense"`, `backend="torch"`. These select the compact dense
-PyTorch reference on CPU or CUDA. They do not automatically choose a GPU kernel.
+`atom_strategy="fused"`, `backend="torch"`. For the fully dense PyTorch
+reference, explicitly set `atom_strategy="dense"` as well as `edge_strategy="dense"`. They do not automatically choose a GPU kernel.
 
 For a fused GPU model, explicitly set both strategies and the backend:
 
@@ -169,7 +169,7 @@ twenty measured steps per workload.
 Triton is the recommended explicit GPU backend for this measured pilot after schedule
 tuning. Its 32-channel tile now uses one warp. TileLang also improves with four ordinary
 events per tile, retaining 32 channels, 128 threads, and 32-event shared-row reductions.
-Both remain supported; portable constructor defaults remain dense PyTorch, with no
+Both remain supported; the portable backend remains PyTorch, with no
 automatic backend selection.
 
 | Backend | Layers | Energy + forces, before → after (ms) | Training, before → after (ms) |

@@ -236,7 +236,7 @@ class HyperMoment(nn.Module):
         weight_mode: ``species_none`` or ``species_full``, for both the path and
             the degree weights.
         atom_strategy: How the atom TPs are evaluated, one of
-            :data:`natto.ops.ATOM_STRATEGIES`. The self-product
+            :data:`natto.ops.ATOM_STRATEGIES`. Defaults to ``fused``. The self-product
             strategies apply to the first product, M (x) M; the later products use
             their general counterparts.
         backend: Where the ``fused`` strategies run, ``torch``, ``triton`` or
@@ -257,7 +257,7 @@ class HyperMoment(nn.Module):
         Nz: int = 1,
         num_atom_types: int | None = None,
         weight_mode: str = "species_none",
-        atom_strategy: str = "dense",
+        atom_strategy: str = "fused",
         backend: str = "torch",
     ):
         super().__init__()
@@ -394,7 +394,7 @@ class Layer(nn.Module):
         m_radial_output_dim: int | None = None,
         m_radial_mlp_hidden_layers: int | list[int] = 2,
         edge_strategy: str = "dense",
-        atom_strategy: str = "dense",
+        atom_strategy: str = "fused",
         backend: str = "torch",
         path_weight_mode: str | None = None,
         radial_silu: str = "torch",
@@ -610,7 +610,7 @@ class Backbone(nn.Module):
         magmom_scale: Tensor | None = None,
         magnetic_basis_weight_mode: str = "species_none",
         edge_strategy: str | list[str] = "dense",
-        atom_strategy: str | list[str] = "dense",
+        atom_strategy: str | list[str] = "fused",
         backend: str = "torch",
         path_weight_mode: str | None = None,
         radial_sharing: str = "reciprocal",
@@ -847,7 +847,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         zbl_trainable: bool = True,
         z2_sym_mode: str = "none",
         edge_strategy: str | list[str] = "dense",
-        atom_strategy: str | list[str] = "dense",
+        atom_strategy: str | list[str] = "fused",
         backend: str = "torch",
         path_weight_mode: str | None = None,
         radial_sharing: str = "reciprocal",

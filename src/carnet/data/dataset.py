@@ -486,11 +486,7 @@ class DatasetIP(BaseDataset):
             m_cut = m_cut**2
 
         return linear_fit_atomic_energy_magnetic(
-            atomic_numbers,
-            magmom_magnitudes,
-            energies,
-            degree,
-            m_cut,
+            atomic_numbers, magmom_magnitudes, energies, degree, m_cut
         )
 
     def get_std_residual_atomic_energy(self, fitted_energies: Tensor) -> Tensor:
@@ -874,8 +870,7 @@ def _get_root_mean_square_force(self) -> Tensor:
 
 
 def linear_fit_atomic_energy(
-    atomic_number: list[list[int]],
-    energy: list[float],
+    atomic_number: list[list[int]], energy: list[float]
 ) -> tuple[dict[int, float], Tensor]:
     """
     Perform a linear fit to get the atomic energy per element.
