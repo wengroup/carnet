@@ -49,14 +49,9 @@ def test_gpu_acceptance(backend, layers, strategy, mode, record_property):
     config = dict(_config(F=128, layers=layers), z2_sym_mode=mode)
     if mode == "parity":
         config["tp_path_polar_only"] = False
-    # Break crystal symmetry enough to resolve parity forces in float32.
+    # Near-equilibrium forces cancel enough to obscure FP32 equivalence.
     data = next(
-        iter(
-            DataLoader(
-                [_data(repeat=3, displacement=0.2 if mode == "parity" else 0.05)],
-                batch_size=1,
-            )
-        )
+        iter(DataLoader([_data(repeat=3, displacement=0.2)], batch_size=1))
     ).cuda()
     full = FullIP(**config).cuda()
     dense = CompactIP(**config, edge_strategy="dense", atom_strategy="dense").cuda()

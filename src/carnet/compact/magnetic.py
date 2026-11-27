@@ -84,8 +84,11 @@ class _TPMagmomEdge(nn.Module):
         tp_path_mode="lite",
         tp_path_polar_only=False,
         level=None,
+        indexed=False,
+        backend="torch",
     ):
         super().__init__()
+        self.indexed = indexed
         self.F = F
         self.tp = TensorProductWeighted3(
             F,
@@ -96,6 +99,8 @@ class _TPMagmomEdge(nn.Module):
             path_polar_only=tp_path_polar_only,
             l2_even=False,
             level=level,
+            strategy="fused" if indexed else "dense",
+            backend=backend if indexed else "torch",
         )
         self.n_paths = _paths(self.tp)
         self.radial_mlp = MLP(
@@ -105,9 +110,21 @@ class _TPMagmomEdge(nn.Module):
             out_activation=False,
         )
 
-    def forward(self, feats, harmonics, radial, j_idx):
+    def forward(self, feats, harmonics, radial, j_idx, i_idx):
         R = self.radial_mlp(radial).view(-1, self.n_paths, self.F)
-        return self.tp(feats, harmonics[j_idx], R[j_idx])
+        if self.indexed:
+            return self.tp.op.edge.indexed_product(
+                feats,
+                harmonics,
+                self.tp.prepare_weights(R),
+                i_idx,
+                len(radial),
+                y_rows=j_idx,
+                weight_rows=j_idx,
+            )
+        edge = self.tp(feats, harmonics[j_idx], R[j_idx])
+
+        return scatter(edge, i_idx, reduce="sum", dim=0, dim_size=len(radial))
 
 
 class AtomicMomentMagneticFirst(ExactBuffers):
@@ -129,6 +146,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         level=None,
         edge_strategy="dense",
         backend="torch",
+        indexed_sender_moment=False,
     ):
         super().__init__()
         if L1 != 0:
@@ -164,7 +182,9 @@ class AtomicMomentMagneticFirst(ExactBuffers):
             level=level,
         )
         L_pos_out = max(self.tp_pos.L3) if self.tp_pos.L3 else 0
-        self.tp_mag_edge = _TPMagmomEdge(L_in=L_pos_out, **common)
+        self.tp_mag_edge = _TPMagmomEdge(
+            L_in=L_pos_out, indexed=indexed_sender_moment, backend=backend, **common
+        )
         self.tp_mag_post = _TPMagmom(L_in=L3, **common)
         self.register_exact("inv_sqrt_num_average_neigh", 1.0 / num_average_neigh**0.5)
 
@@ -180,8 +200,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         i_idx, j_idx = edge_idx[0], edge_idx[1]
         R = self.pos_radial_mlp(radial_basis).view(-1, self._n_paths_pos, self.F)
         edge = self.tp_pos(atom_feats[:, 0:1][j_idx], harmonics, R)
-        edge = self.tp_mag_edge(edge, magmom_harmonics, magmom_radial, j_idx)
-        M = scatter(edge, i_idx, reduce="sum", dim=0, dim_size=atom_feats.shape[0])
+        M = self.tp_mag_edge(edge, magmom_harmonics, magmom_radial, j_idx, i_idx)
         M = M * self.inv_sqrt_num_average_neigh
         return self.tp_mag_post(M, magmom_harmonics, magmom_radial)
 

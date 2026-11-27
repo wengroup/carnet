@@ -142,7 +142,11 @@ def _force_loss(model, compact, system):
 def test_noncollinear_message_force_loss(edge_strategy):
     # The full-array oracle performs the original per-edge TP and receiver scatter.
     oracle, candidate = magnetic(
-        "time_reversal", strategies={"edge_strategy": edge_strategy}
+        "time_reversal",
+        strategies={
+            "edge_strategy": edge_strategy,
+            "indexed_sender_moment": edge_strategy == "fused",
+        },
     )
     pos, cell, idx, shifts = periodic(5, seed=2)
     _, _, moments, types = inputs("time_reversal", seed=2)
@@ -167,7 +171,12 @@ def test_noncollinear_gpu_force_loss(backend, monkeypatch):
     pytest.importorskip(backend)
     oracle, candidate = magnetic(
         "time_reversal",
-        strategies=dict(edge_strategy="fused", backend=backend, atom_strategy="dense"),
+        strategies=dict(
+            edge_strategy="fused",
+            backend=backend,
+            atom_strategy="dense",
+            indexed_sender_moment=True,
+        ),
     )
     pos, cell, idx, shifts = periodic(5, seed=2)
     _, _, moments, types = inputs("time_reversal", seed=2)
@@ -181,7 +190,8 @@ def test_noncollinear_gpu_force_loss(backend, monkeypatch):
 
     def tracked(op, out, tensors):
         value = contract(op, out, tensors)
-        if isinstance(op.slots["g"].rows, torch.Tensor):
+        # Only the first layer also indexes the sender's magnetic harmonics (y).
+        if all(isinstance(op.slots[key].rows, torch.Tensor) for key in ("g", "y")):
             indexed_slots.add(out)
         return value
 

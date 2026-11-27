@@ -399,6 +399,7 @@ class Layer(nn.Module):
         backend: str = "torch",
         path_weight_mode: str | None = None,
         radial_silu: str = "torch",
+        indexed_sender_moment: bool = False,
     ):
         super().__init__()
         if z2_sym_mode not in NZ:
@@ -454,7 +455,9 @@ class Layer(nn.Module):
         elif z2_sym_mode == "collinear":
             self.atomic_moment = AtomicMomentCollinear(**am, **magnetic)
         elif layer_index == 0:
-            self.atomic_moment = AtomicMomentMagneticFirst(**am, **magnetic)
+            self.atomic_moment = AtomicMomentMagneticFirst(
+                **am, **magnetic, indexed_sender_moment=indexed_sender_moment
+            )
         else:
             self.atomic_moment = AtomicMomentMagnetic(**am, **magnetic)
         self.linear_channel_atomic = _weight_module(
@@ -616,8 +619,11 @@ class Backbone(nn.Module):
         path_weight_mode: str | None = None,
         radial_sharing: str = "reciprocal",
         radial_silu: str = "torch",
+        indexed_sender_moment: bool = False,
     ):
         super().__init__()
+        if indexed_sender_moment and z2_sym_mode != "time_reversal":
+            raise ValueError("indexed_sender_moment requires time_reversal mode")
         if radial_sharing not in ("directed", "reciprocal"):
             raise ValueError("radial_sharing must be directed or reciprocal")
         self.radial_sharing = radial_sharing
@@ -711,6 +717,7 @@ class Backbone(nn.Module):
                     m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
                     path_weight_mode=path_weight_mode,
                     radial_silu=radial_silu,
+                    indexed_sender_moment=indexed_sender_moment,
                     edge_strategy=edge_strategies[i],
                     atom_strategy=atom_strategies[i],
                     backend=backend,
