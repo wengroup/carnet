@@ -112,6 +112,32 @@ def test_derivatives(mode):
         torch.testing.assert_close(y, x, rtol=1e-12, atol=1e-12)
 
 
+def _force_loss(model, compact, system):
+    pos, cell, idx, shifts, moments, types = system
+    positions = pos.clone().requires_grad_()
+    magmom = moments.clone().requires_grad_()
+    strain = torch.zeros_like(cell, requires_grad=True)
+    displacement = positions[idx[1]] + shifts @ cell - positions[idx[0]]
+    vectors = displacement @ (
+        torch.eye(3, dtype=cell.dtype, device=cell.device) + (strain + strain.T) / 2
+    )
+    if compact:
+        features = model(vectors, idx, types, return_all=True, magmom=magmom)
+    else:
+        features = model(
+            vectors, idx, types, idx.new_tensor([len(pos)]), magmom, return_all=True
+        )
+    # Identical time-even scalar readout for both backbone representations.
+    energy = features[-1][:, 0, :, 0].square().sum()
+    dp, dm, ds = torch.autograd.grad(
+        energy, (positions, magmom, strain), create_graph=True
+    )
+    params = dict(model.named_parameters())
+    grads = torch.autograd.grad(dp.square().mean(), params.values(), allow_unused=True)
+
+    return (energy, -dp, -dm, ds / cell.det()), dict(zip(params, grads))
+
+
 @pytest.mark.parametrize("edge_strategy", ["dense", "fused"])
 def test_noncollinear_message_force_loss(edge_strategy):
     # The full-array oracle performs the original per-edge TP and receiver scatter.
@@ -121,32 +147,9 @@ def test_noncollinear_message_force_loss(edge_strategy):
     pos, cell, idx, shifts = periodic(5, seed=2)
     _, _, moments, types = inputs("time_reversal", seed=2)
 
-    def evaluate(model, compact):
-        positions = pos.clone().requires_grad_()
-        magmom = moments.clone().requires_grad_()
-        strain = torch.zeros_like(cell, requires_grad=True)
-        displacement = positions[idx[1]] + shifts @ cell - positions[idx[0]]
-        vectors = displacement @ (torch.eye(3) + (strain + strain.T) / 2)
-        if compact:
-            features = model(vectors, idx, types, return_all=True, magmom=magmom)
-        else:
-            features = model(
-                vectors, idx, types, torch.tensor([len(pos)]), magmom, return_all=True
-            )
-        # Identical time-even scalar readout for both backbone representations.
-        energy = features[-1][:, 0, :, 0].square().sum()
-        dp, dm, ds = torch.autograd.grad(
-            energy, (positions, magmom, strain), create_graph=True
-        )
-        params = dict(model.named_parameters())
-        grads = torch.autograd.grad(
-            dp.square().mean(), params.values(), allow_unused=True
-        )
-
-        return (energy, -dp, -dm, ds / cell.det()), dict(zip(params, grads))
-
-    expected, expected_grads = evaluate(oracle, False)
-    actual, actual_grads = evaluate(candidate, True)
+    system = pos, cell, idx, shifts, moments, types
+    expected, expected_grads = _force_loss(oracle, False, system)
+    actual, actual_grads = _force_loss(candidate, True, system)
     for x, y in zip(actual, expected):
         torch.testing.assert_close(x, y, rtol=1e-11, atol=1e-12)
     assert actual_grads.keys() == expected_grads.keys()
@@ -154,6 +157,48 @@ def test_noncollinear_message_force_loss(edge_strategy):
         torch.testing.assert_close(
             actual_grads[name], expected_grad, rtol=1e-11, atol=1e-12, msg=name
         )
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+@pytest.mark.parametrize("backend", ["triton", "tilelang"])
+def test_noncollinear_gpu_force_loss(backend, monkeypatch):
+    from importlib import import_module
+
+    pytest.importorskip(backend)
+    oracle, candidate = magnetic(
+        "time_reversal",
+        strategies=dict(edge_strategy="fused", backend=backend, atom_strategy="dense"),
+    )
+    pos, cell, idx, shifts = periodic(5, seed=2)
+    _, _, moments, types = inputs("time_reversal", seed=2)
+    system = pos, cell, idx, shifts, moments, types
+    gpu_system = tuple(
+        t.cuda().float() if t.is_floating_point() else t.cuda() for t in system
+    )
+    kernels = import_module(f"natto.ops.{backend}")
+    contract = kernels.contract
+    indexed_slots = set()
+
+    def tracked(op, out, tensors):
+        value = contract(op, out, tensors)
+        if isinstance(op.slots["g"].rows, torch.Tensor):
+            indexed_slots.add(out)
+        return value
+
+    monkeypatch.setattr(kernels, "contract", tracked)
+    expected, ref_grads = _force_loss(oracle, False, system)
+    actual, grads = _force_loss(candidate.float().cuda(), True, gpu_system)
+    assert indexed_slots == {"g", "x", "y", "w"}
+    assert grads.keys() == ref_grads.keys()
+    for value, ref in zip(
+        (*actual, *grads.values()),
+        (*expected, *(ref_grads[name] for name in grads)),
+        strict=True,
+    ):
+        if ref is None:
+            assert value is None
+        else:
+            torch.testing.assert_close(value.cpu().double(), ref, rtol=1e-4, atol=1e-8)
 
 
 @pytest.mark.parametrize("mode", ["time_reversal", "collinear"])

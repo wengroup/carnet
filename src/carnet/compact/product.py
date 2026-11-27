@@ -14,9 +14,10 @@ the two are directly comparable.
 """
 
 import torch
-from natto.ops import AtomTP, MessageTP
+from natto.ops import AtomTP
 from torch import Tensor, nn
 
+from carnet.compact.message import SpatialMessage
 from carnet.module.linear import LinearCombination, LinearCombination2
 from carnet.module.rank_defaults import check_rank
 from carnet.module.utils import get_paths
@@ -212,7 +213,7 @@ class _EdgeTensorProduct(_TensorProductBase):
             self.kernels.append(None if single else LinearCombination(n, F))
             self._path_slices.append(slice(offset, offset + len(self.paths[l3])))
             offset += len(self.paths[l3])
-        self.op = MessageTP(
+        self.op = SpatialMessage(
             self._flat_paths(),
             L1,
             L2,
@@ -237,7 +238,7 @@ class _EdgeTensorProduct(_TensorProductBase):
         Returns:
             Shape (..., Nz', F, W3), with the output weights concatenated.
         """
-        return self.op.edges(x, y, self.prepare_weights(R))
+        return self.op.edge(x, y, self.prepare_weights(R))
 
     def message(
         self,

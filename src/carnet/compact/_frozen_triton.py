@@ -5,8 +5,7 @@ from functools import lru_cache
 import torch
 import triton
 import triton.language as tl
-from natto.ops.codegen import compile_source, emit, expressions
-from natto.ops.fused import INDEX, SLOTS
+from natto.ops.codegen import compile_source, emit
 from torch.autograd.function import once_differentiable
 
 
@@ -88,14 +87,8 @@ def factory(plan, out, inputs):
 
 def launch(slot, x, y, r, t, idx, pair, table, cutoff, g=None):
     atoms, f, _ = x.shape
-    width = table.sizes[INDEX[slot]]
-    inputs = tuple(s for s in SLOTS if s != slot)
-    plan = expressions(
-        table.component_indices,
-        "qabc".index(INDEX[slot]),
-        tuple("qabc".index(INDEX[s]) for s in inputs),
-        width,
-    )
+    plan, inputs = table.for_slot(slot)
+    width = len(plan)
     shapes = {"g": (atoms, f, width), "x": x.shape, "y": y.shape, "w": r.shape}
     result = x.new_zeros(shapes[slot])
     g = x if g is None else g
@@ -116,7 +109,7 @@ def launch(slot, x, y, r, t, idx, pair, table, cutoff, g=None):
         idx[0],
         idx[1],
         pair,
-        table.exact("coef", x),
+        table.coefficients,
         *x.stride(),
         *g.stride(),
         *y.stride(),

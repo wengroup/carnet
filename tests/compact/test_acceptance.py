@@ -33,17 +33,33 @@ from carnet.training.utils import load_model
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 @pytest.mark.parametrize("backend", ["triton", "tilelang"])
 @pytest.mark.parametrize(
-    "layers, strategy",
-    [(2, "fused"), (3, "fused"), (2, "fused_harmonic"), (2, "so2")],
+    "layers, strategy, mode",
+    [
+        (2, "fused", "none"),
+        (3, "fused", "none"),
+        (2, "fused_harmonic", "none"),
+        (2, "so2", "none"),
+        (2, "fused", "parity"),
+    ],
 )
-def test_gpu_acceptance(backend, layers, strategy, record_property):
+def test_gpu_acceptance(backend, layers, strategy, mode, record_property):
     pytest.importorskip(backend)
     torch.set_default_dtype(torch.float32)
     torch.manual_seed(17)
-    config = _config(F=128, layers=layers)
-    data = next(iter(DataLoader([_data(repeat=3)], batch_size=1))).cuda()
+    config = dict(_config(F=128, layers=layers), z2_sym_mode=mode)
+    if mode == "parity":
+        config["tp_path_polar_only"] = False
+    # Break crystal symmetry enough to resolve parity forces in float32.
+    data = next(
+        iter(
+            DataLoader(
+                [_data(repeat=3, displacement=0.2 if mode == "parity" else 0.05)],
+                batch_size=1,
+            )
+        )
+    ).cuda()
     full = FullIP(**config).cuda()
-    dense = CompactIP(**config).cuda()
+    dense = CompactIP(**config, edge_strategy="dense", atom_strategy="dense").cuda()
     fused = CompactIP(
         **config, edge_strategy=strategy, atom_strategy="fused", backend=backend
     ).cuda()
@@ -59,7 +75,7 @@ def test_gpu_acceptance(backend, layers, strategy, record_property):
         if isinstance(value, torch.Tensor) and value.is_floating_point():
             oracle_data[key] = value.double()
     oracle = _outputs(oracle_model, oracle_data)
-    dense64 = CompactIP(**config).cuda()
+    dense64 = CompactIP(**config, edge_strategy="dense", atom_strategy="dense").cuda()
     torch.set_default_dtype(torch.float32)
     dense64.load_state_dict(full.state_dict(), strict=True)
     exact = _outputs(dense64, oracle_data)
@@ -87,7 +103,11 @@ def test_gpu_acceptance(backend, layers, strategy, record_property):
                 metrics[name][property_name],
             )
     record_property("errors", json.dumps(metrics))
-    print(json.dumps(dict(backend=backend, layers=layers, atoms=216, errors=metrics)))
+    print(
+        json.dumps(
+            dict(backend=backend, layers=layers, mode=mode, atoms=216, errors=metrics)
+        )
+    )
 
 
 @pytest.mark.parametrize(
@@ -247,17 +267,17 @@ def _config(F=16, layers=2):
     )
 
 
-def _atoms(repeat):
+def _atoms(repeat, displacement=0.05):
     atoms = bulk("NaCl", "rocksalt", a=5.64, cubic=True).repeat((repeat,) * 3)
     atoms.positions += np.random.default_rng(0).normal(
-        scale=0.05, size=atoms.positions.shape
+        scale=displacement, size=atoms.positions.shape
     )
 
     return atoms
 
 
-def _data(repeat):
-    data = Config.from_ase(_atoms(repeat), r_cut=6.0)
+def _data(repeat, displacement=0.05):
+    data = Config.from_ase(_atoms(repeat, displacement), r_cut=6.0)
     data.atom_type = SpeciesMap([11, 17]).to_atom_type(data.atomic_number)
     # Synthetic labels solely exercise all training losses.
     data.y = dict(

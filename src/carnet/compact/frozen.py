@@ -183,7 +183,7 @@ class _FrozenMoment(nn.Module):
             x = atom_feats[:, 0]
             if rows is None:
                 rows = torch.arange(len(distances), device=x.device)
-            table = self.op.edge.plan.contraction_table(1, 1, x)
+            table = self.op.edge.generated_arithmetic(1, 1, x)
             out = Message.apply(
                 x,
                 harmonics,
