@@ -20,10 +20,11 @@ wraps the first two. Not covered: the LAMMPS ghost-atom exchange.
 from functools import cache
 
 import torch
-from natto.ops import GENERAL_STRATEGY, ExactBuffers, Harmonics, slice_sizes, width
+from natto.ops import GENERAL_STRATEGY, ExactBuffers, slice_sizes, width
 from torch import Tensor, nn
 
 from carnet.compact._silu import radial_activation
+from carnet.compact.harmonics import Harmonics
 from carnet.compact.magnetic import (
     AtomicMomentCollinear,
     AtomicMomentMagnetic,

@@ -2,9 +2,10 @@
 
 import pytest
 import torch
-from natto.ops import Harmonics, width
+from natto.ops import width
 
 import carnet.compact.product as compact
+from carnet.compact.harmonics import Harmonics
 from carnet.compact.operators import to_compact
 
 from .helpers import random_ict, scramble

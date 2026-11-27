@@ -1,7 +1,8 @@
 import pytest
 import torch
-from natto.ops import Harmonics, width
+from natto.ops import width
 
+from carnet.compact.harmonics import Harmonics
 from carnet.compact.operators import to_compact, to_full
 
 from .helpers import frobenius, random_ict
