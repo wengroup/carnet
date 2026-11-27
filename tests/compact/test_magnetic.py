@@ -165,21 +165,22 @@ def test_noncollinear_message_force_loss(edge_strategy):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 @pytest.mark.parametrize("backend", ["triton", "tilelang"])
-def test_noncollinear_gpu_force_loss(backend, monkeypatch):
+@pytest.mark.parametrize("mode", ["time_reversal", "collinear"])
+def test_magnetic_gpu_force_loss(backend, mode, monkeypatch):
     from importlib import import_module
 
     pytest.importorskip(backend)
     oracle, candidate = magnetic(
-        "time_reversal",
+        mode,
         strategies=dict(
             edge_strategy="fused",
             backend=backend,
             atom_strategy="dense",
-            indexed_sender_moment=True,
+            indexed_sender_moment=mode == "time_reversal",
         ),
     )
     pos, cell, idx, shifts = periodic(5, seed=2)
-    _, _, moments, types = inputs("time_reversal", seed=2)
+    _, _, moments, types = inputs(mode, seed=2)
     system = pos, cell, idx, shifts, moments, types
     gpu_system = tuple(
         t.cuda().float() if t.is_floating_point() else t.cuda() for t in system
@@ -188,10 +189,12 @@ def test_noncollinear_gpu_force_loss(backend, monkeypatch):
     contract = kernels.contract
     indexed_slots = set()
 
+    tracked_rows = ("g", "y") if mode == "time_reversal" else ("g", "x")
+
     def tracked(op, out, tensors):
         value = contract(op, out, tensors)
         # Only the first layer also indexes the sender's magnetic harmonics (y).
-        if all(isinstance(op.slots[key].rows, torch.Tensor) for key in ("g", "y")):
+        if all(isinstance(op.slots[key].rows, torch.Tensor) for key in tracked_rows):
             indexed_slots.add(out)
         return value
 

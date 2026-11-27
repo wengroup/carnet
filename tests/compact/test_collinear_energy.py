@@ -1,0 +1,140 @@
+"""Compact collinear energy and its physical derivatives against full storage."""
+
+import pytest
+import torch
+
+from carnet.compact.model import InteratomicPotential
+from carnet.model.ip import InteratomicPotentialCollinear
+
+from .helpers import periodic, scramble
+
+
+@pytest.mark.parametrize("backend", ["dense", "triton", "tilelang"])
+def test_collinear_energy_and_force_loss(backend):
+    gpu = backend != "dense"
+    if gpu:
+        if not torch.cuda.is_available():
+            pytest.skip("needs CUDA")
+        pytest.importorskip(backend)
+
+    config = dict(
+        F=4,
+        feature_max_L=2,
+        polyadics_max_L=2,
+        atomic_numbers=[1, 6, 8],
+        num_layers=2,
+        num_average_neigh=5.0,
+        r_cut=4.0,
+        magnetic_basis_weight_mode="species_scale",
+        m_cut=torch.linspace(3.0, 5.0, 9),
+        magmom_scale=torch.linspace(1.0, 2.0, 9),
+        atomic_energy_shift={1: [0.3, 0.2], 6: [0.1, -0.4], 8: [0.2, 0.1]},
+        atomic_energy_shift_basis_degree=1,
+        num_prediction_heads=2,
+        use_zbl=True,
+    )
+    full = InteratomicPotentialCollinear(**config)
+    compact = InteratomicPotential(
+        **config,
+        z2_sym_mode="collinear",
+        edge_strategy="fused" if gpu else "dense",
+        backend=backend if gpu else "torch",
+    )
+    scramble(full, scale=0.3)
+    if gpu:
+        # Use identical FP32-representable learned weights for the FP64 oracle.
+        with torch.no_grad():
+            for param in full.parameters():
+                param.copy_(param.float())
+        compact.float().cuda()
+    compact.load_state_dict(full.state_dict(), strict=True)
+
+    pos, cell, idx, shifts = periodic(5, seed=2)
+    moments = torch.tensor([-1.3, 0.0, 0.7, -0.4, 1.1])
+    types = torch.tensor([0, 1, 2, 0, 1])
+
+    def evaluate(model):
+        like = next(model.parameters())
+        p = pos.to(like).detach().requires_grad_()
+        m = moments.to(like).detach().requires_grad_()
+        strain = p.new_zeros(3, 3, requires_grad=True)
+        edges = idx.to(p.device)
+        vectors = p[edges[1]] + shifts.to(like) @ cell.to(like) - p[edges[0]]
+        vectors = vectors @ (
+            torch.eye(3, device=p.device, dtype=p.dtype) + (strain + strain.T) / 2
+        )
+        energy, atomic = model(
+            vectors,
+            edges,
+            types.to(p.device),
+            edges.new_tensor([len(p)]),
+            magmom=m,
+            prediction_head=1,
+        )
+        dp, dm, ds = torch.autograd.grad(
+            energy.sum(), (p, m, strain), create_graph=True
+        )
+        params = dict(model.named_parameters())
+        grads = torch.autograd.grad(
+            dp.square().mean() + dm.square().mean(), params.values(), allow_unused=True
+        )
+
+        return dict(
+            energy=energy,
+            atomic=atomic,
+            forces=-dp,
+            magnetic_forces=-dm,
+            stress=ds / cell.det().to(like),
+            **dict(zip(params, grads, strict=True)),
+        )
+
+    expected, actual = evaluate(full), evaluate(compact)
+    assert actual.keys() == expected.keys()
+    for key, ref in expected.items():
+        if ref is None:
+            assert actual[key] is None
+        else:
+            torch.testing.assert_close(
+                actual[key].detach().cpu().double(),
+                ref.detach(),
+                atol=2e-6 if gpu else 1e-11,
+                rtol=1e-4 if gpu else 1e-10,
+                msg=lambda msg: f"{key}: {msg}",
+            )
+
+
+@pytest.mark.parametrize("compact", [False, True], ids=["full", "compact"])
+def test_zero_moment_one_body_curvature(compact):
+    config = dict(
+        F=2,
+        feature_max_L=1,
+        polyadics_max_L=1,
+        atomic_numbers=[1],
+        num_layers=1,
+        num_average_neigh=1.0,
+        r_cut=4.0,
+        m_cut=torch.tensor(2.0),
+        atomic_energy_shift={1: [0.0, 1.0]},
+        atomic_energy_shift_basis_degree=1,
+    )
+    model = (
+        InteratomicPotential(**config, z2_sym_mode="collinear")
+        if compact
+        else InteratomicPotentialCollinear(**config)
+    )
+    # Isolate the fixed one-body shift from the learned energy.
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.zero_()
+    moment = torch.zeros(2, requires_grad=True)
+    energy, _ = model(
+        torch.tensor([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]]),
+        torch.tensor([[0, 1], [1, 0]]),
+        torch.tensor([0, 0]),
+        torch.tensor([2]),
+        magmom=moment,
+    )
+    (slope,) = torch.autograd.grad(energy.sum(), moment, create_graph=True)
+    (curvature,) = torch.autograd.grad(slope[0], moment)
+    # For T1(m² / 2²), the diagonal curvature is 1/2, with no cross-atom term.
+    torch.testing.assert_close(curvature, moment.new_tensor([0.5, 0.0]))

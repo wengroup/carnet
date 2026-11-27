@@ -223,7 +223,8 @@ class OneBodyMagneticEnergy(nn.Module):
     def forward(self, magmom_magnitude: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
-            magmom_magnitude: Per-atom magnetic moment magnitude ||m_i||. Shape (n_atoms,).
+            magmom_magnitude: Moment magnitude, or signed collinear moment for the squared basis.
+                Shape (n_atoms,).
             atom_type: Compact type of each atom. Shape (n_atoms,). Also selects
                 the per-species cutoff when ``m_cut`` is a per-species tensor.
 

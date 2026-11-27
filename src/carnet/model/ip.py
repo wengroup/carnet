@@ -621,7 +621,7 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
             num_atoms,
             batch,
             prediction_head,
-            magmom_magnitude=magmom.abs(),
+            magmom_magnitude=magmom,
         )
 
         if self.zbl is not None:

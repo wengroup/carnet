@@ -14,7 +14,7 @@ comparison tests use.
 
 All four ``z2_sym_mode`` values are covered at backbone level: ``none``,
 ``parity``, ``time_reversal`` and ``collinear``; the interatomic potential
-wraps the first two. Not covered: the LAMMPS ghost-atom exchange.
+wraps the nonmagnetic, parity and collinear modes. Not covered: the LAMMPS ghost-atom exchange.
 """
 
 from functools import cache
@@ -813,6 +813,10 @@ class Backbone(nn.Module):
 class InteratomicPotential(PredictionHeadsMixin, nn.Module):
     """Energy model on the compact backbone.
 
+    For collinear energies set `z2_sym_mode="collinear"` and pass signed scalar
+    moments via the `magmom` keyword. Magnetic cutoff, moment scale, and the
+    squared-moment one-body shift follow the full-storage collinear potential.
+
     Arguments are those of :class:`carnet.model.ip.InteratomicPotential`, and
     ``edge_strategy``, ``atom_strategy`` and ``backend`` of :class:`Backbone`.
     With ``radial_sharing="reciprocal"`` (default), pass a graph's
@@ -838,7 +842,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         radial_basis_type: str = "chebyshev",
         radial_mlp_hidden_layers: list[int] | int = 2,
         tp_path_mode: str = "full",
-        tp_path_polar_only: bool = False,
+        tp_path_polar_only: bool | None = None,
         level: int = None,
         use_linear_channel_input: bool = False,
         use_linear_channel_hyper: bool = False,
@@ -861,12 +865,27 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         radial_sharing: str = "reciprocal",
         radial_silu: str = "torch",
         num_prediction_heads: int = 1,
+        *,
+        m_cut: Tensor | None = None,
+        magmom_scale: Tensor | None = None,
+        m_radial_basis_degree: int = 2,
+        m_radial_mlp_hidden_layers: list[int] | int = 2,
+        magnetic_basis_weight_mode: str = "species_none",
+        atomic_energy_shift_basis_degree: int = 0,
     ):
         super().__init__()
         self.species_map = SpeciesMap(atomic_numbers)
         num_atom_types = len(atomic_numbers)
         atomic_energy_scale = self.species_map.compact_table(atomic_energy_scale)
         atomic_energy_shift = self.species_map.compact_table(atomic_energy_shift)
+        if z2_sym_mode not in ("none", "parity", "collinear"):
+            raise ValueError(f"Unsupported compact energy model mode: {z2_sym_mode!r}")
+        collinear = z2_sym_mode == "collinear"
+        if collinear:
+            m_cut = self.species_map.compact_table(
+                as_cutoff_tensor(4.0 if m_cut is None else m_cut, "m_cut")
+            )
+            magmom_scale = self.species_map.compact_table(magmom_scale)
         self.backbone = Backbone(
             F=F,
             feature_max_L=feature_max_L,
@@ -883,9 +902,16 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             radial_basis_type=radial_basis_type,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
             tp_path_mode=tp_path_mode,
-            tp_path_polar_only=tp_path_polar_only,
+            tp_path_polar_only=collinear
+            if tp_path_polar_only is None
+            else tp_path_polar_only,
             level=level,
             z2_sym_mode=z2_sym_mode,
+            m_cut=m_cut,
+            magmom_scale=magmom_scale,
+            m_radial_basis_degree=m_radial_basis_degree,
+            m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+            magnetic_basis_weight_mode=magnetic_basis_weight_mode,
             use_linear_channel_input=use_linear_channel_input,
             use_linear_channel_hyper=use_linear_channel_hyper,
             use_linear_channel_residual=use_linear_channel_residual,
@@ -908,6 +934,10 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             atomic_shift=atomic_energy_shift,
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
+            atomic_energy_shift_mode="magnetic" if collinear else None,
+            m_cut=m_cut,
+            m_one_body_degree=atomic_energy_shift_basis_degree,
+            m_one_body_squared=collinear,
         )
         self._initialize_prediction_heads(num_prediction_heads)
         if use_zbl:
@@ -924,6 +954,8 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         batch: Tensor = None,
         reciprocal: ReciprocalEdges | None = None,
         prediction_head: Tensor | int | None = None,
+        *,
+        magmom: Tensor | None = None,
     ) -> tuple[Tensor, Tensor]:
         """Compute energies using the selected readout for each structure.
 
@@ -934,12 +966,20 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             num_atoms: Atom counts, shape (n_configs,).
             batch: Structure index per atom, inferred from counts if omitted.
             reciprocal: Optional reverse-edge map for shared radial evaluation.
+            magmom: Signed moments, shape (n_atoms,), required in collinear mode.
             prediction_head: One head index per structure, or a scalar selecting
                 the same head for all structures. ``None`` selects head 0.
 
         Returns:
             Energy per configuration (n_configs,) and per atom (n_atoms,).
         """
+        if self.backbone.z2_sym_mode == "collinear":
+            if magmom is None or magmom.shape != atom_type.shape:
+                raise ValueError(
+                    "Collinear energy requires one signed scalar moment per atom"
+                )
+        elif magmom is not None:
+            raise ValueError("magmom requires a collinear energy model")
         feats = self.backbone(
             edge_vector,
             edge_idx,
@@ -947,9 +987,15 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             return_all=True,
             scalar_only=True,
             reciprocal=reciprocal,
+            magmom=magmom,
         )
         energy, e_atom = self._apply_prediction_head(
-            feats, atom_type, num_atoms, batch, prediction_head
+            feats,
+            atom_type,
+            num_atoms,
+            batch,
+            prediction_head,
+            magmom_magnitude=magmom,
         )
         if self.zbl is not None:
             zbl_conf, zbl_atom = self.zbl.get_energy(
