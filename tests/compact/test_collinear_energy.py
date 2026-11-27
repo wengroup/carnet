@@ -1,16 +1,18 @@
-"""Compact collinear energy and its physical derivatives against full storage."""
+"""Compact magnetic energy and its physical derivatives against full storage."""
 
 import pytest
 import torch
 
 from carnet.compact.model import InteratomicPotential
-from carnet.model.ip import InteratomicPotentialCollinear
+from carnet.model.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
 
 from .helpers import periodic, scramble
+from .test_magnetic import squared_radial_input
 
 
 @pytest.mark.parametrize("backend", ["dense", "triton", "tilelang"])
-def test_collinear_energy_and_force_loss(backend):
+@pytest.mark.parametrize("case", ["collinear", "vector_constant", "vector_squared"])
+def test_magnetic_energy_and_force_loss(backend, case):
     gpu = backend != "dense"
     if gpu:
         if not torch.cuda.is_available():
@@ -33,10 +35,26 @@ def test_collinear_energy_and_force_loss(backend):
         num_prediction_heads=2,
         use_zbl=True,
     )
-    full = InteratomicPotentialCollinear(**config)
+    vector = case != "collinear"
+    if vector:
+        config.pop("magnetic_basis_weight_mode")
+        config.update(
+            magmom_polyadics_mode="by_species",
+            m_radial_basis_degree=0 if case == "vector_constant" else 2,
+        )
+        full = InteratomicPotentialMagnetic(**config)
+        if case == "vector_squared":
+            # Match only the backbone radial convention. Keep the physical shift
+            # and its cutoff identical in the two potential readouts.
+            basis = full.backbone.magmom_radial_module
+            basis.r_max = basis.r_max.square()
+            squared_radial_input(full.backbone)
+    else:
+        full = InteratomicPotentialCollinear(**config)
     compact = InteratomicPotential(
         **config,
-        z2_sym_mode="collinear",
+        z2_sym_mode="time_reversal" if vector else "collinear",
+        indexed_sender_moment=vector and gpu,
         edge_strategy="fused" if gpu else "dense",
         backend=backend if gpu else "torch",
     )
@@ -51,6 +69,8 @@ def test_collinear_energy_and_force_loss(backend):
 
     pos, cell, idx, shifts = periodic(5, seed=2)
     moments = torch.tensor([-1.3, 0.0, 0.7, -0.4, 1.1])
+    if vector:
+        moments = torch.randn(5, 3, generator=torch.Generator().manual_seed(9))
     types = torch.tensor([0, 1, 2, 0, 1])
 
     def evaluate(model):
@@ -138,3 +158,42 @@ def test_zero_moment_one_body_curvature(compact):
     (curvature,) = torch.autograd.grad(slope[0], moment)
     # For T1(m² / 2²), the diagonal curvature is 1/2, with no cross-atom term.
     torch.testing.assert_close(curvature, moment.new_tensor([0.5, 0.0]))
+
+
+def test_vector_zero_moment_one_body_cusp():
+    model = InteratomicPotential(
+        F=2,
+        feature_max_L=1,
+        polyadics_max_L=1,
+        atomic_numbers=[1],
+        num_layers=1,
+        num_average_neigh=1.0,
+        r_cut=4.0,
+        z2_sym_mode="time_reversal",
+        m_cut=torch.tensor(2.0),
+        magmom_scale=torch.tensor(1.0),
+        atomic_energy_shift={1: [0.0, 1.0]},
+        atomic_energy_shift_basis_degree=1,
+    )
+    with torch.no_grad():
+        for parameter in model.parameters():
+            parameter.zero_()
+
+    def energy(x):
+        m = torch.zeros(2, 3)
+        m[0, 0] = x
+        return model(
+            torch.tensor([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]]),
+            torch.tensor([[0, 1], [1, 0]]),
+            torch.tensor([0, 0]),
+            torch.tensor([2]),
+            magmom=m,
+        )[0].sum()
+
+    x = torch.tensor(0.0, requires_grad=True)
+    e = energy(x)
+    h = 1e-5
+    # E(x)=|x|/2: autograd's zero gradient at the cusp is a convention.
+    torch.testing.assert_close(torch.autograd.grad(e, x)[0], x.new_tensor(0.0))
+    torch.testing.assert_close((energy(h) - e) / h, x.new_tensor(0.5))
+    torch.testing.assert_close((e - energy(-h)) / h, x.new_tensor(-0.5))

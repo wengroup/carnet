@@ -14,7 +14,7 @@ comparison tests use.
 
 All four ``z2_sym_mode`` values are covered at backbone level: ``none``,
 ``parity``, ``time_reversal`` and ``collinear``; the interatomic potential
-wraps the nonmagnetic, parity and collinear modes. Not covered: the LAMMPS ghost-atom exchange.
+wraps all four modes. Not covered: the LAMMPS ghost-atom exchange.
 """
 
 from functools import cache
@@ -817,6 +817,10 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
     moments via the `magmom` keyword. Magnetic cutoff, moment scale, and the
     squared-moment one-body shift follow the full-storage collinear potential.
 
+    For vector moments use ``z2_sym_mode="time_reversal"`` with ``magmom_scale``.
+    The backbone expands squared moment lengths; the fitted one-body energy
+    uses moment lengths as in the full-storage vector potential.
+
     Arguments are those of :class:`carnet.model.ip.InteratomicPotential`, and
     ``edge_strategy``, ``atom_strategy`` and ``backend`` of :class:`Backbone`.
     With ``radial_sharing="reciprocal"`` (default), pass a graph's
@@ -868,8 +872,10 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         *,
         m_cut: Tensor | None = None,
         magmom_scale: Tensor | None = None,
-        m_radial_basis_degree: int = 2,
+        m_radial_basis_degree: int | None = None,
         m_radial_mlp_hidden_layers: list[int] | int = 2,
+        magmom_polyadics_mode: str = "by_dataset",
+        indexed_sender_moment: bool = False,
         magnetic_basis_weight_mode: str = "species_none",
         atomic_energy_shift_basis_degree: int = 0,
     ):
@@ -878,10 +884,11 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         num_atom_types = len(atomic_numbers)
         atomic_energy_scale = self.species_map.compact_table(atomic_energy_scale)
         atomic_energy_shift = self.species_map.compact_table(atomic_energy_shift)
-        if z2_sym_mode not in ("none", "parity", "collinear"):
+        if z2_sym_mode not in NZ:
             raise ValueError(f"Unsupported compact energy model mode: {z2_sym_mode!r}")
         collinear = z2_sym_mode == "collinear"
-        if collinear:
+        magnetic = collinear or z2_sym_mode == "time_reversal"
+        if magnetic:
             m_cut = self.species_map.compact_table(
                 as_cutoff_tensor(4.0 if m_cut is None else m_cut, "m_cut")
             )
@@ -902,7 +909,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             radial_basis_type=radial_basis_type,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
             tp_path_mode=tp_path_mode,
-            tp_path_polar_only=collinear
+            tp_path_polar_only=magnetic
             if tp_path_polar_only is None
             else tp_path_polar_only,
             level=level,
@@ -911,6 +918,8 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             magmom_scale=magmom_scale,
             m_radial_basis_degree=m_radial_basis_degree,
             m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+            magmom_polyadics_mode=magmom_polyadics_mode,
+            indexed_sender_moment=indexed_sender_moment,
             magnetic_basis_weight_mode=magnetic_basis_weight_mode,
             use_linear_channel_input=use_linear_channel_input,
             use_linear_channel_hyper=use_linear_channel_hyper,
@@ -934,7 +943,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             atomic_shift=atomic_energy_shift,
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
-            atomic_energy_shift_mode="magnetic" if collinear else None,
+            atomic_energy_shift_mode="magnetic" if magnetic else None,
             m_cut=m_cut,
             m_one_body_degree=atomic_energy_shift_basis_degree,
             m_one_body_squared=collinear,
@@ -966,7 +975,8 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             num_atoms: Atom counts, shape (n_configs,).
             batch: Structure index per atom, inferred from counts if omitted.
             reciprocal: Optional reverse-edge map for shared radial evaluation.
-            magmom: Signed moments, shape (n_atoms,), required in collinear mode.
+            magmom: Signed scalars (n_atoms,) for collinear mode or vectors
+                (n_atoms, 3) for time reversal.
             prediction_head: One head index per structure, or a scalar selecting
                 the same head for all structures. ``None`` selects head 0.
 
@@ -978,8 +988,13 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
                 raise ValueError(
                     "Collinear energy requires one signed scalar moment per atom"
                 )
+        elif self.backbone.z2_sym_mode == "time_reversal":
+            if magmom is None or magmom.shape != (atom_type.numel(), 3):
+                raise ValueError(
+                    "Vector magnetic energy requires one 3-vector per atom"
+                )
         elif magmom is not None:
-            raise ValueError("magmom requires a collinear energy model")
+            raise ValueError("magmom requires a magnetic energy model")
         feats = self.backbone(
             edge_vector,
             edge_idx,
@@ -995,7 +1010,9 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             num_atoms,
             batch,
             prediction_head,
-            magmom_magnitude=magmom,
+            magmom_magnitude=magmom.norm(dim=-1)
+            if self.backbone.z2_sym_mode == "time_reversal"
+            else magmom,
         )
         if self.zbl is not None:
             zbl_conf, zbl_atom = self.zbl.get_energy(
