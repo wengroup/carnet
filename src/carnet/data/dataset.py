@@ -296,7 +296,7 @@ class DatasetIP(BaseDataset):
         collinear: bool = False,
         column_names: Mapping[str, str] | None = None,
         save_processed: bool = False,
-        reciprocal: bool = True,
+        reciprocal: bool | None = True,
         species_map: SpeciesMap | None = None,
     ):
         """
@@ -307,11 +307,12 @@ class DatasetIP(BaseDataset):
                 system (where all moments are aligned along one axis) and you want
                 to train with :class:`~carnet.model.ip.InteratomicPotentialCollinear`.
             species_map: Attach model-specific compact types after loading the graphs.
-            reciprocal: Prepare one reciprocal edge map per structure for batching.
+            reciprocal: True requires reciprocal maps and False disables them.
+                None builds maps for JSON and uses any maps saved in processed data.
             For all other args, see :class:`BaseDataset`.
         """
         self.collinear = collinear
-        if reciprocal and Path(filename).suffix.lower() == ".json":
+        if reciprocal is not False and Path(filename).suffix.lower() == ".json":
             pre_transform = (
                 add_reciprocal_indices
                 if pre_transform is None
@@ -336,7 +337,7 @@ class DatasetIP(BaseDataset):
             raise ValueError(
                 "Missing reciprocal indices. Regenerate the processed dataset from JSON."
             )
-        if not reciprocal and "reciprocal_index" in self._data:
+        if reciprocal is False and "reciprocal_index" in self._data:
             for key in ("reciprocal_index", "radial_row"):
                 del self._data[key]
                 if self.slices is not None:

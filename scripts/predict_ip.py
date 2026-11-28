@@ -5,11 +5,10 @@ import pandas as pd
 import torch
 import tqdm
 from torch import Tensor
-from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.model.ip import InteratomicPotentialMagnetic
 from carnet.training.pl_ip import InteratomicPotentialLitModule
-from carnet.training.run import get_dataset
+from carnet.training.run import build_dataloader, get_dataset
 from carnet.training.utils import load_model
 
 
@@ -21,6 +20,7 @@ def get_dataloader(
     collinear: bool = False,
     column_names: dict | None = None,
     magnetic: bool = True,
+    reciprocal: bool = False,
 ):
     """
     Get the dataset and loader for prediction.
@@ -35,13 +35,11 @@ def get_dataloader(
         column_names=column_names,
         r_cut=r_cut,
         atomic_number=atomic_number,
-        reciprocal=False,
+        reciprocal=None if reciprocal else False,
         collinear=collinear,
     )
 
-    loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
-
-    return loader
+    return build_dataloader(dataset, batch_size=batch_size)
 
 
 def predict(
@@ -75,6 +73,14 @@ def predict(
     previous_dtype = torch.get_default_dtype()
     try:
         torch.set_default_dtype(dtype)
+        model = load_model(
+            InteratomicPotentialLitModule,
+            model_class,
+            checkpoint,
+            map_location,
+        )
+
+        backbone = model.model.backbone
         loader = get_dataloader(
             filename=filename,
             atomic_number=data_config["atomic_number"],
@@ -82,14 +88,11 @@ def predict(
             batch_size=batch_size,
             column_names=data_config.get("column_names"),
             magnetic="magmom" in data_config.get("target_names", ()),
+            reciprocal=(
+                getattr(backbone, "radial_sharing", None) == "reciprocal"
+                and backbone.z2_sym_mode in ("none", "parity")
+            ),
             collinear=data_config.get("collinear", False),
-        )
-
-        model = load_model(
-            InteratomicPotentialLitModule,
-            model_class,
-            checkpoint,
-            map_location,
         )
 
         model.need_stress = False

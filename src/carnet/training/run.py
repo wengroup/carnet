@@ -28,7 +28,7 @@ def get_dataset(
     collinear: bool = False,
     column_names: dict[str, str] | None = None,
     save_processed: bool = False,
-    reciprocal: bool = True,
+    reciprocal: bool | None = True,
 ):
     dataset = DatasetIP(
         filename=filename,
