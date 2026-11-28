@@ -5,14 +5,9 @@ from pprint import pprint
 import lightning as L
 import torch
 
-from carnet.model.ip import (
-    InteratomicPotentialMagnetic,
-)
-
-# from carnet.training.config_ip import process_config, resolve_model_config
-# from carnet.training.config_ip_collinear import process_config, resolve_model_config
+from carnet.model.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
+from carnet.training import config_ip, config_ip_collinear, config_ip_magnetic
 from carnet.training.config import read_config
-from carnet.training.config_ip_magnetic import process_config, resolve_model_config
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.run import get_dataloaders, get_model, run_phase
 from carnet.training.utils import load_model
@@ -27,14 +22,23 @@ def main(config: dict, model_class):
     torch.set_default_dtype(getattr(torch, dtype))
 
     # Preprocess config
-    config = process_config(config)
+    mode = config["model"].get("z2_sym_mode")
+    if issubclass(model_class, InteratomicPotentialCollinear) or mode == "collinear":
+        resolver = config_ip_collinear
+    elif (
+        issubclass(model_class, InteratomicPotentialMagnetic) or mode == "time_reversal"
+    ):
+        resolver = config_ip_magnetic
+    else:
+        resolver = config_ip
+    config = resolver.process_config(config)
 
     # Load data
     with timer("data loading"):
         train_loader, val_loader, test_loader = get_dataloaders(**config["data"])
 
     # Update model config
-    config = resolve_model_config(config, train_loader.dataset)
+    config = resolver.resolve_model_config(config, train_loader.dataset)
 
     # Get model
     restore_checkpoint = config.pop("restore_checkpoint", None)
@@ -67,7 +71,7 @@ def main(config: dict, model_class):
         )
 
     # Train, then test/validate the best model
-    run_phase(
+    return run_phase(
         model,
         train_loader,
         val_loader,

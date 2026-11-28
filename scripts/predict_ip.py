@@ -14,7 +14,13 @@ from carnet.training.utils import load_model
 
 
 def get_dataloader(
-    filename: Path, atomic_number: list[int], r_cut: float, batch_size: int
+    filename: Path,
+    atomic_number: list[int],
+    r_cut: float,
+    batch_size: int,
+    collinear: bool = False,
+    column_names: dict | None = None,
+    magnetic: bool = True,
 ):
     """
     Get the dataset and loader for prediction.
@@ -25,10 +31,12 @@ def get_dataloader(
 
     dataset = get_dataset(
         filename=filename,
-        target_names=["energy", "magmom"],
+        target_names=["energy", "magmom"] if magnetic else ["energy"],
+        column_names=column_names,
         r_cut=r_cut,
         atomic_number=atomic_number,
         reciprocal=False,
+        collinear=collinear,
     )
 
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
@@ -42,6 +50,7 @@ def predict(
     map_location: str = "cpu",
     batch_size: int = 20,
     prediction_head: int = 0,
+    model_class=InteratomicPotentialMagnetic,
 ) -> Tensor:
     """
     Predict energy.
@@ -51,6 +60,7 @@ def predict(
         checkpoint: Path to the checkpoint file.
         map_location: Device to load the model on and run the predictions.
         batch_size: Number of structures per prediction batch.
+        model_class: Potential class used to train the checkpoint.
         prediction_head: Prediction head to use. Head 0 is the default target.
 
     Returns:
@@ -60,35 +70,45 @@ def predict(
     d = torch.load(checkpoint, map_location=map_location, weights_only=True)
     data_config = d["hyper_parameters"]["other_hparams"]["data"]
 
-    loader = get_dataloader(
-        filename=filename,
-        atomic_number=data_config["atomic_number"],
-        r_cut=data_config["r_cut"],
-        batch_size=batch_size,
-    )
-
-    model = load_model(
-        InteratomicPotentialLitModule,
-        InteratomicPotentialMagnetic,
-        checkpoint,
-        map_location,
-    )
-
-    model.need_stress = False
-
-    energy = []
-    for batch in tqdm.tqdm(loader):
-        batch.pos.requires_grad_(False)
-        batch.prediction_head = torch.full(
-            (batch.num_graphs,), prediction_head, dtype=torch.long
+    dtype = d["state_dict"]["model.backbone.atom_embedding.weight"].dtype
+    del d
+    previous_dtype = torch.get_default_dtype()
+    try:
+        torch.set_default_dtype(dtype)
+        loader = get_dataloader(
+            filename=filename,
+            atomic_number=data_config["atomic_number"],
+            r_cut=data_config["r_cut"],
+            batch_size=batch_size,
+            column_names=data_config.get("column_names"),
+            magnetic="magmom" in data_config.get("target_names", ()),
+            collinear=data_config.get("collinear", False),
         )
 
-        batch = batch.to(model.device)
-        e_pred, _, _, _ = model.forward_ema(batch)
+        model = load_model(
+            InteratomicPotentialLitModule,
+            model_class,
+            checkpoint,
+            map_location,
+        )
 
-        energy.append(e_pred.detach())
+        model.need_stress = False
 
-    return torch.cat(energy)
+        energy = []
+        for batch in tqdm.tqdm(loader):
+            batch.pos.requires_grad_(False)
+            batch.prediction_head = torch.full(
+                (batch.num_graphs,), prediction_head, dtype=torch.long
+            )
+
+            batch = batch.to(model.device)
+            e_pred, _, _, _ = model.forward_ema(batch)
+
+            energy.append(e_pred.detach())
+
+        return torch.cat(energy)
+    finally:
+        torch.set_default_dtype(previous_dtype)
 
 
 def get_references(filename: Path) -> tuple[Tensor, Tensor]:
