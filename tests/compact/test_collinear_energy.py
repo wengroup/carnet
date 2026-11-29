@@ -58,6 +58,7 @@ def test_magnetic_energy_and_force_loss(backend, case):
         indexed_sender_moment=vector and gpu,
         edge_strategy="fused" if gpu else backend,
         backend=backend if gpu else "torch",
+        path_weight_mode="folded" if backend != "so2" else "original",
     )
     scramble(full, scale=0.3)
     if gpu:

@@ -181,12 +181,12 @@ class AtomicMoment(ExactBuffers):
             self.backend, radial_basis.device
         )
         if mode == "original":
-            R = self.radial_mlp(radial_basis).reshape(
+            radial = self.radial_mlp(radial_basis).reshape(
                 len(radial_basis), self.num_paths, self.F
             )
-            W = self.tp.prepare_weights(R)
+            W = self.tp.prepare_weights(radial)
         else:
-            W = self._edge_weights(radial_basis, mode)
+            W = self.tp.spatial_weights(self.radial_mlp, radial_basis, mode)
 
         if reciprocal is not None and self.backend == "tilelang":
             M = reciprocal.two_pass_message(
@@ -206,20 +206,6 @@ class AtomicMoment(ExactBuffers):
             M = self.tp.op(atom_feats, harmonics, W, edge_idx[1], edge_idx[0], n)
 
         return M * self.inv_sqrt_num_average_neigh
-
-    def _edge_weights(self, radial_basis: Tensor, mode: str) -> Tensor:
-        layers = self.radial_mlp.layers
-        projection = layers[-1]
-        factors = self.tp.packed_path_weights(projection.weight).flatten()
-        if mode == "packed":
-            weights = self.radial_mlp(radial_basis) * factors
-        else:
-            hidden = radial_basis
-            for i in range(len(layers) - 1):
-                hidden = layers[i](hidden)
-            weights = nn.functional.linear(hidden, projection.weight * factors[:, None])
-
-        return weights.reshape(radial_basis.shape[0], 1, self.num_paths, self.F)
 
 
 class HyperMoment(nn.Module):
@@ -406,10 +392,8 @@ class Layer(nn.Module):
             raise ValueError(
                 f"z2_sym_mode must be one of {list(NZ)}; got {z2_sym_mode!r}"
             )
-        if z2_sym_mode != "none" and path_weight_mode not in (None, "original"):
-            raise ValueError(
-                "Packed and folded path weights require nonmagnetic single-sector features"
-            )
+        if z2_sym_mode == "parity" and path_weight_mode not in (None, "original"):
+            raise ValueError("Parity mode supports only 'original' path weights")
         if z2_sym_mode != "none" and radial_silu != "torch":
             raise ValueError(
                 "GPU radial SiLU requires nonmagnetic single-sector features"
@@ -445,6 +429,7 @@ class Layer(nn.Module):
             backend=backend,
         )
         magnetic = dict(
+            path_weight_mode=path_weight_mode,
             m_radial_output_dim=m_radial_output_dim,
             m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
         )

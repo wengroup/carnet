@@ -146,12 +146,16 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         level=None,
         edge_strategy="dense",
         backend="torch",
+        path_weight_mode=None,
         indexed_sender_moment=False,
     ):
         super().__init__()
         if L1 != 0:
             raise ValueError(f"the first magnetic layer needs L1 = 0, got {L1}")
         self.F = F
+        self.path_weight_mode = (
+            "original" if path_weight_mode is None else path_weight_mode
+        )
         self.tp_pos = TensorProductWeighted1(
             F,
             0,
@@ -199,26 +203,28 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         reciprocal=None,
     ):
         i_idx, j_idx = edge_idx[0], edge_idx[1]
-        R = self.pos_radial_mlp(radial_basis).view(-1, self._n_paths_pos, self.F)
+        W = self.tp_pos.spatial_weights(
+            self.pos_radial_mlp, radial_basis, self.path_weight_mode
+        )
         sender = atom_feats[:, 0:1]
         if reciprocal is None:
-            edge = self.tp_pos(sender[j_idx], harmonics, R)
+            edge = self.tp_pos.op.edge(sender[j_idx], harmonics, W)
         else:
-            rows = reciprocal.weight_rows.for_kernel(len(i_idx), len(R), R.device)
+            rows = reciprocal.weight_rows.for_kernel(len(i_idx), len(W), W.device)
             product = self.tp_pos.op.edge
             if product.supports_indexed_product:
                 # Keep directed outputs for the sender-moment TP, sharing only weights.
                 edge = product.indexed_product(
                     sender,
                     harmonics,
-                    self.tp_pos.prepare_weights(R),
+                    W,
                     None,
                     len(i_idx),
                     x_rows=j_idx,
                     weight_rows=rows,
                 )
             else:
-                edge = self.tp_pos(sender[j_idx], harmonics, R.index_select(0, rows))
+                edge = product(sender[j_idx], harmonics, W.index_select(0, rows))
         M = self.tp_mag_edge(edge, magmom_harmonics, magmom_radial, j_idx, i_idx)
         M = M * self.inv_sqrt_num_average_neigh
         return self.tp_mag_post(M, magmom_harmonics, magmom_radial)
@@ -243,9 +249,13 @@ class AtomicMomentMagnetic(ExactBuffers):
         level=None,
         edge_strategy="dense",
         backend="torch",
+        path_weight_mode=None,
     ):
         super().__init__()
         self.F = F
+        self.path_weight_mode = (
+            "original" if path_weight_mode is None else path_weight_mode
+        )
         self.tp_pos = TensorProductWeighted1(
             F,
             L3,
@@ -290,12 +300,14 @@ class AtomicMomentMagnetic(ExactBuffers):
         reciprocal=None,
     ):
         i_idx, j_idx = edge_idx[0], edge_idx[1]
-        R = self.pos_radial_mlp(radial_basis).view(-1, self._n_paths_pos, self.F)
+        W = self.tp_pos.spatial_weights(
+            self.pos_radial_mlp, radial_basis, self.path_weight_mode
+        )
         pre = self.tp_mag_pre(atom_feats, magmom_harmonics, magmom_radial)
-        M = self.tp_pos.message(
+        M = self.tp_pos.op(
             pre,
             harmonics,
-            R,
+            W,
             j_idx,
             i_idx,
             atom_feats.shape[0],
@@ -361,9 +373,13 @@ class AtomicMomentCollinear(ExactBuffers):
         level=None,
         edge_strategy="dense",
         backend="torch",
+        path_weight_mode=None,
     ):
         super().__init__()
         self.F = F
+        self.path_weight_mode = (
+            "original" if path_weight_mode is None else path_weight_mode
+        )
         self.tp_pos = TensorProductWeighted1(
             F,
             L1,
@@ -404,11 +420,13 @@ class AtomicMomentCollinear(ExactBuffers):
     ):
         i_idx, j_idx = edge_idx[0], edge_idx[1]
         pre = self.mag_pre(atom_feats, magmom_radial, magmom_scaled)
-        R = self.pos_radial_mlp(radial_basis).view(-1, self._n_paths_pos, self.F)
-        M = self.tp_pos.message(
+        W = self.tp_pos.spatial_weights(
+            self.pos_radial_mlp, radial_basis, self.path_weight_mode
+        )
+        M = self.tp_pos.op(
             pre,
             harmonics,
-            R,
+            W,
             j_idx,
             i_idx,
             atom_feats.shape[0],

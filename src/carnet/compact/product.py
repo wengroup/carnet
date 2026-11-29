@@ -240,36 +240,6 @@ class _EdgeTensorProduct(_TensorProductBase):
         """
         return self.op.edge(x, y, self.prepare_weights(R))
 
-    def message(
-        self,
-        x: Tensor,
-        y: Tensor,
-        R: Tensor,
-        sender: Tensor,
-        receiver: Tensor,
-        num_receivers: int,
-        *,
-        weight_rows=None,
-    ) -> Tensor:
-        """The TP of each edge with its sender's features, summed onto receivers.
-
-        Args:
-            x: Atom features, shape (Na, Nz, F, W1).
-            y: Shape (E, W2), with no sector or channel axis.
-            R: Radial weights, shape (E, P, F).
-            sender: Sender atom of each edge, shape (E,).
-            receiver: Receiver atom of each edge, shape (E,).
-            num_receivers: Number of receiver atoms.
-
-        Returns:
-            Shape (num_receivers, Nz', F, W3).
-        """
-        W = self.prepare_weights(R)
-
-        return self.op(
-            x, y, W, sender, receiver, num_receivers, weight_rows=weight_rows
-        )
-
     def prepare_weights(self, R: Tensor) -> Tensor:
         """Radial weights (..., P, F) times the learned ones: (..., e, P, F)."""
         W = []
@@ -291,6 +261,36 @@ class TensorProductWeighted1(_EdgeTensorProduct):
 
     x: (..., Nz, F, W1), y: (..., W2) with no sector axis, R: (..., P, F).
     """
+
+    def spatial_weights(self, radial_mlp, basis: Tensor, mode: str) -> Tensor:
+        """Prepare single-sector spatial weights from a bias-free radial MLP.
+
+        Args:
+            radial_mlp: Spatial network with a linear final layer.
+            basis: One radial basis row per directed edge or reciprocal bond.
+            mode: Original rank-wise weighting, packed multiplication or folded projection.
+
+        Returns:
+            Weights with shape (rows, 1, paths, channels).
+        """
+        projection = radial_mlp.layers[-1]
+        paths = projection.out_features // self.F
+        if mode == "original":
+            return self.prepare_weights(
+                radial_mlp(basis).reshape(len(basis), paths, self.F)
+            )
+        factors = self.packed_path_weights(projection.weight).flatten()
+        if mode == "packed":
+            weights = radial_mlp(basis) * factors
+        elif mode == "folded":
+            hidden = basis
+            for i in range(len(radial_mlp.layers) - 1):
+                hidden = radial_mlp.layers[i](hidden)
+            weights = nn.functional.linear(hidden, projection.weight * factors[:, None])
+        else:
+            raise ValueError(f"Unknown path weight mode {mode!r}")
+
+        return weights.reshape(len(basis), 1, paths, self.F)
 
     def packed_path_weights(self, like: Tensor) -> Tensor:
         """Collect single-sector weights in radial path order.
