@@ -88,10 +88,7 @@ def predict(
             batch_size=batch_size,
             column_names=data_config.get("column_names"),
             magnetic="magmom" in data_config.get("target_names", ()),
-            reciprocal=(
-                getattr(backbone, "radial_sharing", None) == "reciprocal"
-                and backbone.z2_sym_mode in ("none", "parity")
-            ),
+            reciprocal=getattr(backbone, "radial_sharing", None) == "reciprocal",
             collinear=data_config.get("collinear", False),
         )
 

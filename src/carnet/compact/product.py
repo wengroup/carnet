@@ -248,6 +248,8 @@ class _EdgeTensorProduct(_TensorProductBase):
         sender: Tensor,
         receiver: Tensor,
         num_receivers: int,
+        *,
+        weight_rows=None,
     ) -> Tensor:
         """The TP of each edge with its sender's features, summed onto receivers.
 
@@ -264,7 +266,9 @@ class _EdgeTensorProduct(_TensorProductBase):
         """
         W = self.prepare_weights(R)
 
-        return self.op(x, y, W, sender, receiver, num_receivers)
+        return self.op(
+            x, y, W, sender, receiver, num_receivers, weight_rows=weight_rows
+        )
 
     def prepare_weights(self, R: Tensor) -> Tensor:
         """Radial weights (..., P, F) times the learned ones: (..., e, P, F)."""

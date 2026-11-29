@@ -196,10 +196,29 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         harmonics,
         magmom_harmonics,
         magmom_radial,
+        reciprocal=None,
     ):
         i_idx, j_idx = edge_idx[0], edge_idx[1]
         R = self.pos_radial_mlp(radial_basis).view(-1, self._n_paths_pos, self.F)
-        edge = self.tp_pos(atom_feats[:, 0:1][j_idx], harmonics, R)
+        sender = atom_feats[:, 0:1]
+        if reciprocal is None:
+            edge = self.tp_pos(sender[j_idx], harmonics, R)
+        else:
+            rows = reciprocal.weight_rows.for_kernel(len(i_idx), len(R), R.device)
+            product = self.tp_pos.op.edge
+            if product.supports_indexed_product:
+                # Keep directed outputs for the sender-moment TP, sharing only weights.
+                edge = product.indexed_product(
+                    sender,
+                    harmonics,
+                    self.tp_pos.prepare_weights(R),
+                    None,
+                    len(i_idx),
+                    x_rows=j_idx,
+                    weight_rows=rows,
+                )
+            else:
+                edge = self.tp_pos(sender[j_idx], harmonics, R.index_select(0, rows))
         M = self.tp_mag_edge(edge, magmom_harmonics, magmom_radial, j_idx, i_idx)
         M = M * self.inv_sqrt_num_average_neigh
         return self.tp_mag_post(M, magmom_harmonics, magmom_radial)
@@ -268,11 +287,20 @@ class AtomicMomentMagnetic(ExactBuffers):
         harmonics,
         magmom_harmonics,
         magmom_radial,
+        reciprocal=None,
     ):
         i_idx, j_idx = edge_idx[0], edge_idx[1]
         R = self.pos_radial_mlp(radial_basis).view(-1, self._n_paths_pos, self.F)
         pre = self.tp_mag_pre(atom_feats, magmom_harmonics, magmom_radial)
-        M = self.tp_pos.message(pre, harmonics, R, j_idx, i_idx, atom_feats.shape[0])
+        M = self.tp_pos.message(
+            pre,
+            harmonics,
+            R,
+            j_idx,
+            i_idx,
+            atom_feats.shape[0],
+            weight_rows=reciprocal.weight_rows if reciprocal is not None else None,
+        )
         M = M * self.inv_sqrt_num_average_neigh
         return self.tp_mag_post(M, magmom_harmonics, magmom_radial)
 
@@ -372,10 +400,19 @@ class AtomicMomentCollinear(ExactBuffers):
         harmonics,
         magmom_radial,
         magmom_scaled,
+        reciprocal=None,
     ):
         i_idx, j_idx = edge_idx[0], edge_idx[1]
         pre = self.mag_pre(atom_feats, magmom_radial, magmom_scaled)
         R = self.pos_radial_mlp(radial_basis).view(-1, self._n_paths_pos, self.F)
-        M = self.tp_pos.message(pre, harmonics, R, j_idx, i_idx, atom_feats.shape[0])
+        M = self.tp_pos.message(
+            pre,
+            harmonics,
+            R,
+            j_idx,
+            i_idx,
+            atom_feats.shape[0],
+            weight_rows=reciprocal.weight_rows if reciprocal is not None else None,
+        )
         M = M * self.inv_sqrt_num_average_neigh
         return self.mag_post(M, magmom_radial, magmom_scaled)

@@ -5,6 +5,7 @@ from pprint import pprint
 import lightning as L
 import torch
 
+from carnet.compact.model import InteratomicPotential as CompactPotential
 from carnet.model.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
 from carnet.training import config_ip, config_ip_collinear, config_ip_magnetic
 from carnet.training.config import read_config
@@ -31,6 +32,11 @@ def main(config: dict, model_class):
         resolver = config_ip_magnetic
     else:
         resolver = config_ip
+    if issubclass(model_class, CompactPotential):
+        sharing = config["model"].get("radial_sharing", "reciprocal")
+        config["data"].setdefault(
+            "reciprocal", None if sharing == "reciprocal" else False
+        )
     config = resolver.process_config(config)
 
     # Load data

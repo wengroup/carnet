@@ -4,16 +4,17 @@ import pytest
 import torch
 
 from carnet.compact.model import InteratomicPotential
+from carnet.compact.reciprocal import ReciprocalEdges
 from carnet.model.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
 
 from .helpers import periodic, scramble
 from .test_magnetic import squared_radial_input
 
 
-@pytest.mark.parametrize("backend", ["dense", "triton", "tilelang"])
+@pytest.mark.parametrize("backend", ["dense", "so2", "triton", "tilelang"])
 @pytest.mark.parametrize("case", ["collinear", "vector_constant", "vector_squared"])
 def test_magnetic_energy_and_force_loss(backend, case):
-    gpu = backend != "dense"
+    gpu = backend in ("triton", "tilelang")
     if gpu:
         if not torch.cuda.is_available():
             pytest.skip("needs CUDA")
@@ -55,7 +56,7 @@ def test_magnetic_energy_and_force_loss(backend, case):
         **config,
         z2_sym_mode="time_reversal" if vector else "collinear",
         indexed_sender_moment=vector and gpu,
-        edge_strategy="fused" if gpu else "dense",
+        edge_strategy="fused" if gpu else backend,
         backend=backend if gpu else "torch",
     )
     scramble(full, scale=0.3)
@@ -90,6 +91,11 @@ def test_magnetic_energy_and_force_loss(backend, case):
             edges.new_tensor([len(p)]),
             magmom=m,
             prediction_head=1,
+            **(
+                {"reciprocal": ReciprocalEdges.from_graph(edges, shifts.long())}
+                if model is compact
+                else {}
+            ),
         )
         dp, dm, ds = torch.autograd.grad(
             energy.sum(), (p, m, strain), create_graph=True

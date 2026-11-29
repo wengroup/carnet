@@ -526,9 +526,9 @@ class Layer(nn.Module):
         x = atom_feats
         if self.linear_channel_input is not None:
             x = self.linear_channel_input(x)
-        options = (
-            {"reciprocal": reciprocal} if reciprocal is not None else (magnetic or {})
-        )
+        options = dict(magnetic or {})
+        if reciprocal is not None:
+            options["reciprocal"] = reciprocal
         am = self.atomic_moment(edge_idx, x, radial_basis, harmonics, **options)
         am = self.linear_channel_atomic(am, atom_type)
         hm = self.hyper_moment(am, atom_type)
@@ -563,10 +563,10 @@ class Backbone(nn.Module):
     ``edge_strategy`` and ``atom_strategy`` choose how the TPs of every layer are
     evaluated, or of each layer when given as a list (see :class:`Layer`);
     ``backend`` selects where fused TPs run. On CUDA, ``backend="triton"``
-    also shares angular geometry when reciprocal radial sharing is active,
-    the supplied edge map contains a reverse pair, and ``polyadics_max_L``
-    is 2 or 3. The backbone evaluates harmonics once per representative
-    and reconstructs reverse directions by rank parity. This applies to
+    also shares angular geometry in the ``none`` and ``parity`` modes when
+    reciprocal radial sharing is active, the edge map contains a reverse pair,
+    and ``polyadics_max_L`` is 2 or 3. The backbone evaluates harmonics once per
+    representative and reconstructs reverse directions by rank parity. This applies to
     dense TP strategies as well, since geometry is prepared before the layers.
 
     For the nonmagnetic model, ``radial_silu`` selects the radial MLP's SiLU
@@ -748,10 +748,7 @@ class Backbone(nn.Module):
         if self.Nz == 2:
             x = torch.cat([x, torch.zeros_like(x)], dim=1)
 
-        if self.radial_sharing == "directed" or self.z2_sym_mode not in (
-            "none",
-            "parity",
-        ):
+        if self.radial_sharing == "directed":
             reciprocal = None
         radial_vectors = edge_vector
         if reciprocal is not None:
@@ -762,6 +759,7 @@ class Backbone(nn.Module):
             radial_vectors = edge_vector.index_select(0, reciprocal.representative_edge)
         share_angles = (
             reciprocal is not None
+            and self.z2_sym_mode in ("none", "parity")
             and self.backend == "triton"
             and edge_vector.is_cuda
             and len(reciprocal.reverse_edge) > 0
