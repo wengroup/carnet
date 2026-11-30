@@ -11,9 +11,15 @@ from .helpers import periodic, scramble
 from .test_magnetic import squared_radial_input
 
 
-@pytest.mark.parametrize("backend", ["dense", "so2", "triton", "tilelang"])
+@pytest.mark.parametrize(
+    "backend", ["dense", "so2", "triton", "tilelang", "triton_tiled", "tilelang_tiled"]
+)
 @pytest.mark.parametrize("case", ["collinear", "vector_constant", "vector_squared"])
 def test_magnetic_energy_and_force_loss(backend, case):
+    tiled = backend.endswith("_tiled")
+    backend = backend.removesuffix("_tiled")
+    if tiled and case == "collinear":
+        pytest.skip("tiled first layer applies to vector moments")
     gpu = backend in ("triton", "tilelang")
     if gpu:
         if not torch.cuda.is_available():
@@ -55,7 +61,8 @@ def test_magnetic_energy_and_force_loss(backend, case):
     compact = InteratomicPotential(
         **config,
         z2_sym_mode="time_reversal" if vector else "collinear",
-        indexed_sender_moment=vector and gpu,
+        indexed_sender_moment=vector and gpu and not tiled,
+        tiled_first_layer=tiled,
         edge_strategy="fused" if gpu else backend,
         backend=backend if gpu else "torch",
         path_weight_mode="folded" if backend != "so2" else "original",

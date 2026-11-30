@@ -386,6 +386,7 @@ class Layer(nn.Module):
         path_weight_mode: str | None = None,
         radial_silu: str = "torch",
         indexed_sender_moment: bool = False,
+        tiled_first_layer: bool = False,
     ):
         super().__init__()
         if z2_sym_mode not in NZ:
@@ -441,7 +442,10 @@ class Layer(nn.Module):
             self.atomic_moment = AtomicMomentCollinear(**am, **magnetic)
         elif layer_index == 0:
             self.atomic_moment = AtomicMomentMagneticFirst(
-                **am, **magnetic, indexed_sender_moment=indexed_sender_moment
+                **am,
+                **magnetic,
+                tiled_first_layer=tiled_first_layer,
+                indexed_sender_moment=indexed_sender_moment,
             )
         else:
             self.atomic_moment = AtomicMomentMagnetic(**am, **magnetic)
@@ -605,8 +609,11 @@ class Backbone(nn.Module):
         radial_sharing: str = "reciprocal",
         radial_silu: str = "torch",
         indexed_sender_moment: bool = False,
+        tiled_first_layer: bool = False,
     ):
         super().__init__()
+        if tiled_first_layer and z2_sym_mode != "time_reversal":
+            raise ValueError("tiled_first_layer requires time_reversal mode")
         if indexed_sender_moment and z2_sym_mode != "time_reversal":
             raise ValueError("indexed_sender_moment requires time_reversal mode")
         if radial_sharing not in ("directed", "reciprocal"):
@@ -702,6 +709,7 @@ class Backbone(nn.Module):
                     m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
                     path_weight_mode=path_weight_mode,
                     radial_silu=radial_silu,
+                    tiled_first_layer=tiled_first_layer,
                     indexed_sender_moment=indexed_sender_moment,
                     edge_strategy=edge_strategies[i],
                     atom_strategy=atom_strategies[i],
@@ -800,6 +808,9 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
     moments via the `magmom` keyword. Magnetic cutoff, moment scale, and the
     squared-moment one-body shift follow the full-storage collinear potential.
 
+    Select tiled_first_layer=True with fused edges and Triton or TileLang to
+    combine the first two noncollinear contractions on FP32 CUDA tensors.
+
     For vector moments use ``z2_sym_mode="time_reversal"`` with ``magmom_scale``.
     The backbone expands squared moment lengths; the fitted one-body energy
     uses moment lengths as in the full-storage vector potential.
@@ -859,6 +870,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         m_radial_mlp_hidden_layers: list[int] | int = 2,
         magmom_polyadics_mode: str = "by_dataset",
         indexed_sender_moment: bool = False,
+        tiled_first_layer: bool = False,
         magnetic_basis_weight_mode: str = "species_none",
         atomic_energy_shift_basis_degree: int = 0,
     ):
@@ -902,6 +914,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             m_radial_basis_degree=m_radial_basis_degree,
             m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
             magmom_polyadics_mode=magmom_polyadics_mode,
+            tiled_first_layer=tiled_first_layer,
             indexed_sender_moment=indexed_sender_moment,
             magnetic_basis_weight_mode=magnetic_basis_weight_mode,
             use_linear_channel_input=use_linear_channel_input,

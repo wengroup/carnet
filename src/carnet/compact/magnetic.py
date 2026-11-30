@@ -148,8 +148,16 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         backend="torch",
         path_weight_mode=None,
         indexed_sender_moment=False,
+        tiled_first_layer=False,
     ):
         super().__init__()
+        if tiled_first_layer and (
+            edge_strategy != "fused" or backend not in ("triton", "tilelang")
+        ):
+            raise ValueError(
+                "tiled_first_layer requires fused edges and Triton or TileLang"
+            )
+        self.tiled_first_layer = tiled_first_layer
         if L1 != 0:
             raise ValueError(f"the first magnetic layer needs L1 = 0, got {L1}")
         self.F = F
@@ -187,7 +195,10 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         )
         L_pos_out = max(self.tp_pos.L3) if self.tp_pos.L3 else 0
         self.tp_mag_edge = _TPMagmomEdge(
-            L_in=L_pos_out, indexed=indexed_sender_moment, backend=backend, **common
+            L_in=L_pos_out,
+            indexed=indexed_sender_moment or tiled_first_layer,
+            backend=backend,
+            **common,
         )
         self.tp_mag_post = _TPMagmom(L_in=L3, **common)
         self.register_exact("inv_sqrt_num_average_neigh", 1.0 / num_average_neigh**0.5)
@@ -206,26 +217,45 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         W = self.tp_pos.spatial_weights(
             self.pos_radial_mlp, radial_basis, self.path_weight_mode
         )
-        sender = atom_feats[:, 0:1]
-        if reciprocal is None:
-            edge = self.tp_pos.op.edge(sender[j_idx], harmonics, W)
+        if self.tiled_first_layer:
+            from carnet.compact._magnetic_pair import tiled_pair
+
+            moment = self.tp_mag_edge
+            radial = moment.radial_mlp(magmom_radial).reshape(
+                len(atom_feats), moment.n_paths, self.F
+            )
+            M = tiled_pair(
+                self.tp_pos.op.edge.plan,
+                moment.tp.op.edge.plan,
+                edge_idx,
+                atom_feats[:, 0],
+                harmonics,
+                W,
+                magmom_harmonics,
+                moment.tp.prepare_weights(radial),
+                reciprocal,
+            )
         else:
-            rows = reciprocal.weight_rows.for_kernel(len(i_idx), len(W), W.device)
-            product = self.tp_pos.op.edge
-            if product.supports_indexed_product:
-                # Keep directed outputs for the sender-moment TP, sharing only weights.
-                edge = product.indexed_product(
-                    sender,
-                    harmonics,
-                    W,
-                    None,
-                    len(i_idx),
-                    x_rows=j_idx,
-                    weight_rows=rows,
-                )
+            sender = atom_feats[:, 0:1]
+            if reciprocal is None:
+                edge = self.tp_pos.op.edge(sender[j_idx], harmonics, W)
             else:
-                edge = product(sender[j_idx], harmonics, W.index_select(0, rows))
-        M = self.tp_mag_edge(edge, magmom_harmonics, magmom_radial, j_idx, i_idx)
+                rows = reciprocal.weight_rows.for_kernel(len(i_idx), len(W), W.device)
+                product = self.tp_pos.op.edge
+                if product.supports_indexed_product:
+                    # Keep directed outputs for the sender-moment TP, sharing only weights.
+                    edge = product.indexed_product(
+                        sender,
+                        harmonics,
+                        W,
+                        None,
+                        len(i_idx),
+                        x_rows=j_idx,
+                        weight_rows=rows,
+                    )
+                else:
+                    edge = product(sender[j_idx], harmonics, W.index_select(0, rows))
+            M = self.tp_mag_edge(edge, magmom_harmonics, magmom_radial, j_idx, i_idx)
         M = M * self.inv_sqrt_num_average_neigh
         return self.tp_mag_post(M, magmom_harmonics, magmom_radial)
 
