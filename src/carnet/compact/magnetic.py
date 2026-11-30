@@ -13,6 +13,7 @@ import torch
 from natto.ops import ExactBuffers
 from torch import Tensor, nn
 
+from carnet.compact._collinear import mix_by_rank
 from carnet.compact.product import (
     TensorProductWeighted1,
     TensorProductWeighted2,
@@ -368,9 +369,23 @@ class _MagmomProductCollinear(nn.Module):
     ``S`` is an MLP of the time-even basis, ``K`` a learnable constant.
     """
 
-    def __init__(self, F, ranks, radial_output_dim, radial_mlp_hidden_layers=2):
+    def __init__(
+        self,
+        F,
+        ranks,
+        radial_output_dim,
+        radial_mlp_hidden_layers=2,
+        mixing=None,
+        backend="torch",
+    ):
         super().__init__()
         self.F = F
+        self.inherit_backend = mixing is None
+        mixing = backend if self.inherit_backend else mixing
+        if mixing not in ("torch", "triton", "tilelang"):
+            raise ValueError(f"Unsupported collinear mixing backend {mixing!r}")
+        self.mixing = mixing
+        self.contiguous_ranks = tuple(ranks) == tuple(range(len(ranks)))
         self.num_ranks = len(ranks)
         self.radial_mlp = MLP(
             in_features=radial_output_dim,
@@ -390,6 +405,11 @@ class _MagmomProductCollinear(nn.Module):
         S = self.radial_mlp(magmom_radial).view(-1, 2, self.num_ranks, self.F)
         carrier = torch.stack([torch.ones_like(magmom_scaled), magmom_scaled], dim=-1)
         W = self.kernel * (S * carrier[:, :, None, None])[:, None]
+        if self.mixing != "torch" and self.contiguous_ranks:
+            if not self.inherit_backend or (
+                x.is_cuda and x.dtype == W.dtype == torch.float32
+            ):
+                return mix_by_rank(x, W, self.mixing)
         W = W.transpose(-1, -2)[..., self.rank_index]  # (N, sector, carrier, F, W)
         return W[:, :, 0] * x + (W[:, :, 1] * x).flip(1)
 
@@ -416,6 +436,7 @@ class AtomicMomentCollinear(ExactBuffers):
         edge_strategy="dense",
         backend="torch",
         path_weight_mode=None,
+        collinear_mixing=None,
     ):
         super().__init__()
         self.F = F
@@ -443,6 +464,8 @@ class AtomicMomentCollinear(ExactBuffers):
         )
         common = dict(
             F=F,
+            mixing=collinear_mixing,
+            backend=backend,
             radial_output_dim=m_radial_output_dim,
             radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
         )

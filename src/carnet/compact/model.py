@@ -388,6 +388,7 @@ class Layer(nn.Module):
         indexed_sender_moment: bool = False,
         tiled_first_layer: bool = False,
         moment_tp_strategy: str = "dense",
+        collinear_mixing: str | None = None,
     ):
         super().__init__()
         if z2_sym_mode not in NZ:
@@ -440,7 +441,9 @@ class Layer(nn.Module):
                 Nz=Nz, path_weight_mode=path_weight_mode, radial_silu=radial_silu, **am
             )
         elif z2_sym_mode == "collinear":
-            self.atomic_moment = AtomicMomentCollinear(**am, **magnetic)
+            self.atomic_moment = AtomicMomentCollinear(
+                **am, **magnetic, collinear_mixing=collinear_mixing
+            )
         elif layer_index == 0:
             self.atomic_moment = AtomicMomentMagneticFirst(
                 **am,
@@ -615,8 +618,11 @@ class Backbone(nn.Module):
         indexed_sender_moment: bool = False,
         tiled_first_layer: bool = False,
         moment_tp_strategy: str = "dense",
+        collinear_mixing: str | None = None,
     ):
         super().__init__()
+        if collinear_mixing is not None and z2_sym_mode != "collinear":
+            raise ValueError("collinear_mixing requires collinear mode")
         if moment_tp_strategy not in ("dense", "sparse"):
             raise ValueError("moment_tp_strategy must be dense or sparse")
         if moment_tp_strategy == "sparse" and z2_sym_mode != "time_reversal":
@@ -721,6 +727,7 @@ class Backbone(nn.Module):
                     path_weight_mode=path_weight_mode,
                     radial_silu=radial_silu,
                     moment_tp_strategy=moment_tp_strategy,
+                    collinear_mixing=collinear_mixing,
                     tiled_first_layer=tiled_first_layer,
                     indexed_sender_moment=indexed_sender_moment,
                     edge_strategy=edge_strategies[i],
@@ -820,6 +827,9 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
     moments via the `magmom` keyword. Magnetic cutoff, moment scale, and the
     squared-moment one-body shift follow the full-storage collinear potential.
 
+    Collinear sector mixing uses the configured backend. Set collinear_mixing
+    to "torch", "triton" or "tilelang" to override it. Inherited GPU mixing uses
+    CUDA FP32 and falls back to PyTorch for other devices or dtypes.
     Set moment_tp_strategy="sparse" to execute atom-local vector moment products
     with the selected backend. The default is dense PyTorch.
 
@@ -887,6 +897,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         indexed_sender_moment: bool = False,
         tiled_first_layer: bool = False,
         moment_tp_strategy: str = "dense",
+        collinear_mixing: str | None = None,
         magnetic_basis_weight_mode: str = "species_none",
         atomic_energy_shift_basis_degree: int = 0,
     ):
@@ -933,6 +944,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             tiled_first_layer=tiled_first_layer,
             indexed_sender_moment=indexed_sender_moment,
             moment_tp_strategy=moment_tp_strategy,
+            collinear_mixing=collinear_mixing,
             magnetic_basis_weight_mode=magnetic_basis_weight_mode,
             use_linear_channel_input=use_linear_channel_input,
             use_linear_channel_hyper=use_linear_channel_hyper,

@@ -317,3 +317,25 @@ def test_strategies(mode, edge, atom):
         out.append([*feats, *torch.autograd.grad(e, [p, m])])
     for x, y in zip(*out):
         torch.testing.assert_close(y, x, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+@pytest.mark.parametrize("backend", ["triton", "tilelang"])
+def test_collinear_inherited_fp64_mixing(backend):
+    """FP64 models with a configured GPU backend keep the PyTorch mixer."""
+    pytest.importorskip(backend)
+    mode = "collinear"
+    settings = dict(backend=backend, edge_strategy="dense", atom_strategy="dense")
+    oracle, model = magnetic(mode, strategies=settings)
+    system = inputs(mode)
+    expected = run(oracle, mode, *system, compact=False)
+    gpu_system = tuple(t.cuda() for t in system)
+    actual = run(model.double().cuda(), mode, *gpu_system, compact=True)
+    for x, y in zip(expected, actual, strict=True):
+        torch.testing.assert_close(y.cpu(), to_compact(x, 2), rtol=1e-12, atol=1e-12)
+
+    _, strict_model = magnetic(
+        mode, strategies=dict(settings, collinear_mixing=backend)
+    )
+    with pytest.raises(ValueError, match="CUDA float32"):
+        run(strict_model.double().cuda(), mode, *gpu_system, compact=True)
