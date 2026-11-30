@@ -63,6 +63,7 @@ def test_magnetic_energy_and_force_loss(backend, case):
         z2_sym_mode="time_reversal" if vector else "collinear",
         indexed_sender_moment=vector and gpu and not tiled,
         tiled_first_layer=tiled,
+        moment_tp_strategy="sparse" if case == "vector_squared" else "dense",
         edge_strategy="fused" if gpu else backend,
         backend=backend if gpu else "torch",
         path_weight_mode="folded" if backend != "so2" else "original",

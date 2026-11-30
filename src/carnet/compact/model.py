@@ -387,6 +387,7 @@ class Layer(nn.Module):
         radial_silu: str = "torch",
         indexed_sender_moment: bool = False,
         tiled_first_layer: bool = False,
+        moment_tp_strategy: str = "dense",
     ):
         super().__init__()
         if z2_sym_mode not in NZ:
@@ -444,11 +445,14 @@ class Layer(nn.Module):
             self.atomic_moment = AtomicMomentMagneticFirst(
                 **am,
                 **magnetic,
+                moment_tp_strategy=moment_tp_strategy,
                 tiled_first_layer=tiled_first_layer,
                 indexed_sender_moment=indexed_sender_moment,
             )
         else:
-            self.atomic_moment = AtomicMomentMagnetic(**am, **magnetic)
+            self.atomic_moment = AtomicMomentMagnetic(
+                **am, **magnetic, moment_tp_strategy=moment_tp_strategy
+            )
         self.linear_channel_atomic = _weight_module(
             atomic_moment_weight_mode,
             F,
@@ -610,8 +614,15 @@ class Backbone(nn.Module):
         radial_silu: str = "torch",
         indexed_sender_moment: bool = False,
         tiled_first_layer: bool = False,
+        moment_tp_strategy: str = "dense",
     ):
         super().__init__()
+        if moment_tp_strategy not in ("dense", "sparse"):
+            raise ValueError("moment_tp_strategy must be dense or sparse")
+        if moment_tp_strategy == "sparse" and z2_sym_mode != "time_reversal":
+            raise ValueError(
+                "Sparse atom-local moment products require time_reversal mode"
+            )
         if tiled_first_layer and z2_sym_mode != "time_reversal":
             raise ValueError("tiled_first_layer requires time_reversal mode")
         if indexed_sender_moment and z2_sym_mode != "time_reversal":
@@ -709,6 +720,7 @@ class Backbone(nn.Module):
                     m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
                     path_weight_mode=path_weight_mode,
                     radial_silu=radial_silu,
+                    moment_tp_strategy=moment_tp_strategy,
                     tiled_first_layer=tiled_first_layer,
                     indexed_sender_moment=indexed_sender_moment,
                     edge_strategy=edge_strategies[i],
@@ -808,6 +820,9 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
     moments via the `magmom` keyword. Magnetic cutoff, moment scale, and the
     squared-moment one-body shift follow the full-storage collinear potential.
 
+    Set moment_tp_strategy="sparse" to execute atom-local vector moment products
+    with the selected backend. The default is dense PyTorch.
+
     Select tiled_first_layer=True with fused edges and Triton or TileLang to
     combine the first two noncollinear contractions on FP32 CUDA tensors.
 
@@ -871,6 +886,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         magmom_polyadics_mode: str = "by_dataset",
         indexed_sender_moment: bool = False,
         tiled_first_layer: bool = False,
+        moment_tp_strategy: str = "dense",
         magnetic_basis_weight_mode: str = "species_none",
         atomic_energy_shift_basis_degree: int = 0,
     ):
@@ -916,6 +932,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             magmom_polyadics_mode=magmom_polyadics_mode,
             tiled_first_layer=tiled_first_layer,
             indexed_sender_moment=indexed_sender_moment,
+            moment_tp_strategy=moment_tp_strategy,
             magnetic_basis_weight_mode=magnetic_basis_weight_mode,
             use_linear_channel_input=use_linear_channel_input,
             use_linear_channel_hyper=use_linear_channel_hyper,

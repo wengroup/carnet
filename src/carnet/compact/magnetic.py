@@ -44,6 +44,8 @@ class _TPMagmom(nn.Module):
         tp_path_mode="lite",
         tp_path_polar_only=False,
         level=None,
+        strategy="dense",
+        backend="torch",
     ):
         super().__init__()
         self.F = F
@@ -56,6 +58,8 @@ class _TPMagmom(nn.Module):
             path_polar_only=tp_path_polar_only,
             l2_even=False,
             level=level,
+            strategy="fused" if strategy == "sparse" else "dense",
+            backend=backend if strategy == "sparse" else "torch",
         )
         self.n_paths = _paths(self.tp)
         self.radial_mlp = MLP(
@@ -147,6 +151,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         edge_strategy="dense",
         backend="torch",
         path_weight_mode=None,
+        moment_tp_strategy="dense",
         indexed_sender_moment=False,
         tiled_first_layer=False,
     ):
@@ -200,7 +205,9 @@ class AtomicMomentMagneticFirst(ExactBuffers):
             backend=backend,
             **common,
         )
-        self.tp_mag_post = _TPMagmom(L_in=L3, **common)
+        self.tp_mag_post = _TPMagmom(
+            L_in=L3, strategy=moment_tp_strategy, backend=backend, **common
+        )
         self.register_exact("inv_sqrt_num_average_neigh", 1.0 / num_average_neigh**0.5)
 
     def forward(
@@ -280,6 +287,7 @@ class AtomicMomentMagnetic(ExactBuffers):
         edge_strategy="dense",
         backend="torch",
         path_weight_mode=None,
+        moment_tp_strategy="dense",
     ):
         super().__init__()
         self.F = F
@@ -315,8 +323,12 @@ class AtomicMomentMagnetic(ExactBuffers):
             tp_path_polar_only=tp_path_polar_only,
             level=level,
         )
-        self.tp_mag_pre = _TPMagmom(L_in=L1, **common)
-        self.tp_mag_post = _TPMagmom(L_in=L3, **common)
+        self.tp_mag_pre = _TPMagmom(
+            L_in=L1, strategy=moment_tp_strategy, backend=backend, **common
+        )
+        self.tp_mag_post = _TPMagmom(
+            L_in=L3, strategy=moment_tp_strategy, backend=backend, **common
+        )
         self.register_exact("inv_sqrt_num_average_neigh", 1.0 / num_average_neigh**0.5)
 
     def forward(
