@@ -134,11 +134,31 @@ class TensorProduct(_TensorProductBase):
                 self.kernels.append(LinearCombination(n, F))
         self.op = AtomTP(self._flat_paths(), L1, L2, self.L3, strategy, Nz, backend)
 
+    def prepare_even_output(self):
+        """Prepare the energy-only contraction alongside the full backbone plan."""
+        self.even_op = AtomTP(
+            self._flat_paths(),
+            self.L1,
+            self.L2,
+            self.L3,
+            self.strategy,
+            self.Nz,
+            self.op.backend.name,
+            even_only=True,
+        )
+
     @property
     def strategy(self) -> str:
         return self.op.strategy
 
-    def forward(self, x: Tensor, y: Tensor, atom_type: Tensor | None = None) -> Tensor:
+    def forward(
+        self,
+        x: Tensor,
+        y: Tensor,
+        atom_type: Tensor | None = None,
+        *,
+        even_only: bool = False,
+    ) -> Tensor:
         """
         Args:
             x: Shape (..., Nz, F, W1).
@@ -146,7 +166,8 @@ class TensorProduct(_TensorProductBase):
             atom_type: Species of each atom, for ``species_full``.
 
         Returns:
-            Shape (..., Nz, F, W3), with the output weights concatenated.
+            Shape (..., S, F, W3), with the output weights concatenated.
+            S is one with ``even_only=True`` and Nz otherwise.
         """
         # per-species weights stay a table (T, P, F), which a strategy may fold
         # before indexing it per atom; shared weights are (P, F)
@@ -169,7 +190,9 @@ class TensorProduct(_TensorProductBase):
         W = torch.cat(W, dim=-2)  # (T?, P, F) or (T?, e, f, P, F)
         index = atom_type if species is not None else None
 
-        return self.op(x, y, W, index)
+        op = self.even_op if even_only else self.op
+
+        return op(x, y, W, index)
 
 
 class _EdgeTensorProduct(_TensorProductBase):

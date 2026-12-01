@@ -293,7 +293,11 @@ def test_strategies(mode, paths, edge, atom):
     a = InteratomicPotential(r_cut=4.0, **kwargs)
     scramble(a)
     b = InteratomicPotential(
-        r_cut=4.0, edge_strategy=edge, atom_strategy=atom, **kwargs
+        r_cut=4.0,
+        edge_strategy=edge,
+        atom_strategy=atom,
+        prune_final_sector=(mode, edge, atom) == ("parity", "fused", "fused"),
+        **kwargs,
     )
     b.load_state_dict(a.state_dict(), strict=True)
     pos, cell, idx, shifts = periodic(5, seed=9)

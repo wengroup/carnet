@@ -291,15 +291,23 @@ class HyperMoment(nn.Module):
             self.linear_degree = SlicedLinearCombination(max_degree, F, sizes)
         self.size = width(out_max_L)
 
-    def forward(self, x: Tensor, atom_type: Tensor) -> Tensor:
+    def forward(
+        self, x: Tensor, atom_type: Tensor, *, even_only: bool = False
+    ) -> Tensor:
+        sectors = slice(1) if even_only else slice(None)
+        linear = x[:, sectors, :, : self.size]
         if self.max_degree <= 1:
-            return x[..., : self.size]
+            return linear
 
-        out = self._degree_weight(1, atom_type) * x[..., : self.size]
+        out = self._degree_weight(1, atom_type) * linear
         h = x
         for d in range(2, self.max_degree + 1):
-            h = self.tp[d - 2](h, x, atom_type)
-            out = out + self._degree_weight(d, atom_type) * h[..., : self.size]
+            h = self.tp[d - 2](
+                h, x, atom_type, even_only=even_only and d == self.max_degree
+            )
+            out = (
+                out + self._degree_weight(d, atom_type) * h[:, sectors, :, : self.size]
+            )
         return out
 
     def _degree_weight(self, d: int, atom_type: Tensor) -> Tensor:
@@ -503,6 +511,8 @@ class Layer(nn.Module):
         harmonics: Tensor,
         magnetic: dict[str, Tensor] | None = None,
         reciprocal: ReciprocalEdges | None = None,
+        *,
+        even_only: bool = False,
     ) -> Tensor:
         """
         Args:
@@ -527,12 +537,14 @@ class Layer(nn.Module):
             options["reciprocal"] = reciprocal
         am = self.atomic_moment(edge_idx, x, radial_basis, harmonics, **options)
         am = self.linear_channel_atomic(am, atom_type)
-        hm = self.hyper_moment(am, atom_type)
+        hm = self.hyper_moment(am, atom_type, even_only=even_only)
         if self.linear_channel_hyper is not None:
             hm = self.linear_channel_hyper(hm)
 
         if self.residual:
             skip = atom_feats[..., : self.residual_size]
+            if even_only:
+                skip = skip[:, :1]
             if self.linear_channel_residual is not None:
                 skip = self.linear_channel_residual(skip, atom_type)
             hm = torch.cat(
@@ -619,6 +631,7 @@ class Backbone(nn.Module):
         tiled_first_layer: bool = False,
         moment_tp_strategy: str = "dense",
         collinear_mixing: str | None = None,
+        prune_final_sector: bool = False,
     ):
         super().__init__()
         if collinear_mixing is not None and z2_sym_mode != "collinear":
@@ -736,6 +749,14 @@ class Backbone(nn.Module):
                 )
             )
 
+        self.prune_final_sector = prune_final_sector
+        if prune_final_sector:
+            if self.Nz != 2:
+                raise ValueError("prune_final_sector requires two sectors")
+            products = self.layers[-1].hyper_moment.tp
+            if products:
+                products[-1].prepare_even_output()
+
     def forward(
         self,
         edge_vector: Tensor,
@@ -752,9 +773,10 @@ class Backbone(nn.Module):
                 for ``collinear``.
 
         Returns:
-            Features of every layer (``return_all``) or the last, each
-            (Na, Nz, F, W) with W = (final_output_max_L + 1)^2, or 1 if
-            ``scalar_only``.
+            Features of every layer (``return_all``) or the last, with shape
+            (Na, S, F, W). S is Nz except in the final layer when
+            ``prune_final_sector=True``, where it is one. W is
+            (final_output_max_L + 1)^2, or one with ``scalar_only=True``.
         """
         x = self.atom_embedding(atom_type)[:, None, :, None]  # (Na, 1, F, 1)
         if self.Nz == 2:
@@ -791,7 +813,16 @@ class Backbone(nn.Module):
         out = []
         size = 1 if scalar_only else width(self.final_output_max_L)
         for i, layer in enumerate(self.layers):
-            x = layer(edge_idx, atom_type, x, radial, harmonics, magnetic, reciprocal)
+            x = layer(
+                edge_idx,
+                atom_type,
+                x,
+                radial,
+                harmonics,
+                magnetic,
+                reciprocal,
+                even_only=self.prune_final_sector and i == self.num_layers - 1,
+            )
             if return_all or i == self.num_layers - 1:
                 out.append(x[..., :size])
         return out
@@ -845,6 +876,10 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
     With ``radial_sharing="reciprocal"`` (default), pass a graph's
     :class:`ReciprocalEdges` to share distance-dependent weights. Use
     ``radial_sharing="directed"`` to evaluate one radial row per edge.
+    With prune_final_sector=True, a two-sector energy model evaluates only
+    the terminal even sector. This requires a fused final atom product when
+    the maximum degree exceeds one. A pruned backbone returns one sector in its final layer.
+
     ``num_prediction_heads`` independent energy readouts share the backbone;
     ``prediction_head`` selects one readout per structure, defaulting to head 0.
     """
@@ -900,6 +935,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
         collinear_mixing: str | None = None,
         magnetic_basis_weight_mode: str = "species_none",
         atomic_energy_shift_basis_degree: int = 0,
+        prune_final_sector: bool = False,
     ):
         super().__init__()
         self.species_map = SpeciesMap(atomic_numbers)
@@ -916,6 +952,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             )
             magmom_scale = self.species_map.compact_table(magmom_scale)
         self.backbone = Backbone(
+            prune_final_sector=prune_final_sector,
             F=F,
             feature_max_L=feature_max_L,
             polyadics_max_L=polyadics_max_L,
