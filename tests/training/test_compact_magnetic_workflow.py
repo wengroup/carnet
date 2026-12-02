@@ -1,5 +1,6 @@
 """Exercise the compact training and prediction scripts on one batch."""
 
+import copy
 import json
 from pathlib import Path
 
@@ -7,10 +8,10 @@ import pytest
 import torch
 from ase import Atoms
 from lightning import Callback
-from scripts import predict_ip, train_ip
+from scripts import finetune_ip, predict_ip, train_ip
 
-from carnet.compact.model import InteratomicPotential
 from carnet.ext.ase.calculator import CarnetCalculator
+from carnet.model.ip import InteratomicPotential
 from carnet.training.config import read_config
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.utils import load_model
@@ -81,8 +82,12 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         config["data"][f"{split}set_filename"] = str(source)
         config["data"][f"{split}_batch_size"] = 1
     config["data"]["column_names"] = {"magmom": "initial_moments"}
-    if mode == "collinear" and device == "cpu":
+    if magnetic_mode and device == "cpu":
         config["default_dtype"] = "float64"
+        scale_mode = (
+            "magmom_scale_mode" if mode == "collinear" else "magmom_polyadics_mode"
+        )
+        config["model"][scale_mode] = "by_species"
     config["data"]["r_cut"] = 3.0
     config["model"].update(
         F=4,
@@ -91,6 +96,8 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         atomic_energy_shift=str(shift),
         atomic_energy_scale=None,
     )
+    if mode == "none" and backend == "torch":
+        config["model"].update(num_prediction_heads=2, element_bias=False)
     if magnetic_mode:
         config["model"]["atomic_energy_shift_basis_degree"] = 1
     config["execution_preset"] = "torch" if backend == "torch" else f"rtx5090-{backend}"
@@ -105,9 +112,54 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         callbacks=[dict(class_path=f"{__name__}.CheckStep")],
     )
     try:
+        warm_start = copy.deepcopy(config)
         trainer = train_ip.main(config)
         step = next(cb for cb in trainer.callbacks if isinstance(cb, CheckStep))
         checkpoint = tmp_path / "last_epoch.ckpt"
+        if backend == "torch":
+            workdir = tmp_path / "finetune"
+            workdir.mkdir()
+            with monkeypatch.context() as scoped:
+                scoped.chdir(workdir)
+                warm_start["restore_checkpoint"] = str(checkpoint)
+                warm_start["model"] = {}
+                warm_start["data"].pop("atomic_number", None)
+                if mode == "none":
+                    warm_start["freeze"] = {"element_bias": False}
+                warm_start["default_dtype"] = "float32"
+                target_backend = "torch"
+                if mode == "collinear" and torch.cuda.is_available():
+                    warm_start["execution_preset"] = "rtx5090-triton"
+                    target_backend = "triton"
+                tuned = finetune_ip.main(warm_start)
+                reloaded = load_model(
+                    InteratomicPotentialLitModule,
+                    InteratomicPotential,
+                    workdir / "last_epoch.ckpt",
+                    map_location="cpu",
+                )
+                assert reloaded.model.backbone.backend == target_backend
+                assert tuned.strategy.root_device.type == (
+                    "cuda" if target_backend == "triton" else "cpu"
+                )
+                assert (
+                    reloaded.hparams["other_hparams"]["execution_preset"]
+                    == warm_start["execution_preset"]
+                )
+                for network in (reloaded.model, reloaded.ema.ema_model):
+                    assert network.backbone.atom_embedding.weight.dtype == torch.float32
+                    if magnetic_mode:
+                        torch.testing.assert_close(
+                            network.backbone.magmom_scale,
+                            trainer.lightning_module.model.backbone.magmom_scale.float().cpu(),
+                        )
+                    if mode == "none":
+                        assert len(network.prediction_heads) == 1
+                        for head in (network.readout, *network.prediction_heads):
+                            assert head.element_bias is not None
+            assert tuned.global_step == 1
+            assert tuned.lightning_module.model.backbone.z2_sym_mode == mode
+            assert isinstance(tuned.lightning_module.model, InteratomicPotential)
         restored = (
             load_model(
                 InteratomicPotentialLitModule,
@@ -126,7 +178,7 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
             )
             torch.testing.assert_close(
                 restored.model.readout.one_body_magnetic.W,
-                torch.tensor([[0.25, 0.5]], device=device),
+                restored.model.readout.one_body_magnetic.W.new_tensor([[0.25, 0.5]]),
             )
         # GPU reductions can accumulate contributions in a different order on reload.
         reload_tol = (

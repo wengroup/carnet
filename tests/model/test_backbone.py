@@ -1,7 +1,7 @@
 import torch
 from natt.utils import is_symmetric, is_traceless
 
-from carnet.model.backbone import Backbone, BackboneMagnetic
+from carnet.legacy.backbone import Backbone, BackboneMagnetic
 
 
 class TestBackbone:

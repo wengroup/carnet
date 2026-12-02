@@ -115,9 +115,9 @@ def model_config(L: int, layers: int, F: int = 128, z2_sym_mode: str = "none") -
 
 def model_class(kind: str) -> type:
     if kind == "compact":
-        from carnet.compact.model import InteratomicPotential
-    elif kind == "full":
         from carnet.model.ip import InteratomicPotential
+    elif kind == "full":
+        from carnet.legacy.ip import InteratomicPotential
     else:
         raise ValueError(f"model must be 'compact' or 'full', got {kind!r}")
     return InteratomicPotential
@@ -302,7 +302,7 @@ def make_md_step(model, system: dict, r_cut: float):
                 "shifts": torch.as_tensor(shifts, device=device, dtype=dtype),
             }
             if "reciprocal" in current:
-                from carnet.compact.reciprocal import ReciprocalEdges
+                from carnet.module.reciprocal import ReciprocalEdges
 
                 current["reciprocal"] = ReciprocalEdges.from_graph(
                     torch.as_tensor(np.stack([i, j])), torch.as_tensor(shifts)
@@ -542,7 +542,7 @@ def benchmark(args, emit) -> None:
             atoms=int(system["num_atoms"].sum()), edges=int(system["edge_idx"].shape[1])
         )
         if args.model == "compact":
-            from carnet.compact.model import default_path_weight_mode
+            from carnet.model.ip import default_path_weight_mode
 
             base["path_weight_mode"] = config[
                 "path_weight_mode"
@@ -716,7 +716,7 @@ def strategy_check(model, config: dict, system: dict) -> float | None:
         ReferenceOutOfMemory: If the dense reference runs out of memory; an out of
             memory of the candidate propagates as ``torch.OutOfMemoryError``.
     """
-    from carnet.compact.model import default_path_weight_mode
+    from carnet.model.ip import default_path_weight_mode
 
     if (
         config["edge_strategy"] == "dense"
@@ -780,7 +780,7 @@ def _attach_radial_map(system, graph, config, device):
         "none",
         "parity",
     ):
-        from carnet.compact.reciprocal import ReciprocalEdges
+        from carnet.module.reciprocal import ReciprocalEdges
 
         system["reciprocal"] = ReciprocalEdges.from_graph(
             graph["edge_idx"], graph["shifts"].long()

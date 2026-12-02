@@ -3,23 +3,23 @@
 ``time_reversal`` features have Nz = 2 time-reversal sectors and use the
 harmonics of the magnetic moment direction as a second geometric input;
 ``collinear`` features also have Nz = 2 and multiply channel-wise by the
-rank-0 carriers 1 (time-even) and m / m0 (time-odd). Both follow :mod:`carnet.module.atomic_moment` operation for
+rank-0 carriers 1 (time-even) and m / m0 (time-odd). Both follow :mod:`carnet.legacy.atomic_moment` operation for
 operation, with the same parameter names, so the full-array modules are the
 oracle. The magnetic moment harmonics are labeled polar on purpose
-(``l2_even=False``); see the parity note in ``carnet.module.atomic_moment``.
+(``l2_even=False``); see the parity note in ``carnet.legacy.atomic_moment``.
 """
 
 import torch
 from natto.ops import ExactBuffers
 from torch import Tensor, nn
 
-from carnet.compact._collinear import mix_by_rank
-from carnet.compact.product import (
+from carnet.kernels._collinear import mix_by_rank
+from carnet.module.mlp import MLP
+from carnet.module.product import (
     TensorProductWeighted1,
     TensorProductWeighted2,
     TensorProductWeighted3,
 )
-from carnet.module.mlp import MLP
 from carnet.module.scatter import scatter
 
 
@@ -226,7 +226,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
             self.pos_radial_mlp, radial_basis, self.path_weight_mode
         )
         if self.tiled_first_layer:
-            from carnet.compact._magnetic_pair import tiled_pair
+            from carnet.kernels._magnetic_pair import tiled_pair
 
             moment = self.tp_mag_edge
             radial = moment.radial_mlp(magmom_radial).reshape(

@@ -5,7 +5,7 @@ import torch
 from carnet.data.data import get_edge_vec_single
 from carnet.data.dataset import DatasetIP
 from carnet.data.species import SpeciesMap
-from carnet.model.ip import InteratomicPotential
+from carnet.legacy.ip import InteratomicPotential
 from carnet.training.config import (
     _build_atomic_energy_shift_from_file,
     check_config,

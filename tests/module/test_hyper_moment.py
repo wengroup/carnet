@@ -1,7 +1,7 @@
 import torch
 from natt.utils import is_symmetric, is_traceless
 
-from carnet.module.hyper_moment import HyperMoment
+from carnet.legacy.hyper_moment import HyperMoment
 
 from ..conftest import create_feature_tensors
 

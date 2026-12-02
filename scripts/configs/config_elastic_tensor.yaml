@@ -48,14 +48,15 @@ model:
   residual: true
   use_linear_channel_residual: true # this is ignored if `residual` is `false`
   # How the weight is represented in eq. 6. Options are:
-  # `independent`: weight does not depend on atomic species
-  # `full`: a single weight W_FF'z is used, where z is atomic species
-  # `factorized`: weight is factored as W_FF'z = W_FF'*Wz
-  atomic_moment_weight_mode: independent # independent, full, factorized
+  # `species_none`: weight does not depend on atomic species
+  # `species_full`: a single weight W_FF'z is used, where z is atomic species
+  # `species_scale`: shared weights with species-dependent channel scales
+  # `species_lowrank_<n>`: shared weights with a rank-n correction for each species
+  atomic_moment_weight_mode: species_none
 
   # How the weight is represented in eq. 8. Options are the same as above.
   # This is used only when `residual` is true and `use_linear_channel_residual` is true
-  residual_weight_mode: independent # independent, full, factorized
+  residual_weight_mode: species_none
 
   # output
   output_mlp_hidden_layers: 2 # number of hidden layers in the output MLP for scalars
@@ -95,7 +96,6 @@ lr_scheduler:
     mode: min
     factor: 0.8
     patience: 100
-    verbose: true
 #lr_scheduler:
 #  class_path: torch.optim.lr_scheduler.CosineAnnealingLR
 #  init_args:

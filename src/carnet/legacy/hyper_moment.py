@@ -2,12 +2,13 @@
 
 from torch import Tensor, nn
 
-from .linear import SlicedLinearCombination, SlicedLinearCombination2
-from .product import TensorProduct
-from .rank_defaults import (
+from carnet.module.linear import SlicedLinearCombination, SlicedLinearCombination2
+from carnet.module.rank_defaults import (
     get_hyper_moment_iteration_ranks,
     resolve_hyper_moment_rank_default,
 )
+
+from .product import TensorProduct
 
 
 class HyperMoment(nn.Module):

@@ -1,10 +1,8 @@
 """Tensor product between two natural tensors.
 
-Batching and feature dimensions of the tensors are supported.
-
-This implements the formula such that Z = H:XY, where H is an operator composed of
-delta and Levi-Civita tensors. Unlike `tp.py`, this reformulation does not require
-loop to compute the tensor product.
+Same as tp2.py, but:
+- use matrix multiplication instead of einsum
+- this can be slightly faster but requires much more memory for large l1, l2
 """
 
 from pathlib import Path
@@ -12,11 +10,11 @@ from pathlib import Path
 import torch
 from torch import Tensor
 
-from carnet.core.generate_H import load_H_tensor_and_rule
+from carnet.legacy.core.generate_H import load_H_tensor_and_rule
 
 # Load the pre-computed H tensor and einsum rule
 filename = Path(__file__).parent / "H_tensor_and_rule.json.gz"
-H_TENSOR_AND_RULE = load_H_tensor_and_rule(filename)
+H_TENSOR_AND_RULE = load_H_tensor_and_rule(filename, mode="mm")
 
 # On device cache for efficiency
 H_TENSOR_AND_RULE_ON_DEVICE = set()
@@ -50,20 +48,18 @@ def tp_even(
 
     leading_dims = X.shape[:-1]  # including the feature dimension
 
-    # Expand the tensors dims: (..., 3^l1) -> (..., 3, 3, ..., 3)
-    X = X.view(leading_dims + (3,) * l1)
-    Y = Y.view(leading_dims + (3,) * l2)
-
     # Get H tensor and einsum rule:
     # H, rule = get_H_numerical_even(l1, l2, l3, normalize)
     # We use the pre-computed H tensor and rule for efficiency
-    H, rule = get_H_and_rule(l1, l2, l3, normalize, X.device)
+    #
+    # Shape of H: (3^(l1+l2), 3^l3)
+    H, _ = get_H_and_rule(l1, l2, l3, normalize, X.device)
 
-    # Perform tensor product
-    Z = torch.einsum(rule, H, X, Y)
+    # NOTE, this is extremely memory intensive for large l1, l2
+    XY = torch.einsum("...x,...y->...xy", X, Y)  # (..., F, 3^l1, 3^l2))
+    XY = XY.reshape(*leading_dims, 3 ** (l1 + l2))
 
-    # Combine the tensor dims: (..., 3, 3, ..., 3) -> (..., 3^l3)
-    Z = Z.view(leading_dims + (3**l3,))
+    Z = torch.matmul(XY, H)  # (leading_dims, 3**l3)
 
     return Z
 
@@ -92,20 +88,18 @@ def tp_odd(
 
     leading_dims = X.shape[:-1]  # including the feature dimension
 
-    # Expand the tensors dims: (..., 3^l1) -> (..., 3, 3, ..., 3)
-    X = X.view(leading_dims + (3,) * l1)
-    Y = Y.view(leading_dims + (3,) * l2)
-
     # Get H tensor and einsum rule:
     # H, rule = get_H_numerical_odd(l1, l2, l3, normalize)
     # We use the pre-computed H tensor and rule for efficiency
-    H, rule = get_H_and_rule(l1, l2, l3, normalize, X.device)
+    #
+    # Shape of H: (3^(l1+l2), 3^l3)
+    H, _ = get_H_and_rule(l1, l2, l3, normalize, X.device)
 
-    # Perform tensor product
-    Z = torch.einsum(rule, H, X, Y)
+    # NOTE, this is extremely memory intensive for large l1, l2
+    XY = torch.einsum("...x,...y->...xy", X, Y)  # (..., F, 3^l1, 3^l2))
+    XY = XY.reshape(*leading_dims, 3 ** (l1 + l2))
 
-    # Combine the tensor dims: (..., 3, 3, ..., 3) -> (..., 3^l3)
-    Z = Z.view(leading_dims + (3**l3,))
+    Z = torch.matmul(XY, H)  # (leading_dims, 3**l3)
 
     return Z
 

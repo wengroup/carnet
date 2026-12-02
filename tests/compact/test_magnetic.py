@@ -3,12 +3,12 @@
 import pytest
 import torch
 
-from carnet.compact.model import Backbone
-from carnet.compact.operators import to_compact
+from carnet.legacy.layout import to_compact
+from carnet.model.ip import Backbone
 
 from .helpers import cluster, periodic, rotation, scramble
 
-full = pytest.importorskip("carnet.model.backbone")
+full = pytest.importorskip("carnet.legacy.backbone")
 
 
 def config(L=2, **kwargs):

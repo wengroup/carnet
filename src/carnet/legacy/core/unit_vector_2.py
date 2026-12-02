@@ -15,7 +15,7 @@ from natt.symmetrize import get_permutations_delta
 from natt.utils import double_factorial, factorial, letter_index
 from torch import Tensor
 
-from carnet.core.unit_vector_1 import get_nt_from_vector_rule
+from carnet.legacy.core.unit_vector_1 import get_nt_from_vector_rule
 
 H_AND_RULE_CACHE = {}
 

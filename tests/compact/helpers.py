@@ -5,7 +5,7 @@ import math
 import torch
 from natto.ops import metric, rank_slice, width
 
-from carnet.compact.operators import to_full
+from carnet.legacy.layout import to_full
 
 
 def rotation(seed: int, proper: bool = True) -> torch.Tensor:

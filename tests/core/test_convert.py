@@ -1,6 +1,6 @@
 import pytest
 import torch
-from natt.sym import symmetrize
+from natto.intrinsic_symmetry import impose_symmetry
 
 from carnet.core.convert import Converter
 
@@ -27,11 +27,23 @@ def test_Converter(symmetry):
 
     converter = Converter(symmetry)
 
-    # symmetrize the tensor if `symmetry` is not None
-    if symmetry is not None:
-        T = symmetrize(T, symmetry)
+    T = torch.from_numpy(impose_symmetry(T.numpy(), symmetry))
 
     X = converter.to_natural_tensor(T)
     T_2 = converter.to_ordinary_tensor(X)
 
     assert torch.allclose(T, T_2, atol=1e-6), f"Failed for rank {rank}."
+
+
+def test_natto_vector_channel_order():
+    converter = Converter("ijk=ikj").double()
+    physical = torch.zeros(3, 3, 3, dtype=torch.float64)
+    physical[0, 1, 1] = 1
+    physical.requires_grad_()
+    natural = converter.to_natural_tensor(physical)
+    expected = physical.new_tensor([[-0.1, 0, 0], [0.4, 0, 0]])
+    torch.testing.assert_close(natural[1], expected)
+    reconstructed = converter.to_ordinary_tensor(natural, flatten_tensor_dim=True)
+    torch.testing.assert_close(reconstructed, physical.flatten())
+    (gradient,) = torch.autograd.grad(reconstructed.square().sum(), physical)
+    torch.testing.assert_close(gradient, 2 * physical)

@@ -1,8 +1,9 @@
 """Tensor product between two natural tensors.
 
-Same as tp2.py, but:
-- use matrix multiplication instead of einsum
-- this can be slightly faster but requires much more memory for large l1, l2
+Same as tp3.py, but:
+- use sparse tensor H
+
+Tests shows that this does not help with speed.
 """
 
 from pathlib import Path
@@ -10,11 +11,11 @@ from pathlib import Path
 import torch
 from torch import Tensor
 
-from carnet.core.generate_H import load_H_tensor_and_rule
+from carnet.legacy.core.generate_H import load_H_tensor_and_rule
 
 # Load the pre-computed H tensor and einsum rule
 filename = Path(__file__).parent / "H_tensor_and_rule.json.gz"
-H_TENSOR_AND_RULE = load_H_tensor_and_rule(filename, mode="mm")
+H_TENSOR_AND_RULE = load_H_tensor_and_rule(filename, mode="sparse")
 
 # On device cache for efficiency
 H_TENSOR_AND_RULE_ON_DEVICE = set()
@@ -55,11 +56,11 @@ def tp_even(
     # Shape of H: (3^(l1+l2), 3^l3)
     H, _ = get_H_and_rule(l1, l2, l3, normalize, X.device)
 
-    # NOTE, this is extremely memory intensive for large l1, l2
-    XY = torch.einsum("...x,...y->...xy", X, Y)  # (..., F, 3^l1, 3^l2))
-    XY = XY.reshape(*leading_dims, 3 ** (l1 + l2))
+    XY = torch.einsum("...x,...y->...xy", X, Y)  # (..., F, 3^(l1+l2))
+    XY = XY.reshape(-1, 3 ** (l1 + l2)).transpose(0, 1)  # (3^(l1+l2), -1)
 
-    Z = torch.matmul(XY, H)  # (leading_dims, 3**l3)
+    Z = torch.mm(H, XY)  # (3**l3, -1)
+    Z = Z.transpose(0, 1).view(*leading_dims, 3**l3)  # (leading_dims, 3^l3)
 
     return Z
 
@@ -95,11 +96,11 @@ def tp_odd(
     # Shape of H: (3^(l1+l2), 3^l3)
     H, _ = get_H_and_rule(l1, l2, l3, normalize, X.device)
 
-    # NOTE, this is extremely memory intensive for large l1, l2
-    XY = torch.einsum("...x,...y->...xy", X, Y)  # (..., F, 3^l1, 3^l2))
-    XY = XY.reshape(*leading_dims, 3 ** (l1 + l2))
+    XY = torch.einsum("...x,...y->...xy", X, Y)  # (..., F, 3^(l1+l2))
+    XY = XY.reshape(-1, 3 ** (l1 + l2)).transpose(0, 1)  # (3^(l1+l2), -1)
 
-    Z = torch.matmul(XY, H)  # (leading_dims, 3**l3)
+    Z = torch.mm(H, XY)  # (3**l3, -1)
+    Z = Z.transpose(0, 1).view(*leading_dims, 3**l3)  # (leading_dims, 3^l3)
 
     return Z
 

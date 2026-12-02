@@ -5,8 +5,8 @@ from typing import Any, Optional, Tuple
 import torch
 from torch import Tensor, nn
 
-from carnet.core.unit_vector import Polyadics
-from carnet.module.layer import Layer, LayerCollinear, LayerMagnetic
+from carnet.legacy.core.unit_vector import Polyadics
+from carnet.legacy.layer import Layer, LayerCollinear, LayerMagnetic
 from carnet.module.radial import ChebyshevBasis, RadialBasis
 from carnet.module.rank_defaults import resolve_backbone_rank_default
 
@@ -99,7 +99,7 @@ class Backbone(BackboneBase):
     """
     Backbone for z2_sym_mode="none" or "parity".
 
-    Composes multiple :class:`~carnet.module.layer.Layer` modules.
+    Composes multiple :class:`~carnet.legacy.layer.Layer` modules.
 
     Args:
         z2_sym_mode: "none" (Nz=1, no Z2 symmetry) or "parity" (Nz=2,
@@ -250,7 +250,7 @@ class BackboneMagnetic(BackboneBase):
     """
     Backbone for z2_sym_mode="time_reversal".
 
-    Composes multiple :class:`~carnet.module.layer.LayerMagnetic` modules.
+    Composes multiple :class:`~carnet.legacy.layer.LayerMagnetic` modules.
     Accepts per-atom magnetic moment vectors (``magmom``) and encodes their
     magnitude via a dedicated radial basis and their direction via even/odd-split
     polyadics.  Feature tensors carry Nz=2 sectors (time-even=0, time-odd=1).
@@ -478,7 +478,7 @@ class BackboneCollinear(BackboneBase):
     counterpart of :class:`BackboneMagnetic`. The moment is encoded by a time-even
     Chebyshev basis of ``(m / m_cut)^2`` and by the time-odd carrier ``m / m0``; both
     are passed to each
-    :class:`~carnet.module.layer.LayerCollinear`. Feature tensors carry Nz=2 sectors
+    :class:`~carnet.legacy.layer.LayerCollinear`. Feature tensors carry Nz=2 sectors
     (time-even=0, time-odd=1), so energies read from sector 0 are exactly invariant
     under reversal of all moments.
 

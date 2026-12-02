@@ -5,16 +5,16 @@ from typing import Optional
 import torch
 from torch import Tensor, nn
 
-from carnet.core.unit_vector import Polyadics
+from carnet.legacy.core.unit_vector import Polyadics
+from carnet.module.mlp import MLP
+from carnet.module.scatter import scatter
 from carnet.utils import smooth_normalize
 
-from .mlp import MLP
 from .product import (
     TensorProductWeighted1,
     TensorProductWeighted2,
     TensorProductWeighted3,
 )
-from .scatter import scatter
 
 
 class AtomicMoment(nn.Module):
@@ -683,7 +683,7 @@ class _MagmomProductCollinear(nn.Module):
     ``S`` is a magnetic MLP of the time-even basis, one output per carrier, rank, and
     channel; ``K`` is a learnable constant per input sector, carrier, rank, and
     channel. Together they play the role of the radial weight times path kernel of
-    :class:`~carnet.module.product.TensorProductWeighted2` in the vector model.
+    :class:`~carnet.legacy.product.TensorProductWeighted2` in the vector model.
 
     Args:
         F: Channel dimension.

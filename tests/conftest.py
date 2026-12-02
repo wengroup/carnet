@@ -2,16 +2,16 @@ import functools
 
 import pytest
 import torch
-from natt.symmetrize import symmetrize_and_remove_trace
+from natto.natural_projector import get_symmetric_traceless_part
 
 from carnet.data.data import get_edge_vec_batch
 
 
 @pytest.fixture(autouse=True, scope="session")
 def _cache_coupling_file():
-    # carnet.module.product reloads its coupling file for every TP it builds
+    # carnet.legacy.product reloads its coupling file for every TP it builds
     # (about 0.7 s each); load it once per dtype in tests
-    product = pytest.importorskip("carnet.module.product")
+    product = pytest.importorskip("carnet.legacy.product")
     base = product._TensorProductBase
     original = base.__dict__["_get_H_tensor_and_rule"]
     load = functools.cache(lambda cls, dtype: original.__func__(cls))
@@ -135,7 +135,8 @@ def get_T(rank: int):
 def get_NT(rank: int):
     """Create a natural tensor of rank `rank` for testing."""
     t = get_T(rank)
-    return symmetrize_and_remove_trace(t)
+
+    return torch.as_tensor(get_symmetric_traceless_part(t.numpy()), dtype=t.dtype)
 
 
 @pytest.fixture

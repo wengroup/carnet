@@ -4,8 +4,8 @@ from natto import act, get_extraction_operators
 from natto.intrinsic_symmetry import impose_symmetry
 from natto.ops import selection
 
-from carnet.compact.heads import AtomicTensor, TensorMap
-from carnet.compact.model import Backbone
+from carnet.model.heads import AtomicTensor, TensorMap
+from carnet.model.ip import Backbone
 
 from .helpers import cluster, random_ict, rotate, rotation, scramble
 

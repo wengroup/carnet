@@ -75,7 +75,7 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
     """
 
     def __init__(
-        self, model: InteratomicPotential, dtype: str = "float32", device: str = "cpu"
+        self, model: InteratomicPotential, dtype: str | None = None, device: str = "cpu"
     ):
         """
         Initialize the CarNet ML-IAP interface.
@@ -85,8 +85,14 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
             device: Device to run the model on (e.g., 'cpu', 'cuda').
         """
         super().__init__()
+        if model.backbone.z2_sym_mode not in ("none", "parity"):
+            raise ValueError("ML-IAP requires a nonmagnetic checkpoint")
         self.model = model
-        self.dtype = getattr(torch, dtype)
+        self.dtype = (
+            getattr(torch, dtype)
+            if dtype
+            else model.backbone.atom_embedding.weight.dtype
+        )
         self.device = device
 
         # Set standard MLIAP Unified fields
@@ -94,7 +100,7 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
             chemical_symbols[s]
             for s in model.species_map.atomic_numbers_by_type.tolist()
         ]
-        self.rcutfac = 0.5 * model.r_cut  # 0.5: a 2 is multiplied in mliap_unified.cpp
+        self.rcutfac = 0.5 * model.backbone.radial_module.r_cut.item()
         self.ndescriptors = 1
         self.nparams = 1
 
@@ -126,7 +132,7 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
             device = torch.device(self.device)
 
         self.device = device
-        self.model = self.model.to(self.device)
+        self.model = self.model.to(self.device, self.dtype)
 
         self.initialized = True
         logging.info(f"LAMMPS_MLIAP_CarNet model loaded on {self.device}")
@@ -135,8 +141,6 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
         """Compute forces and per-atom energies for LAMMPS."""
         nlocal = data.nlocal
         ntotal = data.ntotal
-        nghost = ntotal - nlocal
-        npairs = data.npairs
 
         if not self.initialized:
             self._initialize_device(data)
@@ -144,12 +148,9 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
         self.step += 1
         self._manage_profiling()
 
-        if nlocal == 0 or npairs <= 1:
-            return
-
         with timer("total_step", enabled=self.config.debug_time):
             with timer("prepare_batch", enabled=self.config.debug_time):
-                batch = self._prepare_batch(data, ntotal, nlocal, nghost)
+                batch = self._prepare_batch(data, ntotal, nlocal)
 
             with timer("model_forward", enabled=self.config.debug_time):
                 atom_energies, pair_forces = self._model_forward(**batch)
@@ -167,7 +168,6 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
         atom_type: torch.Tensor,
         num_atoms: torch.Tensor,
         batch: torch.Tensor,
-        lammps_natoms: Tuple[int, int],
         lammps_class: Any,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
         """Compute energies and per-pair forces."""
@@ -179,8 +179,7 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
             atom_type,
             num_atoms,
             batch,
-            lammps_natoms=lammps_natoms,
-            lammps_class=lammps_class,
+            lammps_data=lammps_class,
         )
 
         # force = -dE/dR, but here we do not apply -1 to match LAMMPS sign convention
@@ -193,46 +192,59 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
 
         return e_atom, pair_forces
 
-    def _prepare_batch(self, data, ntotal, nlocal, nghost) -> Dict[str, torch.Tensor]:
+    def _prepare_batch(self, data, ntotal, nlocal) -> Dict[str, torch.Tensor]:
         """Prepare the input batch for the CarNet model."""
 
         # data.elems: 0-based index into self.element_types, which is exactly the
         # consecutive atom type carnet expects
-        atom_type = torch.as_tensor(data.elems, dtype=DTYPE_INT, device=self.device)
+        atom_type = (
+            torch.as_tensor(data.elems, dtype=DTYPE_INT, device=self.device)
+            if ntotal
+            else torch.empty(0, dtype=DTYPE_INT, device=self.device)
+        )
 
-        return {
-            "edge_vector": torch.as_tensor(
+        if data.npairs:
+            edge_vector = torch.as_tensor(
                 data.rij, dtype=self.dtype, device=self.device
-            ),
-            "edge_index": torch.stack(
+            )
+            edge_index = torch.stack(
                 [
                     torch.as_tensor(data.pair_i, dtype=DTYPE_INT, device=self.device),
                     torch.as_tensor(data.pair_j, dtype=DTYPE_INT, device=self.device),
-                ],
-                dim=0,
-            ),
+                ]
+            )
+        else:
+            # ML-IAP may expose null pointers for arrays with no entries.
+            edge_vector = torch.empty((0, 3), dtype=self.dtype, device=self.device)
+            edge_index = torch.empty((2, 0), dtype=DTYPE_INT, device=self.device)
+
+        return {
+            "edge_vector": edge_vector,
+            "edge_index": edge_index,
             "atom_type": atom_type,
-            "num_atoms": torch.tensor([ntotal], dtype=DTYPE_INT, device=self.device),
-            "batch": torch.zeros(ntotal, dtype=DTYPE_INT, device=self.device),
-            "lammps_natoms": (nlocal, nghost),
+            "num_atoms": torch.tensor([nlocal], dtype=DTYPE_INT, device=self.device),
+            "batch": torch.zeros(nlocal, dtype=DTYPE_INT, device=self.device),
             "lammps_class": data,
         }
 
     def _update_lammps_data(self, data, atom_energies, pair_forces, nlocal):
         """Update LAMMPS data structures with computed energies and forces."""
-        # Per-atom energies (only for local atoms)
-        eatoms = torch.as_tensor(data.eatoms)
-        eatoms.copy_(atom_energies[:nlocal].detach())
+        local_energies = atom_energies[:nlocal].detach()
+        if nlocal:
+            if hasattr(data, "forward_exchange"):
+                torch.as_tensor(data.eatoms).copy_(local_energies)
+            else:
+                data.eatoms = local_energies.to(
+                    device="cpu", dtype=torch.float64
+                ).numpy()
+        data.energy = local_energies.sum().item()
 
-        # Total energy of local atoms
-        data.energy = atom_energies[:nlocal].sum().item()
-
-        # Update pairwise forces
-        if self.dtype == torch.float32:
-            pair_forces = pair_forces.double()
-
-        # TODO, should we use update_pair_forces if on CPU?
-        data.update_pair_forces_gpu(pair_forces)
+        if data.npairs:
+            forces = pair_forces.detach().to(torch.float64).contiguous()
+            if forces.is_cuda:
+                data.update_pair_forces_gpu(forces)
+            else:
+                data.update_pair_forces(forces.numpy())
 
     def _manage_profiling(self):
         if not self.config.debug_profile:

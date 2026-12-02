@@ -2,8 +2,8 @@ import pytest
 import torch
 from natto.ops import width
 
-from carnet.compact.harmonics import Harmonics
-from carnet.compact.operators import to_compact, to_full
+from carnet.legacy.layout import to_compact, to_full
+from carnet.module.harmonics import Harmonics
 
 from .helpers import frobenius, random_ict
 
@@ -24,7 +24,7 @@ def test_layout(L):
 
 
 def test_harmonics_full():
-    from carnet.core.unit_vector import Polyadics
+    from carnet.legacy.core.unit_vector import Polyadics
 
     L = 4
     n = torch.nn.functional.normalize(torch.randn(20, 3), dim=-1)

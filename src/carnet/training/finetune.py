@@ -55,6 +55,7 @@ def load_warm_started_model(
         overrides=overrides,
         params_load_mode="ema",
         reset_ema=reset_ema,
+        dtype=getattr(torch, config.get("default_dtype", "float32")),
     )
     if freeze_element_bias is False:
         add_element_bias(model)
@@ -140,37 +141,16 @@ def add_element_bias(model) -> bool:
     Returns:
         Whether a bias was added; ``False`` if the pretrained model already had one.
     """
-    readout = model.model.readout
-    if readout.element_bias is not None:
+    if model.model.readout.element_bias is not None:
         return False
 
-    # The readout always has the out-layer weights, so match their dtype and device.
-    reference = next(readout.parameters())
-
-    def bias() -> nn.Parameter:
-        return nn.Parameter(
-            torch.zeros(
-                readout.num_atom_types,
-                dtype=reference.dtype,
-                device=reference.device,
+    for network, trainable in ((model.model, True), (model.ema.ema_model, False)):
+        for head in (network.readout, *network.prediction_heads):
+            reference = next(head.parameters())
+            head.element_bias = nn.Parameter(
+                reference.new_zeros(head.num_atom_types), requires_grad=trainable
             )
-        )
-
-    # `EMA` holds the online model by reference (directly, or in a list when
-    # `include_online_model` is false), so assigning to `model.model` covers it; only
-    # `ema_model`, a deepcopy, needs its own. Both slots already exist (as `None`) from
-    # `register_parameter`, so assigning keeps `named_parameters()` order. The EMA copy
-    # is never optimized, matching the rest of its parameters.
-    readout.element_bias = bias()
-    ema = model.ema
-    ema_bias = bias()
-    ema_bias.requires_grad_(False)
-    ema.ema_model.readout.element_bias = ema_bias
-
-    # `EMA` snapshots the names it averages at construction and skips anything missing
-    # from that set, so a parameter added afterwards would never be updated or copied.
-    # Rebuild the snapshot the way `EMA.__init__` does.
-    _refresh_ema_parameter_names(ema)
+    _refresh_ema_parameter_names(model.ema)
 
     # Record it so checkpoints written during finetuning rebuild the parameter.
     model.hparams["other_hparams"]["model"]["element_bias"] = True

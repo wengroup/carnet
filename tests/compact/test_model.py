@@ -9,13 +9,13 @@ import pytest
 import torch
 from natto.ops import ExactBuffers
 
-from carnet.compact.model import Backbone, InteratomicPotential
-from carnet.compact.operators import to_compact
+from carnet.legacy.layout import to_compact
+from carnet.model.ip import Backbone, InteratomicPotential
 
 from .helpers import cluster, energy_forces_stress, periodic, rotation, scramble
 
-full = pytest.importorskip("carnet.model.ip")
-full_backbone = pytest.importorskip("carnet.model.backbone")
+full = pytest.importorskip("carnet.legacy.ip")
+full_backbone = pytest.importorskip("carnet.legacy.backbone")
 
 #: fp64 agreement; observed differences are 1e-16 to 1e-15 relative
 RTOL64 = 1e-12

@@ -2,9 +2,11 @@
 
 from torch import Tensor, nn
 
+from carnet.model.ip import Backbone
+
 from ._cutoff import as_cutoff_tensor
-from .backbone import Backbone
-from .readout import AtomicTensor, StructureScalar, StructureTensor
+from .readout import StructureScalar
+from .tensor_readout import NaturalTensorReadout
 
 
 class MultiTaskModel(nn.Module):
@@ -46,6 +48,8 @@ class MultiTaskModel(nn.Module):
         output_from_all_layers: bool = False,
         element_bias: bool = True,
         use_layer_norm: bool = True,  # layer normalization for the output
+        edge_strategy: str = "shared",
+        atom_strategy: str = "self",
     ):
         super().__init__()
         r_cut = as_cutoff_tensor(r_cut, "r_cut")
@@ -56,16 +60,19 @@ class MultiTaskModel(nn.Module):
         else:
             num_atom_feats = 1
 
-        max_out_L = max([max(d.keys()) for k, d in output_signature.items()])
+        max_out_L = max((max(d) for d in (output_signature or {}).values()), default=0)
 
         self.backbone = Backbone(
+            edge_strategy=edge_strategy,
+            atom_strategy=atom_strategy,
             F=F,
-            max_L=max_L,
+            feature_max_L=max_L,
+            polyadics_max_L=max_L,
             num_atom_types=num_atom_types,
             r_cut=r_cut,
             num_layers=num_layers,
             num_average_neigh=num_average_neigh,
-            max_out_L=max_out_L,
+            final_output_max_L=max_out_L,
             max_degree=max_degree,
             radial_basis_degree=radial_basis_degree,
             radial_basis_type=radial_basis_type,
@@ -80,55 +87,42 @@ class MultiTaskModel(nn.Module):
             residual=residual,
         )
 
-        # There will be multiple output head
-
         self.output_heads = nn.ModuleDict()
-
+        shifts = target_shift or {}
+        scales = target_scale or {}
+        layer_ranks = self.backbone.layer_max_L[-num_atom_feats:]
         if "energy" in target_name or "forces" in target_name:
             self.output_heads["energy"] = StructureScalar(
-                num_layers=num_layers,
+                num_layers=num_atom_feats,
                 in_features=F,
                 hidden_features=output_mlp_hidden_layers,
                 num_atom_types=num_atom_types,
-                atomic_shift=target_shift["energy"],
-                atomic_scale=target_scale["energy"],
+                atomic_shift=shifts.get("energy"),
+                atomic_scale=scales.get("energy"),
                 element_bias=element_bias,
             )
 
         for name in target_name:
-            if name in ["energy", "forces"]:
-                pass
-            # Structure tensor
-            elif name in ["polarizability_tensor", "dipole_moment_tensor"]:
-                self.output_heads[name] = StructureTensor(
-                    num_layers=num_layers,
-                    in_features=F,
-                    hidden_features=output_mlp_hidden_layers,
-                    output_signature=output_signature[name],
-                    num_atom_types=num_atom_types,
-                    # TODO, the _natural is hard-coded
-                    target_shift=target_shift[name + "_natural"],
-                    target_scale=target_scale[name + "_natural"],
-                    element_bias=element_bias,
-                    num_atom_feats=num_atom_feats,
-                    reduce="sum",
-                    use_layer_norm=use_layer_norm,
-                )
-            # Atomic tensor
-            elif name in ["shielding_tensor"]:
-                self.output_heads[name] = AtomicTensor(
-                    num_layers=num_layers,
-                    in_features=F,
-                    hidden_features=output_mlp_hidden_layers,
-                    output_signature=output_signature[name],
-                    num_atom_types=num_atom_types,
-                    # TODO, the _natural is hard-coded
-                    target_shift=target_shift[name + "_natural"],
-                    target_scale=target_scale[name + "_natural"],
-                    element_bias=element_bias,
-                    num_atom_feats=num_atom_feats,
-                    use_layer_norm=use_layer_norm,
-                )
+            if name in ("energy", "forces"):
+                continue
+            if name not in (
+                "polarizability_tensor",
+                "dipole_moment_tensor",
+                "shielding_tensor",
+            ):
+                raise ValueError(f"Unknown tensor property {name!r}")
+            self.output_heads[name] = NaturalTensorReadout(
+                layer_max_L=layer_ranks,
+                in_features=F,
+                hidden_features=output_mlp_hidden_layers,
+                output_signature=output_signature[name],
+                num_atom_types=num_atom_types,
+                target_shift=shifts.get(name + "_natural"),
+                target_scale=scales.get(name + "_natural"),
+                element_bias=element_bias,
+                reduce=None if name == "shielding_tensor" else "sum",
+                use_layer_norm=use_layer_norm,
+            )
 
     def forward(
         self,
@@ -154,7 +148,6 @@ class MultiTaskModel(nn.Module):
             edge_vector,
             edge_idx,
             atom_type,
-            num_atoms,
             return_all=self.output_from_all_layers,
             scalar_only=False,
         )
@@ -168,16 +161,12 @@ class MultiTaskModel(nn.Module):
                 output[target_name], _ = head(
                     selected_feats, atom_type, num_atoms, batch
                 )
-            elif target_name == "dipole_moment_tensor":
-                selected_feats = all_atom_feats
-                output[target_name] = head(selected_feats, atom_type, num_atoms, batch)
-            elif target_name == "polarizability_tensor":
-                selected_feats = all_atom_feats
-                output[target_name] = head(selected_feats, atom_type, num_atoms, batch)
-            elif target_name == "shielding_tensor":
-                selected_feats = all_atom_feats
-                output[target_name] = head(selected_feats, atom_type)
+            elif target_name == "shielding_tensor" and atomic_selector is not None:
+                output[target_name] = head(
+                    [x[atomic_selector] for x in all_atom_feats],
+                    atom_type[atomic_selector],
+                )
             else:
-                raise ValueError(f"Unknown target mode: {target_name}.")
+                output[target_name] = head(all_atom_feats, atom_type, num_atoms, batch)
 
         return output

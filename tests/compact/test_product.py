@@ -4,14 +4,14 @@ import pytest
 import torch
 from natto.ops import width
 
-import carnet.compact.product as compact
-from carnet.compact.harmonics import Harmonics
-from carnet.compact.operators import to_compact
+import carnet.module.product as compact
+from carnet.legacy.layout import to_compact
+from carnet.module.harmonics import Harmonics
 
 from .helpers import random_ict, scramble
 
-full = pytest.importorskip("carnet.module.product")
-Polyadics = pytest.importorskip("carnet.core.unit_vector").Polyadics
+full = pytest.importorskip("carnet.legacy.product")
+Polyadics = pytest.importorskip("carnet.legacy.core.unit_vector").Polyadics
 
 E, F = 5, 3
 

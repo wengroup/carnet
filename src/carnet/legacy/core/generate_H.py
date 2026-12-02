@@ -7,7 +7,6 @@ Z_l3 can be calculated as Z = einsum(rule, H,  X, Y).
 from pathlib import Path
 
 import torch
-from natt.H_tp import get_H_numerical_even, get_H_numerical_odd
 from torch import Tensor
 
 from carnet.utils import json_dump, json_load
@@ -30,6 +29,8 @@ def generate_H(
         H tensors and rules.
         {l1-l2-l3-normalize: {'rule':rule, 'H': H}}
     """
+    from natt.H_tp import get_H_numerical_even, get_H_numerical_odd
+
     torch.set_default_dtype(dtype)
 
     if not max_l1 + max_l2 >= max_l3:

@@ -2,11 +2,11 @@ import time
 
 import torch
 
-from carnet.core.unit_vector import Polyadics as PolyadicsOpt
-from carnet.core.unit_vector_3 import Polyadics as PolyadicsRef
-from carnet.module.product import TensorProduct as TPOpt
-from carnet.module.product1 import TensorProduct as TPRef
-from carnet.module.product2 import TensorProduct as TPOpt1
+from carnet.legacy.core.unit_vector import Polyadics as PolyadicsOpt
+from carnet.legacy.core.unit_vector_3 import Polyadics as PolyadicsRef
+from carnet.legacy.product import TensorProduct as TPOpt
+from carnet.legacy.product1 import TensorProduct as TPRef
+from carnet.legacy.product2 import TensorProduct as TPOpt1
 
 
 def benchmark_speed(func, *args, n_runs=100, **kwargs):

@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 from torch import Tensor, nn
 
-from carnet.core.generate_H_unit_vector import load_H_unit_vector
+from carnet.legacy.core.generate_H_unit_vector import load_H_unit_vector
 from carnet.utils import BufferList
 
 

@@ -1,8 +1,8 @@
 import pytest
 import torch
 
-from carnet.compact.normalize import NORMALIZATIONS, LayerNorm
-from carnet.compact.operators import to_compact, to_full
+from carnet.legacy.layout import to_compact, to_full
+from carnet.module.tensor_norm import NORMALIZATIONS, LayerNorm
 
 from .helpers import random_ict, rotate, rotation, scramble
 

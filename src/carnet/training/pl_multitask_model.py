@@ -74,6 +74,14 @@ class MultiTaskLitModule(LightningModule):
     def forward(self, batch):
         """Compute model output."""
 
+        return self._predict(batch, self.model)
+
+    def forward_ema(self, batch):
+        """Compute predictions with the exponential moving average weights."""
+
+        return self._predict(batch, self.ema)
+
+    def _predict(self, batch, model):
         # requires_grad to enable force computation
         batch.pos.requires_grad_(True)
 
@@ -83,12 +91,15 @@ class MultiTaskLitModule(LightningModule):
             None if "atomic_selector" not in batch.y else batch.y["atomic_selector"]
         )
 
-        cell = batch.cell if hasattr(batch, "cell") else None
+        cell = getattr(batch, "cell", None)
+        if cell is not None:
+            cell = cell.reshape(-1, 3, 3)
+
         edge_vector = get_edge_vec_batch(
             batch.pos, batch.shift_vector, cell, batch.edge_index, batch.batch
         )
 
-        output = self.model(
+        output = model(
             edge_vector=edge_vector,
             edge_idx=batch.edge_index,
             atom_type=batch.atom_type,
@@ -96,34 +107,6 @@ class MultiTaskLitModule(LightningModule):
             atomic_selector=atomic_selector,
             batch=batch.batch,
         )
-        output["forces"] = compute_forces(output["energy"], batch.pos, self.training)
-
-        return output
-
-    def forward_ema(self, batch):
-        """Same as `forward, but use the EMA model instead of the original model."""
-
-        # requires_grad to enable force computation
-        batch.pos.requires_grad_(True)
-
-        atomic_selector = (
-            None if "atomic_selector" not in batch.y else batch.y["atomic_selector"]
-        )
-
-        cell = batch.cell if hasattr(batch, "cell") else None
-        edge_vector = get_edge_vec_batch(
-            batch.pos, batch.shift_vector, cell, batch.edge_index, batch.batch
-        )
-
-        output = self.ema(
-            edge_vector=edge_vector,
-            edge_idx=batch.edge_index,
-            atom_type=batch.atom_type,
-            num_atoms=batch.num_atoms,
-            atomic_selector=atomic_selector,
-            batch=batch.batch,
-        )
-
         output["forces"] = compute_forces(output["energy"], batch.pos, self.training)
 
         return output

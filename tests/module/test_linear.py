@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from carnet.module.layer import _parse_weight_mode
+from carnet.legacy.layer import _parse_weight_mode
 from carnet.module.linear import LinearMap, LinearMap3, LinearMap4
 
 

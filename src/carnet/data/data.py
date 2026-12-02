@@ -472,7 +472,7 @@ def get_edge_vec_batch(
 
 def add_reciprocal_indices(graph: Data) -> Data:
     """Prepare one radial row per bond; require a unique reverse for every edge."""
-    from carnet.compact.reciprocal import ReciprocalEdges
+    from carnet.module.reciprocal import ReciprocalEdges
 
     graph.reciprocal_index, graph.radial_row = ReciprocalEdges.graph_indices(
         graph.edge_index, graph.shift_vector.long()

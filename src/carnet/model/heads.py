@@ -25,9 +25,9 @@ from natto import get_gram_matrices
 from natto.ops import ExactBuffers, metric, rank_slice, width
 from torch import Tensor, nn
 
-from carnet.compact.normalize import LayerNorm
 from carnet.model.readout import _AtomicScalar
 from carnet.module.linear import LinearMap
+from carnet.module.tensor_norm import LayerNorm
 
 #: Character of a target under a Z2 operation, in the order of its sector bit
 CHARACTERS = ("even", "odd")
@@ -150,7 +150,7 @@ class AtomicTensor(nn.Module):
         num_layers: Number of feature tensors passed in.
         in_features: Channels F.
         output_signature: ``{l: n_l}``.
-        z2_sym_mode: The mode of the backbone, as in :class:`carnet.compact.model.Backbone`.
+        z2_sym_mode: The mode of the backbone, as in :class:`carnet.model.ip.Backbone`.
         inversion: Character of the target under inversion, ``even`` or ``odd``.
         time_reversal: Character of the target under time reversal, ``even`` or
             ``odd``.
@@ -158,7 +158,7 @@ class AtomicTensor(nn.Module):
             of weight l has inversion character (-1)^l, or (-1)^(l + t) in sector t
             of the ``time_reversal`` mode, whose moment harmonics are labeled polar.
         layer_max_L: Maximum weight of the features of each layer, as in
-            :attr:`carnet.compact.model.Backbone.layer_max_L`. By default every layer
+            :attr:`carnet.model.ip.Backbone.layer_max_L`. By default every layer
             holds every output weight.
         hidden_features: Hidden layers of the MLP of even scalars, as in
             :class:`carnet.model.readout.AtomicTensor`.
@@ -166,7 +166,7 @@ class AtomicTensor(nn.Module):
             ``num_atom_types`` is required, and ``atom_type`` in :meth:`forward`.
         num_atom_types: Number of species.
         use_layer_norm: Normalize the last layer's features.
-        normalization: Passed to :class:`carnet.compact.normalize.LayerNorm`.
+        normalization: Passed to :class:`carnet.module.tensor_norm.LayerNorm`.
 
     Raises:
         ValueError: If the target cannot be represented by the backbone.

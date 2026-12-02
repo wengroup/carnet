@@ -197,7 +197,7 @@ class SlicedLinearCombination(nn.Module):
         """Return the combination weight for input index ``p``, expanded over ``t``.
 
         Exposes the per-slice weight for a single input index in the layout
-        fused call sites need (e.g. :class:`~carnet.module.hyper_moment.HyperMoment`),
+        fused call sites need (e.g. :class:`~carnet.legacy.hyper_moment.HyperMoment`),
         so they do not read :attr:`weight` / :attr:`weight_map` directly. Useful
         when the linear combination is applied incrementally (one input index at
         a time) rather than all at once via :meth:`forward`.

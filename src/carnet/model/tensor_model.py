@@ -1,10 +1,11 @@
-"""Model forpredicting tensorial properties of materials and molecules."""
+"""Models for predicting tensorial properties of materials and molecules."""
 
 from torch import Tensor, nn
 
+from carnet.model.ip import Backbone
+
 from ._cutoff import as_cutoff_tensor
-from .backbone import Backbone
-from .readout import AtomicTensor, StructureTensor
+from .tensor_readout import NaturalTensorReadout
 
 
 class AtomicTensorModel(nn.Module):
@@ -46,6 +47,8 @@ class AtomicTensorModel(nn.Module):
         output_from_all_layers: bool = False,
         element_bias: bool = True,
         use_layer_norm: bool = True,  # layer normalization for the readout
+        edge_strategy: str = "shared",
+        atom_strategy: str = "self",
     ):
         """
         Args:
@@ -76,12 +79,9 @@ class AtomicTensorModel(nn.Module):
         r_cut = as_cutoff_tensor(r_cut, "r_cut")
         self.output_from_all_layers = output_from_all_layers
 
-        if output_from_all_layers:
-            num_atom_feats = num_layers
-        else:
-            num_atom_feats = 1
-
         self.backbone = Backbone(
+            edge_strategy=edge_strategy,
+            atom_strategy=atom_strategy,
             F=F,
             feature_max_L=max_L,
             polyadics_max_L=max_L,
@@ -105,8 +105,10 @@ class AtomicTensorModel(nn.Module):
             residual=residual,
         )
 
-        self.readout = AtomicTensor(
-            num_layers=num_layers,
+        self.readout = NaturalTensorReadout(
+            layer_max_L=self.backbone.layer_max_L
+            if output_from_all_layers
+            else self.backbone.layer_max_L[-1:],
             in_features=F,
             hidden_features=output_mlp_hidden_layers,
             output_signature=output_signature,
@@ -114,7 +116,6 @@ class AtomicTensorModel(nn.Module):
             target_shift=target_shift,
             target_scale=target_scale,
             element_bias=element_bias,
-            num_atom_feats=num_atom_feats,
             use_layer_norm=use_layer_norm,
         )
 
@@ -144,7 +145,6 @@ class AtomicTensorModel(nn.Module):
             edge_vector,
             edge_idx,
             atom_type,
-            num_atoms,
             return_all=self.output_from_all_layers,
             scalar_only=False,
         )
@@ -200,17 +200,16 @@ class StructureTensorModel(nn.Module):
         reduce: str = "mean",
         element_bias: bool = True,
         use_layer_norm: bool = True,  # layer normalization for the readout
+        edge_strategy: str = "shared",
+        atom_strategy: str = "self",
     ):
         super().__init__()
         r_cut = as_cutoff_tensor(r_cut, "r_cut")
 
         self.output_from_all_layers = output_from_all_layers
-        if output_from_all_layers:
-            num_atom_feats = num_layers
-        else:
-            num_atom_feats = 1
-
         self.backbone = Backbone(
+            edge_strategy=edge_strategy,
+            atom_strategy=atom_strategy,
             F=F,
             feature_max_L=max_L,
             polyadics_max_L=max_L,
@@ -234,8 +233,10 @@ class StructureTensorModel(nn.Module):
             residual=residual,
         )
 
-        self.readout = StructureTensor(
-            num_layers=num_layers,
+        self.readout = NaturalTensorReadout(
+            layer_max_L=self.backbone.layer_max_L
+            if output_from_all_layers
+            else self.backbone.layer_max_L[-1:],
             in_features=F,
             hidden_features=output_mlp_hidden_layers,
             output_signature=output_signature,
@@ -243,7 +244,6 @@ class StructureTensorModel(nn.Module):
             target_shift=target_shift,
             target_scale=target_scale,
             element_bias=element_bias,
-            num_atom_feats=num_atom_feats,
             use_layer_norm=use_layer_norm,
             reduce=reduce,
         )
@@ -276,7 +276,6 @@ class StructureTensorModel(nn.Module):
             edge_vector,
             edge_idx,
             atom_type,
-            num_atoms,
             return_all=self.output_from_all_layers,
             scalar_only=False,
         )

@@ -1,6 +1,5 @@
 """Utilities for converting elastic tensors to Voigt notation."""
 
-import numpy as np
 import torch
 from torch import Tensor
 
@@ -42,21 +41,13 @@ def get_voigt_projection_tensor() -> Tensor:
 
 
 if __name__ == "__main__":
-    # Create a random elastic tensor
-    from natt.sym import symmetrize
-
-    torch.manual_seed(35)
-    T = torch.randn(3, 3, 3, 3)
-    T = symmetrize(T, "ijkl=jikl=klij")
-
-    # get voigt tensor
-    M = get_voigt_projection_tensor()
-    T_v = torch.einsum("ijkl,ijklab->ab", T, M).numpy()
-
-    # Get voigt tensor using pymatgen
     from pymatgen.analysis.elasticity.elastic import ElasticTensor
 
-    ET = ElasticTensor(T)
-    T_v_2 = ET.voigt
-
-    assert np.allclose(T_v, T_v_2)
+    torch.manual_seed(35)
+    voigt = torch.randn(6, 6)
+    voigt = (voigt + voigt.T) / 2
+    tensor = torch.as_tensor(
+        ElasticTensor.from_voigt(voigt.numpy()).copy(), dtype=voigt.dtype
+    )
+    projected = torch.einsum("ijkl,ijklab->ab", tensor, get_voigt_projection_tensor())
+    torch.testing.assert_close(projected, voigt)

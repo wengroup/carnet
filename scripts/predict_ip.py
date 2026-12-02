@@ -6,7 +6,7 @@ import torch
 import tqdm
 from torch import Tensor
 
-from carnet.compact.model import InteratomicPotential
+from carnet.model.ip import InteratomicPotential
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.run import build_dataloader, get_dataset
 from carnet.training.utils import load_model

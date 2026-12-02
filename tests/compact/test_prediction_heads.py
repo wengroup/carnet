@@ -4,7 +4,7 @@ import pytest
 import torch
 from torch_geometric.data import Data
 
-from carnet.compact.model import InteratomicPotential
+from carnet.model.ip import InteratomicPotential
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 
 from .helpers import cluster

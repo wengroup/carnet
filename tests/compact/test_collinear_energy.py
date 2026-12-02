@@ -3,9 +3,9 @@
 import pytest
 import torch
 
-from carnet.compact.model import InteratomicPotential
-from carnet.compact.reciprocal import ReciprocalEdges
-from carnet.model.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
+from carnet.legacy.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
+from carnet.model.ip import InteratomicPotential
+from carnet.module.reciprocal import ReciprocalEdges
 
 from .helpers import periodic, scramble
 from .test_magnetic import squared_radial_input

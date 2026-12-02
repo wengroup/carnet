@@ -8,7 +8,6 @@ from pathlib import Path
 
 import torch
 
-from carnet.core.unit_vector_2 import get_H_numerical
 from carnet.utils import json_dump, json_load
 
 
@@ -26,6 +25,8 @@ def generate_H_unit_vector(max_l: int, dtype: torch.dtype = torch.float64) -> di
     Returns:
         dict: A dictionary containing H tensors and rules, keyed by "l-normalize".
     """
+    from carnet.legacy.core.unit_vector_2 import get_H_numerical
+
     torch.set_default_dtype(dtype)
     all_H = {}
 

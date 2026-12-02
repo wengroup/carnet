@@ -1,15 +1,6 @@
 """Lightning model for interatomic potential.
 
-This is supposed to be used with the `carnet.model.ip.InteratomicPotential` or
-`carnet.model.ip.InteratomicPotentialMagnetic` model.
-
-A single :class:`InteratomicPotentialLitModule` handles both cases:
-
-- **Standard** (``z2_sym_mode="none"`` or ``"parity"``): set ``magnetic_forces_ratio``
-  to 0 (or omit it) in the loss config.
-- **Magnetic** (``z2_sym_mode="time_reversal"``): set ``magnetic_forces_ratio > 0``
-  in the loss config. The module will automatically enable magmom gradient tracking
-  and magnetic-force loss/metrics — mirroring how stress is handled.
+Use this module with the compact interatomic potential for all four symmetry modes.
 """
 
 from itertools import chain

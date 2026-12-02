@@ -28,6 +28,7 @@ def load_model(
     reset_ema: bool = False,
     *,
     execution_preset: str | None = None,
+    dtype: torch.dtype | None = None,
 ):
     """
     Load the lightning module from checkpoint.
@@ -77,6 +78,7 @@ def load_model(
               have better performance than the "running" parameters. This is typically
               better than "running" for finetuning as well, as the "ema" parameters are
               usually more stable than the "running".
+        dtype: Construction dtype for a warm start. Compact inference defaults to the checkpoint dtype.
         reset_ema: Whether to reset the internal EMA step to zero and mark EMA as
             uninitialized after loading the checkpoint, so its averaging schedule
             starts from scratch. This can be useful for fine-tuning.
@@ -107,7 +109,7 @@ def load_model(
             overrides["other_hparams"]["model"] = model_hparams
 
     # Create model
-    from carnet.compact.model import InteratomicPotential as CompactPotential
+    from carnet.model.ip import InteratomicPotential as CompactPotential
 
     if execution_preset:
         from carnet.training.presets import execution_settings
@@ -122,7 +124,7 @@ def load_model(
     try:
         if issubclass(model_cls, CompactPotential):
             torch.set_default_dtype(
-                d["state_dict"]["model.backbone.atom_embedding.weight"].dtype
+                dtype or d["state_dict"]["model.backbone.atom_embedding.weight"].dtype
             )
         model = model_cls(**model_hparams)
         lit_model = lit_model_cls.load_from_checkpoint(
@@ -165,16 +167,23 @@ def get_git_commit(
         filename: if not None, write the commit info to this file
 
     Returns:
-        latest commit info
+        Latest commit information, or an explicit unavailable marker.
     """
     if repo_path is None:
         import carnet
 
         repo_path = Path(carnet.__file__).parents[1]
 
-    output = subprocess.check_output(["git", "log"], cwd=repo_path)
-    output = output.decode("utf-8").split("\n")[:6]
-    latest_commit = "\n".join(output)
+    try:
+        latest_commit = subprocess.check_output(
+            ["git", "log", "-1"],
+            cwd=repo_path,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            errors="replace",
+        ).rstrip()
+    except (FileNotFoundError, subprocess.CalledProcessError):
+        latest_commit = "Git revision unavailable"
 
     if filename is not None:
         with open(filename, "w") as f:

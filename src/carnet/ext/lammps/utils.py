@@ -1,3 +1,4 @@
+from math import prod
 from typing import Any, Optional, Tuple
 
 import torch
@@ -13,7 +14,7 @@ class LAMMPS_Exchange(torch.autograd.Function):
 
     @staticmethod
     def forward(ctx, feats: torch.Tensor, lammps_class: Any) -> torch.Tensor:
-        ctx.vec_len = feats[0].numel()  # Regard feats as 2D and get number of columns
+        ctx.vec_len = prod(feats.shape[1:])
         ctx.lammps_class = lammps_class
         # Ensure memory is contiguous for the C++ MPI call
         feats = feats.contiguous()
@@ -55,6 +56,12 @@ def handle_lammps(
         return node_feats
 
     n_real, n_ghost = lammps_natoms
+    if not hasattr(lammps_class, "forward_exchange"):
+        if n_ghost:
+            raise ValueError(
+                "Multilayer ML-IAP with ghost atoms requires Kokkos feature exchange"
+            )
+        return node_feats
     expected_total = n_real + n_ghost
 
     # If input already includes ghost slots, skip padding but still do exchange.

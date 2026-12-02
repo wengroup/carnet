@@ -1,8 +1,8 @@
 import torch
 from natt.utils import is_symmetric, is_traceless
 
-from carnet.core.unit_vector import Polyadics
-from carnet.module.layer import Layer, LayerMagnetic
+from carnet.legacy.core.unit_vector import Polyadics
+from carnet.legacy.layer import Layer, LayerMagnetic
 from carnet.module.radial import RadialBasis
 from carnet.utils import smooth_norm, smooth_normalize
 

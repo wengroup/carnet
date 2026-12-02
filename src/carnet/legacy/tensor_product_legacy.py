@@ -6,9 +6,9 @@ This is using the symmetrizing and then removing the trace method.
 import itertools
 
 import torch
+from natt.utils import dij, eijk, letter_index
 from torch import Tensor
 
-from carnet.core.utils import dij, eijk, letter_index
 from carnet.legacy.natural_tensor import NaturalTensors
 from carnet.legacy.reduce import remove_trace
 

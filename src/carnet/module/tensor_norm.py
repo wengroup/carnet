@@ -1,7 +1,7 @@
 """Metric-correct layer normalization of compact feature tensors."""
 
 import torch
-from natto.ops import ExactBuffers, metric, rank_slice
+from natto.ops import ExactBuffers, metric, rank_slice, slice_sizes
 from torch import Tensor, nn
 
 #: How the squared Frobenius norm of a weight-l block is divided:
@@ -45,16 +45,15 @@ class LayerNorm(ExactBuffers):
         self.eps = eps
         self.normalization = normalization
 
+        sizes = slice_sizes(L)
         divisors = {
             "norm": [1] * (L + 1),
-            "component": [2 * l + 1 for l in range(L + 1)],
+            "component": sizes,
             "cartesian_component": [3**l for l in range(L + 1)],
         }[normalization]
         for l in range(L + 1):
             self.register_exact(f"G_{l}", metric(l) / divisors[l])
-        self.register_buffer(
-            "sizes", torch.tensor([2 * l + 1 for l in range(L + 1)]), persistent=False
-        )
+        self.register_buffer("sizes", torch.tensor(sizes), persistent=False)
 
         if affine:
             self.a = nn.Parameter(torch.ones(dim, L + 1))

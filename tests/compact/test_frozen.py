@@ -4,8 +4,8 @@ import lightning
 import pytest
 import torch
 
-from carnet.compact.frozen import _publish, export_frozen, load_frozen
-from carnet.compact.model import InteratomicPotential
+from carnet.model.frozen import _publish, export_frozen, load_frozen
+from carnet.model.ip import InteratomicPotential
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from tests.compact.test_acceptance import _config
 

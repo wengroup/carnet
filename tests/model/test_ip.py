@@ -1,11 +1,11 @@
 import torch
 
-from carnet.model.force_stress import compute_forces
-from carnet.model.ip import (
+from carnet.legacy.ip import (
     InteratomicPotential,
     InteratomicPotentialCollinear,
     InteratomicPotentialMagnetic,
 )
+from carnet.model.force_stress import compute_forces
 
 
 def _make_magnetic_model_kwargs(num_atom_types):

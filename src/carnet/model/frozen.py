@@ -9,10 +9,10 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from carnet.compact.model import InteratomicPotential
+from carnet.model.ip import InteratomicPotential
 
-_FORMAT = "carnet.compact.frozen.v2"
-_LEGACY_FORMAT = "carnet.compact.frozen.v1"
+_FORMAT = "carnet.model.frozen.v2"
+_LEGACY_FORMAT = "carnet.model.frozen.v1"
 
 
 @torch.inference_mode(False)
@@ -178,7 +178,7 @@ class _FrozenMoment(nn.Module):
                 "to select its execution backend"
             )
         if self.inline:
-            from carnet.compact._frozen_triton import Message
+            from carnet.kernels._frozen_triton import Message
 
             x = atom_feats[:, 0]
             if rows is None:

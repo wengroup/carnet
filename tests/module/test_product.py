@@ -1,12 +1,12 @@
 import torch
 
-from carnet.module.product import (
+from carnet.legacy.product import (
     TensorProduct,
     TensorProductWeighted1,
     TensorProductWeighted2,
 )
-from carnet.module.product1 import TensorProduct as TensorProduct1
-from carnet.module.product2 import TensorProduct as TensorProduct2
+from carnet.legacy.product1 import TensorProduct as TensorProduct1
+from carnet.legacy.product2 import TensorProduct as TensorProduct2
 
 
 def _make_feature(NT0, NT1, NT2, NT3, B, F):

@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from carnet.compact._silu import radial_activation
+from carnet.kernels._silu import radial_activation
 
 
 @pytest.mark.parametrize("backend", ["triton", "tilelang"])

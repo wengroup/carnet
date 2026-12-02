@@ -38,13 +38,7 @@ def export_model_for_lammps_mliap(
     if use_ema:
         lit_model.ema.copy_params_from_ema_to_model()
 
-    model = lit_model.model
-
-    # Extract metadata from LitModule hyperparameters
-    hparams = lit_model.hparams["other_hparams"]["data"]
-    model.r_cut = hparams["r_cut"]
-
-    mliap_model = LAMMPS_MLIAP_CarNet(model)
+    mliap_model = LAMMPS_MLIAP_CarNet(lit_model.model)
 
     torch.save(mliap_model, model_path.stem + "-lammps_mliap.pt")
 

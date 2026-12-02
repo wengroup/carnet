@@ -3,7 +3,7 @@ from natt.utils import is_symmetric_traceless
 from torch import Tensor
 
 from carnet import SETTINGS
-from carnet.core.utils import check_shape
+from carnet.legacy.core.utils import check_shape
 from carnet.legacy.signature import Signature
 
 

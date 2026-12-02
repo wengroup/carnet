@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 from natt.ops import simplify_linear_combination
 
-from carnet.core.unit_vector_2 import get_H, get_H_numerical
+from carnet.legacy.core.unit_vector_2 import get_H, get_H_numerical
 from carnet.utils import yaml_dump
 
 

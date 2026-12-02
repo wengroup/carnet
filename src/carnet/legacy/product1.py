@@ -1,15 +1,12 @@
 r"""
 Product of natural tensors.
 
-This module provides an intermediate optimized implementation of the tensor
-product between two feature tensors. It is a faster version of `product1.py`
-but is surpassed by `product.py`.
+This module provides the original, unoptimized reference implementation of the
+tensor product between two feature tensors. It uses Python loops to iterate
+over every path and every rank, performing separate `torch.einsum` calls for
+each.
 
-The optimization is achieved by pre-combining the transformation matrices H
-for all paths that lead to the same output rank l3 into a single
-"super-tensor" H_combined_l3. However, unlike `product.py`, this version
-still materializes an intermediate tensor with an explicit path dimension
-before applying the kernel weights.
+For more efficient implementations, see `product.py` and `product2.py`.
 """
 
 from pathlib import Path
@@ -18,7 +15,7 @@ from typing import Optional
 import torch
 from torch import Tensor, nn
 
-from carnet.core.generate_H import load_H_tensor_and_rule
+from carnet.legacy.core.generate_H import load_H_tensor_and_rule
 from carnet.module.linear import LinearCombination
 from carnet.module.rank_defaults import check_rank
 from carnet.module.utils import get_paths
@@ -26,7 +23,7 @@ from carnet.utils import BufferList
 
 
 class TensorProduct(nn.Module):
-    r"""
+    """
     Tensor product of two feature tensors.
 
     z_L3 = x_L1 \otimes y_L2
@@ -48,9 +45,6 @@ class TensorProduct(nn.Module):
 
     The innermost dim `T` can be sliced to get the natural tensors of rank l:
     x_l = x[..., [3**l-1]//2 : [3**(l+1)-1]//2]
-
-    This class optimizes the forward pass by batching all paths for each output rank
-    l3 into a single einsum operation.
     """
 
     def __init__(
@@ -81,7 +75,7 @@ class TensorProduct(nn.Module):
                 rank up to the maximum rank of the input feature tensors, namely
                 0, 1, ..., max(L1, L2).
             normalize: normalization method for the output tensor. Options are:
-                `unity` or `none`. See `carnet.core.tp.tp_even`.
+                `unity` or `none`. See `carnet.legacy.core.tp.tp_even`.
             path_mode: mode to construct the paths from L1 and L2 to L3. Options are:
                 `full`, `camp`, or `lite`. See `carnet.module.utils.get_paths`.
             l2_even: Parity convention of the second input under the constrained Z2
@@ -120,6 +114,9 @@ class TensorProduct(nn.Module):
         # Each (l1, l2, l3) has its own kernel parameters
         self.kernels = nn.ModuleList()
 
+        # Buffers for H tensors for each path
+        self.path_H = nn.ModuleDict()
+
         H_data = self._get_H_tensor_and_rule()
 
         for l3 in self.L3:
@@ -131,30 +128,14 @@ class TensorProduct(nn.Module):
             else:
                 self.kernels.append(LinearCombination(len(paths_l3), F))
 
-        T1 = (3 ** (L1 + 1) - 1) // 2
-        T2 = (3 ** (L2 + 1) - 1) // 2
+            # Store H tensors for this l3 in a BufferList
+            Hs = []
+            for path in paths_l3:
+                l1, l2, _ = path
+                key = f"{l1}-{l2}-{l3}-{normalize}"
+                Hs.append(H_data[key]["H"])
 
-        # Precompute indices for slicing weight tensor R if provided as a tensor
-        self._l3_path_slices = []
-        start_idx = 0
-        for l3 in self.L3:
-            num_paths = len(self.paths[l3])
-            self._l3_path_slices.append(slice(start_idx, start_idx + num_paths))
-            start_idx += num_paths
-
-        H_combined = []
-        for l3 in self.L3:
-            paths_l3 = self.paths[l3]
-            # Combined H tensor for all paths of this l3
-            # Shape: (Np, 3^l3, T1, T2)
-            H_combined_l3 = torch.zeros(len(paths_l3), 3**l3, T1, T2)
-            for j, (l1, l2, _) in enumerate(paths_l3):
-                H = H_data[f"{l1}-{l2}-{l3}-{normalize}"]["H"]
-                start1, end1 = (3**l1 - 1) // 2, (3 ** (l1 + 1) - 1) // 2
-                start2, end2 = (3**l2 - 1) // 2, (3 ** (l2 + 1) - 1) // 2
-                H_combined_l3[j, :, start1:end1, start2:end2] = H
-            H_combined.append(H_combined_l3)
-        self.H_combined = BufferList(H_combined, persistent=False)
+            self.path_H[str(l3)] = BufferList(Hs, persistent=False)
 
     def forward(self, x: Tensor, y: Tensor, R: Optional[Tensor] = None) -> Tensor:
         """
@@ -179,37 +160,48 @@ class TensorProduct(nn.Module):
             assert R is not None, "Weights are needed for atomic moment, but R is None"
 
         z = []
+        path_idx = 0
         for idx, l3 in enumerate(self.L3):
-            H_combined_l3 = self.H_combined[idx]
+            l3_H = self.path_H[str(l3)]
             kernel = self.kernels[idx]
 
-            if self.for_atomic_moment:
-                # Slice weight tensor R: (..., Np, F)
-                W_l3 = R[..., self._l3_path_slices[idx], :]
-                # H_combined_l3: (Np, 3^l3, T1, T2)
-                # W_l3: (..., Np, F)
-                # x: (..., F, T1)
-                # y: (..., T2)
-                # Result z_l3_paths: (..., Np, F, 3^l3)
-                z_l3_paths = torch.einsum(
-                    "pabc, ...pF, ...Fb, ...c -> ...pFa", H_combined_l3, W_l3, x, y
-                )
-            else:
-                # H_combined_l3: (Np, 3^l3, T1, T2)
-                # x: (..., F, T1)
-                # y: (..., F, T2)
-                # Result z_l3_paths: (..., Np, F, 3^l3)
-                z_l3_paths = torch.einsum(
-                    "pabc, ...Fb, ...Fc -> ...pFa", H_combined_l3, x, y
-                )
+            z_l3_list = []  # z_l3 from all paths
+            for j, (l1, l2, _) in enumerate(self.paths[l3]):
+                H = l3_H[j]
 
-            if kernel is None:
-                z_l3 = z_l3_paths.squeeze(-3)
-            else:
-                # Linear combination of all Np paths to l3, (..., F, 3^l3)
-                z_l3 = kernel(z_l3_paths)
+                # x_l1: (..., F, 3^l1)
+                # y_l2: (..., F, 3^l2) or (..., 3^l2)
+                # int() needed for TorchScript
+                x_l1 = x[..., int((3**l1 - 1) // 2) : int((3 ** (l1 + 1) - 1) // 2)]
+                y_l2 = y[..., int((3**l2 - 1) // 2) : int((3 ** (l2 + 1) - 1) // 2)]
 
-            z.append(z_l3)
+                if self.for_atomic_moment:
+                    w = R[..., path_idx, :]
+                    # H: (3^l3, 3^l1, 3^l2)
+                    # x: (..., F, 3^l1)
+                    # y: (..., 3^l2)
+                    # w: (..., F)
+                    # z_tmp: (..., F, 3**l3)
+                    z_tmp = torch.einsum("aAB,...FA,...B,...F->...Fa", H, x_l1, y_l2, w)
+                else:
+                    # H: (3^l3, 3^l1, 3^l2)
+                    # x: (..., F, 3^l1)
+                    # y: (..., F, 3^l2)
+                    # z_tmp: (..., F, 3**l3)
+                    z_tmp = torch.einsum("aAB,...A,...B->...a", H, x_l1, y_l2)
+
+                z_l3_list.append(z_tmp)  # list of tensors of shape (..., F, 3**l3)
+                path_idx += 1
+
+            # Combine paths for current l3
+            if len(z_l3_list) == 1:
+                z_l3_combined = z_l3_list[0]  # (..., F, 3**l3)
+            else:
+                z_l3_stack = torch.stack(z_l3_list, dim=-3)  # (..., Np, F, 3**l3)
+                # Linear combination of all Np paths to l3, (..., F, 3 ** l3)
+                z_l3_combined = kernel(z_l3_stack)
+
+            z.append(z_l3_combined)
 
         # Combine all l3 ranks in the last dim
         z = torch.cat(z, dim=-1)  # (..., F, T3)
@@ -219,5 +211,5 @@ class TensorProduct(nn.Module):
     @classmethod
     def _get_H_tensor_and_rule(cls) -> dict:
         """Load the pre-computed H tensors."""
-        filename = Path(__file__).parent.parent / "core" / "H_tensor_and_rule.json.gz"
+        filename = Path(__file__).parent / "core" / "H_tensor_and_rule.json.gz"
         return load_H_tensor_and_rule(filename, mode="flatten")

@@ -7,7 +7,6 @@ from lightning import Trainer
 from torch.utils.data import DataLoader
 from torch_geometric.data import Batch
 
-from carnet.compact.model import InteratomicPotential
 from carnet.data.dataset import ConcatDatasetIP, DatasetIP
 from carnet.data.routing import PredictionHeadDataset
 from carnet.data.sampler import (
@@ -16,6 +15,7 @@ from carnet.data.sampler import (
     ReplaySampler,
 )
 from carnet.data.species import SpeciesMap
+from carnet.model.ip import InteratomicPotential
 from carnet.utils import timer
 
 from . import config_ip, config_ip_collinear, config_ip_magnetic
@@ -72,22 +72,55 @@ def prepare_compact_run(config: dict):
                     config["trainer"][key] = previous["trainer"][key]
 
     if preset:
-        device, settings = execution_settings(preset, mode)
-        config["model"].update(settings)
-        config["trainer"].update(
-            accelerator="gpu" if device == "cuda" else "cpu", devices=1
+        config["model"].update(
+            training_preset_settings(preset, mode, config["trainer"])
         )
     torch.set_default_dtype(getattr(torch, config.get("default_dtype", "float32")))
     config["model_storage"] = "compact"
     sharing = config["model"].get("radial_sharing", "reciprocal")
     config["data"].setdefault("reciprocal", None if sharing == "reciprocal" else False)
-    resolver = {
-        "collinear": config_ip_collinear,
-        "time_reversal": config_ip_magnetic,
-    }.get(mode, config_ip)
+    resolver = ip_config_resolver(mode)
     resolver.process_config(config)
 
     return resolver, saved
+
+
+def training_preset_settings(preset: str, mode: str, trainer: dict) -> dict:
+    """Apply a preset's device to the trainer and return its model settings.
+
+    Args:
+        preset: Execution preset name.
+        mode: Model symmetry mode.
+        trainer: Trainer configuration to update in place.
+
+    Returns:
+        Operator settings for the selected mode.
+    """
+    device, settings = execution_settings(preset, mode)
+    trainer.update(accelerator="gpu" if device == "cuda" else "cpu", devices=1)
+
+    return settings
+
+
+def ip_config_resolver(mode: str):
+    """Select the dataset and model configuration rules for an IP symmetry mode.
+
+    Args:
+        mode: The checkpoint or training configuration's symmetry mode.
+
+    Returns:
+        The configuration module for ordinary, collinear, or vector-magnetic data.
+
+    Raises:
+        ValueError: If the mode is unknown.
+    """
+    if mode in ("none", "parity"):
+        return config_ip
+    if mode == "collinear":
+        return config_ip_collinear
+    if mode == "time_reversal":
+        return config_ip_magnetic
+    raise ValueError(f"Unknown interatomic-potential symmetry mode {mode!r}")
 
 
 def build_compact_ip(config, dataset, resolver, saved):
@@ -147,7 +180,7 @@ def collate_graphs(graphs):
     if "reciprocal_index" in batch:
         from natto.ops import WeightRows
 
-        from carnet.compact.reciprocal import ReciprocalEdges
+        from carnet.module.reciprocal import ReciprocalEdges
 
         representatives, reverse = batch.pop("reciprocal_index").unbind()
         rows = batch.pop("radial_row")

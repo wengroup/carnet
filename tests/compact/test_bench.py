@@ -529,7 +529,7 @@ def test_check_uses_selected_radial_rows(monkeypatch, mode, system_name):
     evaluate = bench.evaluate
 
     def observe(model, system, **kwargs):
-        if model.__class__.__module__ == "carnet.compact.model":
+        if model.__class__.__module__ == "carnet.model.ip":
             rows = system.get("reciprocal")
             observed.append(
                 len(rows.representative_edge)

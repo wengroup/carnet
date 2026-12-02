@@ -5,6 +5,13 @@ from typing import Any, Optional, Tuple
 from torch import Tensor, nn
 
 from carnet.ext.lammps.utils import handle_lammps, truncate_ghosts
+from carnet.module.linear import (
+    SlicedLinearMap,
+    SlicedLinearMap2,
+    SlicedLinearMap3,
+    SlicedLinearMap4,
+)
+from carnet.module.rank_defaults import resolve_atomic_moment_rank_default
 
 from .atomic_moment import (
     AtomicMoment,
@@ -13,13 +20,6 @@ from .atomic_moment import (
     AtomicMomentMagneticFirst,
 )
 from .hyper_moment import HyperMoment
-from .linear import (
-    SlicedLinearMap,
-    SlicedLinearMap2,
-    SlicedLinearMap3,
-    SlicedLinearMap4,
-)
-from .rank_defaults import resolve_atomic_moment_rank_default
 
 
 def _parse_weight_mode(mode: str) -> tuple[str, int | None]:

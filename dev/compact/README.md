@@ -261,7 +261,7 @@ For a physical graph, prepare the indices once and pass them to the compact
 potential on each evaluation:
 
 ```python
-from carnet.compact.reciprocal import ReciprocalEdges
+from carnet.module.reciprocal import ReciprocalEdges
 
 pairs = ReciprocalEdges.from_graph(edge_idx, integer_image_shifts).to(device)
 energy, atomic_energies = model(
@@ -280,14 +280,14 @@ Keep the regular compact checkpoint for exact inference and training resumption.
 For a single-sector nonmagnetic potential, export a separate file after training:
 
 ```shell
-python -m carnet.compact.frozen compact.ckpt inference.pt --weights ema
+python -m carnet.model.frozen compact.ckpt inference.pt --weights ema
 ```
 
 Select `running` (the default) or `ema` explicitly when comparing predictions.
 Frozen inference requires float32 checkpoint weights for the selected parameter set
 and records float32 as the inference dtype. The default table has 512 cubic intervals per layer. The export refuses an
 existing destination. Reload with
-`from carnet.compact.frozen import load_frozen` and
+`from carnet.model.frozen import load_frozen` and
 `model = load_frozen("inference.pt", device="cuda")`. Pass the usual compact
 model inputs, including the optional reciprocal edge map. CUDA uses inline
 Triton lookup; CPU uses the PyTorch reference. Keep coordinate gradients

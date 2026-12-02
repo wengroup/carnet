@@ -5,8 +5,8 @@ from functools import partial
 import pytest
 import torch
 
-from carnet.compact.model import InteratomicPotential
-from carnet.compact.reciprocal import ReciprocalEdges
+from carnet.model.ip import InteratomicPotential
+from carnet.module.reciprocal import ReciprocalEdges
 
 from .helpers import energy_forces_stress, periodic
 from .test_model import config

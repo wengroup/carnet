@@ -7,14 +7,14 @@ from ase.calculators.calculator import (
     all_changes,
 )
 
-from carnet.compact.model import InteratomicPotential
-from carnet.compact.reciprocal import ReciprocalEdges
 from carnet.data.data import Config, get_edge_vec_single
 from carnet.model.force_stress import (
     apply_strain_single_config,
     compute_forces,
     compute_forces_stress_single_config,
 )
+from carnet.model.ip import InteratomicPotential
+from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.utils import load_model
 

@@ -18,14 +18,14 @@ from ase.md.verlet import VelocityVerlet
 from lightning import Trainer
 from torch_geometric.loader import DataLoader
 
-from carnet.compact.frozen import export_frozen, load_frozen
-from carnet.compact.model import InteratomicPotential as CompactIP
-from carnet.compact.reciprocal import ReciprocalEdges
 from carnet.data.data import Config, get_edge_vec_batch
 from carnet.data.species import SpeciesMap
 from carnet.ext.ase.calculator import CarnetCalculator
+from carnet.legacy.ip import InteratomicPotential as FullIP
 from carnet.model.force_stress import apply_strain, compute_forces_stress
-from carnet.model.ip import InteratomicPotential as FullIP
+from carnet.model.frozen import export_frozen, load_frozen
+from carnet.model.ip import InteratomicPotential as CompactIP
+from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.utils import load_model
 
