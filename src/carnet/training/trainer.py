@@ -9,7 +9,7 @@ from torch.utils.data import DataLoader
 from torchmetrics import MeanAbsoluteError, MeanSquaredError
 from tqdm import tqdm
 
-from carnet.core.convert import Converter
+from carnet.data.convert import Converter
 from carnet.model.elastic import get_voigt_projection_tensor
 
 logging.basicConfig(level=logging.INFO)  # Set log level to INFO

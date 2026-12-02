@@ -13,7 +13,7 @@ from lightning.pytorch.cli import instantiate_class
 from torch import Tensor, nn
 from torchmetrics import MeanAbsoluteError, MeanSquaredError
 
-from carnet.core.convert import Converter
+from carnet.data.convert import Converter
 from carnet.data.data import get_edge_vec_batch
 from carnet.model.force_stress import compute_forces
 

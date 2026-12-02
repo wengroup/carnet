@@ -2,7 +2,7 @@ import pytest
 import torch
 from natto.intrinsic_symmetry import impose_symmetry
 
-from carnet.core.convert import Converter
+from carnet.data.convert import Converter
 
 
 @pytest.mark.parametrize(

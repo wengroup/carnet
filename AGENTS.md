@@ -36,8 +36,7 @@ mypy src/
 On this branch we only care about **interatomic potentials**. When making
 changes, touch only the IP code path and its configs:
 
-- Code: `src/carnet/model/ip.py`, `src/carnet/model/backbone.py`,
-  `src/carnet/module/layer.py`, `src/carnet/module/linear.py`, plus the
+- Code: `src/carnet/model/ip.py`, `src/carnet/module/magnetic.py`, `src/carnet/module/linear.py`, plus the
   shared modules they pull in.
 - Scripts: `scripts/train_ip.py`, `scripts/predict_ip.py`,
   `scripts/finetune_ip.py`.
@@ -60,48 +59,31 @@ CarNet implements **Cartesian Natural Tensor Networks** for atomistic ML. "Natur
 
 ### Tensor representation
 
-Feature tensors have shape `(Na, Nz, F, T)`:
-- `Na` — number of atoms
-- `Nz` — Z2 symmetry sectors: 1 for no symmetry, 2 for parity or time-reversal
-- `F` — channel dimension
-- `T = (3^(L+1) − 1) / 2` — packed Cartesian components for max rank L (rank 0 through L concatenated)
+Compact atom features have shape `(Na, S, F, W)`, with one row per atom, `S` symmetry sectors, and `F` channels. Each channel stores `2*l + 1` independent Cartesian components of rank `l`. Ranks zero through `L` occupy `W = (L + 1)**2` components. In Python, the rank-`l` slice is `x[..., l**2 : (l + 1)**2]`.
 
-For rank `l`, the component slice is indexed as `[..., (3^l−1)//2 : (3^(l+1)−1)//2]`.
+At `L = 2`, the scalar, vector, and rank-2 blocks occupy `0:1`, `1:4`, and `4:9`. The legacy full-storage representation stores all nine Cartesian entries for rank 2, giving 13 entries across those same three ranks.
 
 ### Z2 symmetry modes
 
-| `z2_sym_mode` | `Nz` | Backbone/Layer class | Use case |
-|---|---|---|---|
-| `"none"` | 1 | `Backbone` / `Layer` | No symmetry |
-| `"parity"` | 2 | `Backbone` / `Layer` | Spatial inversion (polar=sector 0, axial=sector 1) |
-| `"time_reversal"` | 2 | `BackboneMagnetic` / `LayerMagnetic` | Noncollinear magnetic (3D magmom) |
-| `"collinear"` | 2 | `BackboneCollinear` / `LayerCollinear` | Collinear magnetic (signed scalar magmom; time-even/odd sectors, gated by `1` and `m/m0`) |
+All four modes use `carnet.model.ip.InteratomicPotential`, `Backbone`, and `Layer`. The model configuration selects the mode with `z2_sym_mode`. The table gives the sector count before optional final-layer pruning.
 
-### Core tensor product (`src/carnet/core/`)
+| `z2_sym_mode` | Sectors | Physical input and symmetry |
+|---|---|---|
+| `"none"` | 1 | Nonmagnetic, without a separate parity sector |
+| `"parity"` | 2 | Nonmagnetic, with spatial inversion symmetry |
+| `"collinear"` | 2 | Signed scalar magnetic moment per atom, with time-reversal symmetry |
+| `"time_reversal"` | 2 | Three-component magnetic moment per atom, with time-reversal symmetry |
 
-`tp.py` implements `tp_even` / `tp_odd` — the fundamental contraction Z_{l3} = X_{l1} ⊗ Y_{l2}. The coupling coefficient tensor **H** is pre-computed by the external `natt` package and cached in `H_tensor_and_rule.json.gz`. The einsum rule stored alongside it drives `torch.einsum`. This is the performance-critical path.
+### Model building blocks
 
-The `natt` library (`github.com/mjwen/natt`) provides `get_H_numerical_even` / `get_H_numerical_odd`; carnet wraps them with an on-device cache in `H_TENSOR_AND_RULE_ON_DEVICE`.
+- `src/carnet/model/ip.py` defines the shared backbone and interaction layer. Each layer uses an atomic moment for neighbor messages and a hypermoment for correlations between features on the same atom. The magnetic message implementations live in `src/carnet/module/magnetic.py`.
+- `src/carnet/module/harmonics.py` computes compact edge harmonics. `src/carnet/module/product.py` implements compact tensor products. The full-storage reference contractions and their coefficient tables live in `src/carnet/legacy/core/`.
+- `src/carnet/module/linear.py` supplies rank-aware channel maps, including shared and species-conditioned weights. Radial basis functions live in `src/carnet/module/radial.py`.
 
-### Module building blocks (`src/carnet/module/`)
+### Model entry points
 
-| Module | Role |
-|---|---|
-| `AtomicMoment` | Message passing: contracts neighbor features × position polyadics (unit-vector outer products) with a radial-MLP weight, one weight per coupling path (l1, l2, l3) |
-| `HyperMoment` | Higher-order correlation: iterative self-tensor-products of the atom features up to `max_degree` |
-| `LayerBase` / `Layer` / `LayerMagnetic` / `LayerCollinear` | One interaction layer = pre-AM linear mix → AtomicMoment → channel linear → HyperMoment → residual |
-| `RadialBasis` | Distance → Bessel/Chebyshev basis with envelope damping |
-| `Polyadics` | Unit-vector outer products: r̂ ⊗ r̂ ⊗ … (even/odd split for Z2 modes) |
-| `SlicedLinearMap` / `SlicedLinearMap2` / `SlicedLinearMap3` / `SlicedLinearMap4` | Rank-aware channel mixing (independent per-rank weights). Backs the four species-conditioning modes: `Map` → `species_none` (shared `W_FF'`), `Map2` → `species_full` (one `W_FF'z` per species), `Map3` → `species_scale` (`s_F'z * W_FF' * s_Fz`), `Map4` → `species_lowrank_<n>` (`W_FF' + U_F'nz * V_nFz`, LoRA-init). See `Layer.atomic_moment_weight_mode` / `residual_weight_mode`. |
-| `TensorProductWeighted1` / `TensorProductWeighted2` | TP + per-path radial weights for Nz=1 / Nz=2 |
-
-### Models (`src/carnet/model/`)
-
-- **`InteratomicPotential`** — energy/force/stress model (most common). Wraps `Backbone` (max_out_L=0, scalar-only) + `StructureScalar` readout. Optionally adds `ZBLEnergy`.
-- **`InteratomicPotentialMagnetic`** / **`InteratomicPotentialCollinear`** — variants for magnetic systems.
-- **`TensorModel`** — predicts a tensorial property (e.g. polarizability). Uses `Backbone` with non-zero `max_out_L` + rank-appropriate readout.
-- **`Backbone`** — stacks N `Layer` modules; pre-computes `RadialBasis` and `Polyadics` once per forward, then pipes through layers. Returns all layer outputs (`return_all=True`) for multi-layer readout.
-- **Readout** (`readout.py`): `StructureScalar` takes scalar features from all layers, applies layer-wise linear + final MLP, sums atomically to structure energy.
+- `carnet.model.ip.InteratomicPotential` combines scalar backbone features with a `StructureScalar` energy readout and optional ZBL repulsion.
+- `AtomicTensorModel` and `StructureTensorModel` in `carnet.model.tensor_model` use the compact backbone for atomic and structure-level tensor predictions.
 
 ### Data pipeline (`src/carnet/data/`)
 
@@ -111,9 +93,8 @@ The `natt` library (`github.com/mjwen/natt`) provides `get_H_numerical_even` / `
 
 ### Training (`src/carnet/training/`)
 
-Training uses PyTorch Lightning. Key classes:
-- `InteratomicPotentialLitModule` (`pl_ip.py`) — LightningModule for IP training (energy, forces, stress losses).
-- `InteratomicPotentialMagneticLitModule` — variant for magnetic models.
+All four IP modes use `InteratomicPotentialLitModule` in `pl_ip.py` for Lightning training, including magnetic-force losses when configured.
+
 - Training scripts are in `scripts/` (e.g. `train_ip.py`) and accept YAML config + CLI overrides. Logging via Wandb.
 
 ### External interfaces (`src/carnet/ext/`)
@@ -123,7 +104,7 @@ Training uses PyTorch Lightning. Key classes:
 
 ### Legacy (`src/carnet/legacy/`)
 
-Older, unbatched implementations (`NaturalTensors` class, `TensorProduct` operating on `NaturalTensors` objects). Kept for reference and regression tests. New code should use the batched modules in `carnet.module`.
+The full-storage model and tensor operations remain here for comparisons with the compact implementation.
 
 ### Global settings
 

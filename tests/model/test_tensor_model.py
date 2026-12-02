@@ -2,7 +2,7 @@ import torch
 from lightning import seed_everything
 from natto.utils import is_symmetric, is_traceless
 
-from carnet.core.convert import Converter
+from carnet.data.convert import Converter
 from carnet.model.tensor_model import AtomicTensorModel, StructureTensorModel
 from carnet.utils import get_rotation_matrix
 

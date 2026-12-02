@@ -1,10 +1,7 @@
-"""Correctness tests for ``get_neigh`` (matscipy and ASE backends).
+"""Correctness tests for ``get_neigh``.
 
 Tests pin down hand-derived expected values on a simple dimer and check
 structural invariants on a 2-atom BCC Fe cell.
-
-Both backends (``carnet.data.neighbor`` — matscipy; ``carnet.data.neighbor1``
-— ASE) must satisfy every test.
 """
 
 from itertools import product
@@ -13,12 +10,7 @@ import numpy as np
 import pytest
 from ase.build import bulk
 
-from carnet.data import neighbor, neighbor1
-
-BACKENDS = [
-    pytest.param(neighbor.get_neigh, id="matscipy"),
-    pytest.param(neighbor1.get_neigh, id="ase"),
-]
+from carnet.data.neighbor import get_neigh
 
 
 def _dimer():
@@ -64,8 +56,7 @@ def _expected_from_triples(triples):
 # ---------- dimer tests ----------
 
 
-@pytest.mark.parametrize("get_neigh", BACKENDS)
-def test_separated_dimer(get_neigh):
+def test_separated_dimer():
     _, pos, pbc = _dimer()
     edges, shifts, vectors, counts = get_neigh(
         pos, include_edge_vector=True, r_cut=0.9, pbc=pbc
@@ -75,9 +66,8 @@ def test_separated_dimer(get_neigh):
     assert shifts.shape == vectors.shape == (0, 3)
 
 
-@pytest.mark.parametrize("get_neigh", BACKENDS)
 @pytest.mark.parametrize("use_cell", [True, False], ids=["cell=2I", "cell=None"])
-def test_dimer_no_pbc(get_neigh, use_cell):
+def test_dimer_no_pbc(use_cell):
     cell, pos, pbc = _dimer()
     edge_index, S, D, num_neigh = get_neigh(
         pos,
@@ -100,8 +90,7 @@ def test_dimer_no_pbc(get_neigh, use_cell):
     np.testing.assert_array_equal(num_neigh, [1, 1])
 
 
-@pytest.mark.parametrize("get_neigh", BACKENDS)
-def test_dimer_pbc_x_only(get_neigh):
+def test_dimer_pbc_x_only():
     cell, pos, _ = _dimer()
     edge_index, S, D, num_neigh = get_neigh(
         pos, include_edge_vector=True, r_cut=1.5, pbc=(True, False, False), cell=cell
@@ -122,8 +111,7 @@ def test_dimer_pbc_x_only(get_neigh):
     np.testing.assert_array_equal(num_neigh, [2, 2])
 
 
-@pytest.mark.parametrize("get_neigh", BACKENDS)
-def test_dimer_self_interaction(get_neigh):
+def test_dimer_self_interaction():
     cell, pos, pbc = _dimer()
     edge_index, S, D, num_neigh = get_neigh(
         pos,
@@ -152,9 +140,8 @@ def test_dimer_self_interaction(get_neigh):
 # ---------- BCC Fe tests ----------
 
 
-@pytest.mark.parametrize("get_neigh", BACKENDS)
 @pytest.mark.parametrize("pbc", list(product([False, True], repeat=3)))
-def test_bcc_fe_invariants(get_neigh, pbc):
+def test_bcc_fe_invariants(pbc):
     cell, pos, _ = _bcc_fe()
     pbc = tuple(pbc)
 
@@ -180,11 +167,10 @@ def test_bcc_fe_invariants(get_neigh, pbc):
     assert np.all(np.linalg.norm(D, axis=1) <= 5.0 + 1e-10)
 
 
-@pytest.mark.parametrize("get_neigh", BACKENDS)
 @pytest.mark.parametrize(
     "pbc", [pbc for pbc in product([False, True], repeat=3) if not all(pbc)]
 )
-def test_bcc_fe_perturb_non_periodic_axes(get_neigh, pbc):
+def test_bcc_fe_perturb_non_periodic_axes(pbc):
     """Shrinking the cell along non-periodic axes must not change the result."""
     pbc = tuple(pbc)
 
@@ -205,8 +191,7 @@ def test_bcc_fe_perturb_non_periodic_axes(get_neigh, pbc):
     np.testing.assert_array_equal(a[3], b[3])
 
 
-@pytest.mark.parametrize("get_neigh", BACKENDS)
-def test_bcc_fe_cell_none_matches_explicit_cell(get_neigh):
+def test_bcc_fe_cell_none_matches_explicit_cell():
     cell, pos, _ = _bcc_fe()
     a = get_neigh(
         pos, include_edge_vector=True, r_cut=5.0, pbc=(False, False, False), cell=cell
@@ -223,8 +208,7 @@ def test_bcc_fe_cell_none_matches_explicit_cell(get_neigh):
     np.testing.assert_array_equal(a[3], b[3])
 
 
-@pytest.mark.parametrize("get_neigh", BACKENDS)
-def test_bcc_fe_self_interaction_adds_n_atoms_edges(get_neigh):
+def test_bcc_fe_self_interaction_adds_n_atoms_edges():
     """Switching self_interaction on must add exactly n_atoms self-edges."""
     cell, pos, pbc = _bcc_fe()
 

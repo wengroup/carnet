@@ -13,7 +13,7 @@ from lightning.pytorch.cli import instantiate_class
 from torch import Tensor, nn
 from torchmetrics import MeanAbsoluteError, MeanSquaredError
 
-from carnet.core.convert import Converter
+from carnet.data.convert import Converter
 from carnet.model.elastic import get_voigt_projection_tensor
 
 

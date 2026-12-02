@@ -7,7 +7,7 @@ import tqdm
 from torch import Tensor
 from torch_geometric.loader.dataloader import DataLoader
 
-from carnet.core.convert import Converter
+from carnet.data.convert import Converter
 from carnet.data.dataset import DatasetTensor
 from carnet.data.species import SpeciesMap
 from carnet.model.tensor_model import AtomicTensorModel
