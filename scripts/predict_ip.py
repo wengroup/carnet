@@ -6,7 +6,7 @@ import torch
 import tqdm
 from torch import Tensor
 
-from carnet.model.ip import InteratomicPotentialMagnetic
+from carnet.compact.model import InteratomicPotential
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.run import build_dataloader, get_dataset
 from carnet.training.utils import load_model
@@ -48,7 +48,7 @@ def predict(
     map_location: str = "cpu",
     batch_size: int = 20,
     prediction_head: int = 0,
-    model_class=InteratomicPotentialMagnetic,
+    execution_preset: str | None = None,
 ) -> Tensor:
     """
     Predict energy.
@@ -58,29 +58,29 @@ def predict(
         checkpoint: Path to the checkpoint file.
         map_location: Device to load the model on and run the predictions.
         batch_size: Number of structures per prediction batch.
-        model_class: Potential class used to train the checkpoint.
+        execution_preset: Override the checkpoint execution settings and device.
         prediction_head: Prediction head to use. Head 0 is the default target.
 
     Returns:
         energy: shape (N,), energy of each configuration
     """
 
-    d = torch.load(checkpoint, map_location=map_location, weights_only=True)
-    data_config = d["hyper_parameters"]["other_hparams"]["data"]
+    if execution_preset:
+        from carnet.training.presets import execution_settings
 
-    dtype = d["state_dict"]["model.backbone.atom_embedding.weight"].dtype
-    del d
+        map_location, _ = execution_settings(execution_preset, "none")
+    model = load_model(
+        InteratomicPotentialLitModule,
+        InteratomicPotential,
+        checkpoint,
+        map_location,
+        execution_preset=execution_preset,
+    ).to(map_location)
+    data_config = model.hparams["other_hparams"]["data"]
+    backbone = model.model.backbone
     previous_dtype = torch.get_default_dtype()
     try:
-        torch.set_default_dtype(dtype)
-        model = load_model(
-            InteratomicPotentialLitModule,
-            model_class,
-            checkpoint,
-            map_location,
-        )
-
-        backbone = model.model.backbone
+        torch.set_default_dtype(backbone.atom_embedding.weight.dtype)
         loader = get_dataloader(
             filename=filename,
             atomic_number=data_config["atomic_number"],
@@ -167,23 +167,28 @@ def plot_parity(x, y, filename: str = "parity.pdf"):
 
 
 if __name__ == "__main__":
-    filename = (
-        # "/Users/mjwen/Packages/camp_analysis/dataset/nequip_LiPS/train_100_LiPS.json"
-        "/Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MnGe/MnGe_n20.json"
-    )
+    import argparse
 
-    # To generate an example checkpoint, run `train_ip.py` first
-    checkpoint = "./last_epoch.ckpt"
-
-    # Device to run it
-    device = "cpu"  # e.g. cpu, cuda
+    parser = argparse.ArgumentParser()
+    parser.add_argument("filename")
+    parser.add_argument("checkpoint")
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--execution-preset")
+    args = parser.parse_args()
+    filename, checkpoint, device = args.filename, args.checkpoint, args.device
 
     # Get references and predictions
     e_ref, n_atoms = get_references(filename)
-    e_ref = e_ref.to(device)
-    n_atoms = n_atoms.to(device)
+    e_ref = e_ref.cpu()
+    n_atoms = n_atoms.cpu()
 
-    e_pred = predict(filename, checkpoint, map_location=device, batch_size=20)
+    e_pred = predict(
+        filename,
+        checkpoint,
+        map_location=device,
+        batch_size=20,
+        execution_preset=args.execution_preset,
+    ).cpu()
 
     # Overall metrics
     e_mae = torch.mean(torch.abs(e_ref - e_pred))
@@ -199,7 +204,7 @@ if __name__ == "__main__":
 
     # Distribution of energy errors
     e_diff = e_pred - e_ref
-    plot_hist(e_diff.numpy(), "E_pred - E_ref", "energy_diff")
+    plot_hist(e_diff.cpu().numpy(), "E_pred - E_ref", "energy_diff")
 
     # Plot parity e_pred vs e_ref
-    plot_parity(e_ref.numpy(), e_pred.numpy(), filename="parity.pdf")
+    plot_parity(e_ref.cpu().numpy(), e_pred.cpu().numpy(), filename="parity.pdf")

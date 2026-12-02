@@ -1,0 +1,21 @@
+device: cuda
+model:
+  backend: tilelang
+  edge_strategy: fused
+  atom_strategy: fused
+  radial_sharing: reciprocal
+  path_weight_mode: folded
+  tiled_first_layer: false
+  indexed_sender_moment: false
+  moment_tp_strategy: dense
+  radial_silu: torch
+  collinear_mixing: null
+  prune_final_sector: false
+modes:
+  parity:
+    path_weight_mode: original
+  collinear:
+    collinear_mixing: tilelang
+  time_reversal:
+    tiled_first_layer: true
+    moment_tp_strategy: dense

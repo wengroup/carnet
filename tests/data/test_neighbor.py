@@ -67,7 +67,9 @@ def _expected_from_triples(triples):
 @pytest.mark.parametrize("get_neigh", BACKENDS)
 def test_separated_dimer(get_neigh):
     _, pos, pbc = _dimer()
-    edges, shifts, vectors, counts = get_neigh(pos, r_cut=0.9, pbc=pbc)
+    edges, shifts, vectors, counts = get_neigh(
+        pos, include_edge_vector=True, r_cut=0.9, pbc=pbc
+    )
     np.testing.assert_array_equal(counts, [0, 0])
     assert edges.shape == (2, 0)
     assert shifts.shape == vectors.shape == (0, 3)
@@ -78,7 +80,11 @@ def test_separated_dimer(get_neigh):
 def test_dimer_no_pbc(get_neigh, use_cell):
     cell, pos, pbc = _dimer()
     edge_index, S, D, num_neigh = get_neigh(
-        pos, r_cut=1.5, pbc=pbc, cell=cell if use_cell else None
+        pos,
+        include_edge_vector=True,
+        r_cut=1.5,
+        pbc=pbc,
+        cell=cell if use_cell else None,
     )
     edge_index, S, D = _sort_edges(edge_index, S, D)
 
@@ -98,7 +104,7 @@ def test_dimer_no_pbc(get_neigh, use_cell):
 def test_dimer_pbc_x_only(get_neigh):
     cell, pos, _ = _dimer()
     edge_index, S, D, num_neigh = get_neigh(
-        pos, r_cut=1.5, pbc=(True, False, False), cell=cell
+        pos, include_edge_vector=True, r_cut=1.5, pbc=(True, False, False), cell=cell
     )
     edge_index, S, D = _sort_edges(edge_index, S, D)
 
@@ -120,7 +126,12 @@ def test_dimer_pbc_x_only(get_neigh):
 def test_dimer_self_interaction(get_neigh):
     cell, pos, pbc = _dimer()
     edge_index, S, D, num_neigh = get_neigh(
-        pos, r_cut=1.5, pbc=pbc, cell=cell, self_interaction=True
+        pos,
+        include_edge_vector=True,
+        r_cut=1.5,
+        pbc=pbc,
+        cell=cell,
+        self_interaction=True,
     )
     edge_index, S, D = _sort_edges(edge_index, S, D)
 
@@ -147,7 +158,9 @@ def test_bcc_fe_invariants(get_neigh, pbc):
     cell, pos, _ = _bcc_fe()
     pbc = tuple(pbc)
 
-    edge_index, S, D, num_neigh = get_neigh(pos, r_cut=5.0, pbc=pbc, cell=cell)
+    edge_index, S, D, num_neigh = get_neigh(
+        pos, include_edge_vector=True, r_cut=5.0, pbc=pbc, cell=cell
+    )
 
     # (1) shift_vec is zero on every non-periodic axis.
     for k in range(3):
@@ -181,8 +194,8 @@ def test_bcc_fe_perturb_non_periodic_axes(get_neigh, pbc):
         if not pbc[k]:
             perturbed[k] = 0.2 * cell[k]
 
-    a = get_neigh(pos, r_cut=5.0, pbc=pbc, cell=cell)
-    b = get_neigh(pos, r_cut=5.0, pbc=pbc, cell=perturbed)
+    a = get_neigh(pos, include_edge_vector=True, r_cut=5.0, pbc=pbc, cell=cell)
+    b = get_neigh(pos, include_edge_vector=True, r_cut=5.0, pbc=pbc, cell=perturbed)
     ai, aS, aD = _sort_edges(a[0], a[1], a[2])
     bi, bS, bD = _sort_edges(b[0], b[1], b[2])
 
@@ -195,8 +208,12 @@ def test_bcc_fe_perturb_non_periodic_axes(get_neigh, pbc):
 @pytest.mark.parametrize("get_neigh", BACKENDS)
 def test_bcc_fe_cell_none_matches_explicit_cell(get_neigh):
     cell, pos, _ = _bcc_fe()
-    a = get_neigh(pos, r_cut=5.0, pbc=(False, False, False), cell=cell)
-    b = get_neigh(pos, r_cut=5.0, pbc=(False, False, False), cell=None)
+    a = get_neigh(
+        pos, include_edge_vector=True, r_cut=5.0, pbc=(False, False, False), cell=cell
+    )
+    b = get_neigh(
+        pos, include_edge_vector=True, r_cut=5.0, pbc=(False, False, False), cell=None
+    )
 
     ai, aS, aD = _sort_edges(a[0], a[1], a[2])
     bi, bS, bD = _sort_edges(b[0], b[1], b[2])
@@ -211,11 +228,17 @@ def test_bcc_fe_self_interaction_adds_n_atoms_edges(get_neigh):
     """Switching self_interaction on must add exactly n_atoms self-edges."""
     cell, pos, pbc = _bcc_fe()
 
-    _, _, _, n0 = get_neigh(pos, r_cut=5.0, pbc=pbc, cell=cell)
+    _, _, vectors, n0 = get_neigh(pos, r_cut=5.0, pbc=pbc, cell=cell)
     edge_index, S, D, n1 = get_neigh(
-        pos, r_cut=5.0, pbc=pbc, cell=cell, self_interaction=True
+        pos,
+        include_edge_vector=True,
+        r_cut=5.0,
+        pbc=pbc,
+        cell=cell,
+        self_interaction=True,
     )
 
+    assert vectors is None
     assert int(n1.sum()) == int(n0.sum()) + len(pos)
     mask = (edge_index[0] == edge_index[1]) & np.all(S == 0, axis=1)
     assert int(mask.sum()) == len(pos)

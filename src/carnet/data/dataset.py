@@ -715,6 +715,7 @@ class DatasetTensor(BaseDataset):
                 r_cut=self.r_cut,
                 x=None,
                 y=y,
+                include_edge_vector=True,
             )
 
             return data

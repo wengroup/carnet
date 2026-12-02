@@ -2,10 +2,12 @@
 
 from pathlib import Path
 
+import torch
 from lightning import Trainer
 from torch.utils.data import DataLoader
 from torch_geometric.data import Batch
 
+from carnet.compact.model import InteratomicPotential
 from carnet.data.dataset import ConcatDatasetIP, DatasetIP
 from carnet.data.routing import PredictionHeadDataset
 from carnet.data.sampler import (
@@ -16,8 +18,102 @@ from carnet.data.sampler import (
 from carnet.data.species import SpeciesMap
 from carnet.utils import timer
 
+from . import config_ip, config_ip_collinear, config_ip_magnetic
 from .pl_ip import InteratomicPotentialLitModule
+from .presets import execution_settings
 from .utils import instantiate_class
+
+
+def prepare_compact_run(config: dict):
+    """Resolve compact physics and execution settings before building graphs.
+
+    Args:
+        config: Training configuration, updated in place.
+
+    Returns:
+        The symmetry-specific resolver and the saved Lightning hyperparameters
+        when resuming, or None for a fresh model.
+
+    Raises:
+        ValueError: If the requested symmetry differs from the checkpoint.
+    """
+    mode = config["model"].get("z2_sym_mode", "none")
+    preset = config.get("execution_preset")
+    saved = None
+    if checkpoint := config.get("restore_checkpoint"):
+        saved = torch.load(checkpoint, map_location="cpu", weights_only=True)[
+            "hyper_parameters"
+        ]
+        previous = saved["other_hparams"]
+        saved_mode = previous["model"].get("z2_sym_mode", "none")
+        if mode != saved_mode:
+            raise ValueError(
+                f"Requested z2_sym_mode {mode!r}, checkpoint uses {saved_mode!r}"
+            )
+        config["model"] = previous["model"].copy()
+        # Resume graphs must use the checkpoint's compact rows and neighbor cutoff.
+        for key, value in (
+            ("atomic_number", config["model"]["atomic_numbers"]),
+            ("r_cut", config["model"]["r_cut"]),
+        ):
+            requested = config["data"].get(key)
+            if key == "atomic_number" and requested is not None:
+                requested = sorted(requested)
+            if requested is not None and requested != value:
+                raise ValueError(
+                    f"Cannot resume with data.{key}={requested}; checkpoint uses {value}."
+                )
+            config["data"][key] = value
+        if not preset:
+            # Keep the resolved settings even if the bundled preset has changed.
+            config["execution_preset"] = previous.get("execution_preset")
+            for key in ("accelerator", "devices"):
+                if key in previous["trainer"]:
+                    config["trainer"][key] = previous["trainer"][key]
+
+    if preset:
+        device, settings = execution_settings(preset, mode)
+        config["model"].update(settings)
+        config["trainer"].update(
+            accelerator="gpu" if device == "cuda" else "cpu", devices=1
+        )
+    torch.set_default_dtype(getattr(torch, config.get("default_dtype", "float32")))
+    config["model_storage"] = "compact"
+    sharing = config["model"].get("radial_sharing", "reciprocal")
+    config["data"].setdefault("reciprocal", None if sharing == "reciprocal" else False)
+    resolver = {
+        "collinear": config_ip_collinear,
+        "time_reversal": config_ip_magnetic,
+    }.get(mode, config_ip)
+    resolver.process_config(config)
+
+    return resolver, saved
+
+
+def build_compact_ip(config, dataset, resolver, saved):
+    """Build the compact training module with resolved or checkpoint physics.
+
+    Args:
+        config: Configuration prepared by prepare_compact_run.
+        dataset: Training dataset for resolving fresh model parameters.
+        resolver: Configuration module for the selected symmetry.
+        saved: Checkpoint hyperparameters, or None for a fresh model.
+
+    Returns:
+        The Lightning module. Trainer.fit restores training state on resume.
+    """
+    if saved is None:
+        resolver.resolve_model_config(config, dataset)
+        kwargs = {
+            key + "_hparams": config.pop(key)
+            for key in ("loss", "metrics", "ema", "optimizer", "lr_scheduler")
+        }
+    else:
+        kwargs = {key: value for key, value in saved.items() if key != "other_hparams"}
+
+    return get_model(
+        InteratomicPotential, config["model"], other_hparams=config, **kwargs
+    )
 
 
 def get_dataset(
@@ -45,7 +141,8 @@ def get_dataset(
     return dataset
 
 
-def _collate_graphs(graphs):
+def collate_graphs(graphs):
+    """Batch atomic graphs and assemble their optional reciprocal-edge maps."""
     batch = Batch.from_data_list(graphs)
     if "reciprocal_index" in batch:
         from natto.ops import WeightRows
@@ -104,7 +201,7 @@ def build_dataloader(
             batch_size=batch_size,
             shuffle=shuffle,
             drop_last=drop_last,
-            collate_fn=_collate_graphs,
+            collate_fn=collate_graphs,
             sampler=sampler,
         )
     elif batch_size_mode in ("edge", "node"):
@@ -120,7 +217,7 @@ def build_dataloader(
             )
 
         return DataLoader(
-            dataset, batch_sampler=batch_sampler, collate_fn=_collate_graphs
+            dataset, batch_sampler=batch_sampler, collate_fn=collate_graphs
         )
     else:
         raise ValueError(

@@ -29,7 +29,7 @@ many budgets in one process is normally fine. An OOM that instead surfaces as a
 sticky async CUDA error (illegal memory access) is *not* recoverable in-process;
 for that level of paranoia, run each probe in a fresh subprocess.
 
-Run as a script after editing the ``__main__`` block to pick a config/model, or
+Run as a script after editing the ``__main__`` block to pick a physics configuration, or
 import :func:`probe_from_config` (config-driven) or :func:`find_max_num`
 (bring your own model + dataset).
 """
@@ -41,18 +41,15 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from torch_geometric.loader import DataLoader
 
 from carnet.data.sampler import LengthlessDynamicBatchSampler
-from carnet.model.ip import InteratomicPotentialMagnetic
 from carnet.training.config import read_config
-
-# from carnet.model.ip import InteratomicPotential
-# from carnet.training.config_ip import process_config, resolve_model_config
-# from carnet.model.ip import InteratomicPotentialCollinear
-# from carnet.training.config_ip_collinear import process_config, resolve_model_config
-from carnet.training.config_ip_magnetic import process_config, resolve_model_config
-from carnet.training.run import get_dataset, get_model
+from carnet.training.run import (
+    build_compact_ip,
+    collate_graphs,
+    get_dataset,
+    prepare_compact_run,
+)
 
 # CPU mock mode uses one synthetic byte per edge/node so the limit is easy to read:
 # in edge mode, `MOCK_CPU_MEMORY_LIMIT = 7000` behaves like a 7k-edge card.
@@ -94,11 +91,9 @@ class ProbeResult:
 
 def probe_from_config(
     config: dict,
-    model_class: type,
     *,
     start: int | None = None,
     mode: str = "edge",
-    device: str | torch.device = "cuda",
     safety_factor: float = 0.9,
     num_trial_batches: int = 3,
     growth: float = 2.0,
@@ -116,13 +111,11 @@ def probe_from_config(
 
     Args:
         config: Parsed training config dict (e.g. from ``read_config``).
-        model_class: The IP model class to build, e.g. ``InteratomicPotential``.
         start: Initial trial budget, in edges/nodes. The search brackets out from
             here in either direction, so a rough guess is fine. ``None`` derives a
             neutral guess (~16 average structures) from the dataset.
         mode: ``"edge"`` or ``"node"`` -- which count the budget caps. Defaults
             to ``"edge"``.
-        device: Device to run on. Defaults to ``"cuda"``.
         safety_factor: Multiplier (0, 1] applied to the largest surviving budget.
             Defaults to 0.9.
         num_trial_batches: Number of largest batches (by the budgeted quantity,
@@ -136,7 +129,11 @@ def probe_from_config(
     Returns:
         The recommended ``max_num`` from :func:`find_max_num`.
     """
-    config = process_config(config)
+    resolver, saved = prepare_compact_run(config)
+    accelerator = config["trainer"].get("accelerator", "auto")
+    if accelerator == "auto":
+        accelerator = "gpu" if torch.cuda.is_available() else "cpu"
+    device = "cuda" if accelerator == "gpu" else accelerator
 
     # Build only the training set -- the probe sweeps batching on it alone, so
     # there is no need for val/test datasets or dataloaders. The `.get(...)`
@@ -149,19 +146,10 @@ def probe_from_config(
         r_cut=data["r_cut"],
         collinear=data.get("collinear", False),
         column_names=data.get("column_names", {}),
+        reciprocal=data["reciprocal"],
     )
 
-    config = resolve_model_config(config, dataset)
-    model = get_model(
-        model_class,
-        config["model"],
-        loss_hparams=config.pop("loss"),
-        metrics_hparams=config.pop("metrics"),
-        ema_hparams=config.pop("ema"),
-        optimizer_hparams=config.pop("optimizer"),
-        lr_scheduler_hparams=config.pop("lr_scheduler"),
-        other_hparams=config,
-    )
+    model = build_compact_ip(config, dataset, resolver, saved)
 
     return find_max_num(
         model,
@@ -513,7 +501,7 @@ def _probe_budget(
     batches = [indices for _, _, indices in sorted(largest, reverse=True)]
     ran: list[ProbeResult] = []
     for indices in batches:
-        batch = next(iter(DataLoader(dataset, batch_sampler=[indices])))
+        batch = collate_graphs([dataset[i] for i in indices])
         result = _run_one_batch(
             model,
             batch,
@@ -641,8 +629,7 @@ def _empty_cache(device: torch.device) -> None:
 
 
 if __name__ == "__main__":
-    # Pick the same config/model you train with; only batching is swept.
-    model_class = InteratomicPotentialMagnetic
+    # Use the training configuration, including its execution preset.
     config_file = (
         Path(__file__).parent.parent / "scripts" / "configs" / "config_ip_magnetic.yaml"
     )
@@ -650,10 +637,8 @@ if __name__ == "__main__":
     config = read_config(config_file)
     probe_from_config(
         config,
-        model_class,
         start=None,  # auto-derive a starting guess from the dataset
         mode="edge",
-        device="cuda",  # use `cpu` to do a mock test
         safety_factor=0.9,
         num_trial_batches=20,
         growth=2.0,

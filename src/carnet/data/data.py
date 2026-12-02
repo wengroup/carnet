@@ -57,6 +57,7 @@ class Config(Data):
         x: dict[str, np.ndarray] = None,
         y: dict[str, np.ndarray] = None,
         num_neigh: Optional[np.ndarray] = None,
+        geometry_dtype: torch.dtype | None = None,
         **kwargs,
     ):
         ## Should not do the following check, because PyG will create an empty data by
@@ -71,7 +72,7 @@ class Config(Data):
         #     if v is None:
         #         raise ValueError(f"None is not allowed for input {name}.")
 
-        DTYPE = torch.get_default_dtype()
+        DTYPE = geometry_dtype or torch.get_default_dtype()
 
         # convert to tensors
         if pos is not None:
@@ -106,18 +107,8 @@ class Config(Data):
         else:
             num_edges = None
 
-        # Shift vec is needed for potentials, because we need to compute edge_vector
-        # as a function of pos to properly compute stress. But if stress is not
-        # needed, we can directly use edge_vector here.
-        # Also, for a structure--property model, we don't need any derivative  w.r.t.
-        # pos, so we can ignore the shift_vector and directly use edge_vector.
-        # Here, we add both.
-        # But we need to make this optionally using one.
-        # For IP, when training without stress, we can use edge_vector.
-        # When predicting using stress e.g. in MD, we can use shift_vector.
-        # For structure tensor, we can use edge_vector.
-        # This can boost the efficiency of the model per the profiling test, where
-        # computing the edge_vector is expensive.
+        # Tensor-property models request fixed edge vectors. Potentials rebuild
+        # them from positions and image shifts for force and stress derivatives.
         if shift_vector is not None:
             shift_vector = torch.tensor(shift_vector, dtype=DTYPE)
             if shift_vector.shape[0] != num_edges:
@@ -286,6 +277,9 @@ class Config(Data):
         r_cut: float,
         x: dict[str, np.ndarray],
         y: dict[str, np.ndarray],
+        *,
+        include_edge_vector: bool = False,
+        geometry_dtype: torch.dtype | None = None,
         **kwargs,
     ):
         """Build a neighbor graph and record whether the input defines a volume.
@@ -299,6 +293,8 @@ class Config(Data):
             r_cut: Neighbor cutoff in the same length units as pos.
             x: Optional input features.
             y: Optional target tensors.
+            include_edge_vector: Store Cartesian edge displacements on the graph.
+            geometry_dtype: Floating-point dtype for geometry; defaults to the PyTorch default dtype.
             **kwargs: Additional graph tensors.
 
         Returns:
@@ -323,7 +319,7 @@ class Config(Data):
             has_input_volume = torch.tensor([False])
         else:
             volume = torch.linalg.det(
-                torch.as_tensor(cell, dtype=torch.get_default_dtype())
+                torch.as_tensor(cell, dtype=geometry_dtype or torch.get_default_dtype())
             )
             if not torch.isfinite(volume) or volume <= 0:
                 raise ValueError(
@@ -332,20 +328,25 @@ class Config(Data):
             has_input_volume = torch.tensor([True])
 
         edge_index, shift_vector, edge_vector, num_neigh = get_neigh(
-            coords=pos, r_cut=r_cut, pbc=pbc_flags, cell=cell
+            coords=pos,
+            r_cut=r_cut,
+            pbc=pbc_flags,
+            cell=cell,
+            include_edge_vector=include_edge_vector,
         )
 
         return cls(
             pos=pos,
             atomic_number=atomic_number,
             cell=cell,
-            has_input_volume=has_input_volume,
             edge_index=edge_index,
             shift_vector=shift_vector,
             edge_vector=edge_vector,
             x=x,
             y=y,
             num_neigh=num_neigh,
+            geometry_dtype=geometry_dtype,
+            has_input_volume=has_input_volume,
             **kwargs,
         )
 
@@ -358,6 +359,9 @@ class Config(Data):
         y: dict[str, np.ndarray],
         atomic_number: np.ndarray = None,
         pbc=(True, True, True),
+        *,
+        include_edge_vector: bool = False,
+        geometry_dtype: torch.dtype | None = None,
         **kwargs,
     ):
         """
@@ -368,16 +372,25 @@ class Config(Data):
             atomic_number=(
                 atomic_number if atomic_number is not None else structure.atomic_numbers
             ),
-            cell=structure.lattice.matrix.copy(),
             pbc=pbc,
+            cell=structure.lattice.matrix.copy(),
             r_cut=r_cut,
             x=x,
             y=y,
+            include_edge_vector=include_edge_vector,
+            geometry_dtype=geometry_dtype,
             **kwargs,
         )
 
     @classmethod
-    def from_ase(cls, atoms, r_cut: float):
+    def from_ase(
+        cls,
+        atoms,
+        r_cut: float,
+        *,
+        include_edge_vector: bool = False,
+        geometry_dtype: torch.dtype | None = None,
+    ):
         """
         Create a Config from an ASE atoms object.
         """
@@ -385,11 +398,13 @@ class Config(Data):
         return cls.from_points(
             pos=atoms.positions,
             atomic_number=atoms.get_atomic_numbers(),
-            cell=atoms.cell.array.copy(),
             pbc=atoms.pbc,
+            cell=atoms.cell.array.copy(),
             r_cut=r_cut,
             x={},
             y={},
+            include_edge_vector=include_edge_vector,
+            geometry_dtype=geometry_dtype,
         )
 
 

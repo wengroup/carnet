@@ -2,6 +2,11 @@ seed_everything: 35
 default_dtype: float32
 restore_checkpoint: null # path to checkpoint to restore from; if `null`, train from scratch
 
+# Select the device and tensor-product backend for compact training.
+# Use torch for a CPU trial, or rtx5090-triton or rtx5090-tilelang for one GPU.
+# Each preset supplies operator settings for the symmetry selected under model.
+execution_preset: torch
+
 data:
   # Dataset must include `magmom` (per-atom magnetic moment vectors, shape (N, 3) or
   # scalars shape (N,)) and `magnetic_forces` labels.
@@ -23,6 +28,8 @@ data:
   test_batch_size: 20
 
 model:
+  # Track even and odd features under reversal of all signed scalar magnetic moments.
+  z2_sym_mode: collinear
   # General
   # `tp_path_mode` and `tp_path_polar_only` control the way to select the paths for
   # tensor product.

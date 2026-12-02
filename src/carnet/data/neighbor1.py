@@ -8,7 +8,9 @@ def get_neigh(
     pbc: bool | tuple[bool, bool, bool] = False,
     cell: np.ndarray | None = None,
     self_interaction: bool = False,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    *,
+    include_edge_vector: bool = False,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray]:
     """
     Create neighbor list for all points in a point cloud.
 
@@ -21,6 +23,7 @@ def get_neigh(
         cell: (3, 3) array of supercell vectors. cell[i] is the i-th supercell vector.
             Rows along non-periodic axes are unused. May be None only when `pbc`
             is fully False.
+        include_edge_vector: Request Cartesian displacements for the returned edges.
         self_interaction: If True, include the zero-shift self-edge for every atom
             (i.e. an atom is its own neighbor in the same cell, with shift_vec = 0
             and edge_vec = 0). Should be False for most applications.
@@ -34,7 +37,7 @@ def get_neigh(
         shift_vec: (num_edges, 3) array of shift vectors. The number of cell boundaries
             crossed by the bond between atom i and j. The distance vector between atom
             j and atom i is given by `coords[j] - coords[i] + shift_vec.dot(cell)`.
-        edge_vec: (num_edges, 3) array of distance vector.
+        edge_vec: (num_edges, 3) array of displacements when requested, otherwise None.
         num_neigh: (N,) array of the number of neighbors for each atom.
     """
     if isinstance(pbc, bool):
@@ -46,14 +49,16 @@ def get_neigh(
         else:
             raise RuntimeError("`cell` vectors not provided")
 
-    first_idx, second_idx, shift_vec, edge_vec = primitive_neighbor_list(
-        "ijSD",
+    neighbors = primitive_neighbor_list(
+        "ijSD" if include_edge_vector else "ijS",
         pbc=pbc,
         cell=cell,
         positions=coords,
         cutoff=r_cut,
         self_interaction=self_interaction,
     )
+    first_idx, second_idx, shift_vec = neighbors[:3]
+    edge_vec = neighbors[3] if include_edge_vector else None
 
     n_atoms = len(coords)
     # Number of neighbors for each atom

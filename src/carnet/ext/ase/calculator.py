@@ -7,20 +7,21 @@ from ase.calculators.calculator import (
     all_changes,
 )
 
+from carnet.compact.model import InteratomicPotential
+from carnet.compact.reciprocal import ReciprocalEdges
 from carnet.data.data import Config, get_edge_vec_single
 from carnet.model.force_stress import (
     apply_strain_single_config,
     compute_forces,
     compute_forces_stress_single_config,
 )
-from carnet.model.ip import InteratomicPotential
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.utils import load_model
 
 
 class CarnetCalculator(Calculator):
     """
-    Calculator for the CAMP models.
+    ASE calculator for nonmagnetic compact CarNet potentials (ordinary and parity).
 
     Args:
         model_path: Path to the trained model.
@@ -30,9 +31,7 @@ class CarnetCalculator(Calculator):
         device: Device to run the model on. Options: "cpu", "cuda", "mps" etc.
         need_stress: This calculator can compute stress. But if you don't need stress,
             you can set this to `False` to save some computation time.
-        model_cls: Energy model class used to reconstruct the checkpoint. Pass
-            ``carnet.compact.model.InteratomicPotential`` for compact checkpoints;
-            their saved configuration selects the execution strategies and backend.
+        execution_preset: Override the checkpoint execution settings and device.
     """
 
     implemented_properties = ["energy", "forces", "stress"]
@@ -43,20 +42,25 @@ class CarnetCalculator(Calculator):
         use_ema_params: bool = True,
         device: str = "cpu",
         need_stress: bool = True,
-        model_cls: type[torch.nn.Module] = InteratomicPotential,
+        execution_preset: str | None = None,
         **kwargs,
     ):
         super().__init__(**kwargs)
         self.model_path = model_path
         self.use_ema_params = use_ema_params
+        if execution_preset:
+            from carnet.training.presets import execution_settings
+
+            device, _ = execution_settings(execution_preset, "none")
         self.device = torch.device(device)
         self.need_stress = need_stress
 
         lit_model = load_model(
             InteratomicPotentialLitModule,
-            model_cls,
+            InteratomicPotential,
             model_path,
             map_location=device,
+            execution_preset=execution_preset,
         )
 
         if use_ema_params:
@@ -72,6 +76,11 @@ class CarnetCalculator(Calculator):
 
         self.r_cut = lit_model.hparams["other_hparams"]["data"]["r_cut"]
 
+        backbone = self.model.backbone
+        self.dtype = backbone.atom_embedding.weight.dtype
+        self.use_reciprocal = backbone.radial_sharing == "reciprocal"
+        if backbone.z2_sym_mode not in ("none", "parity"):
+            raise ValueError("CarnetCalculator requires a nonmagnetic checkpoint.")
         self.results = {}
 
     def calculate(self, atoms=None, properties=["energy"], system_changes=all_changes):
@@ -86,8 +95,13 @@ class CarnetCalculator(Calculator):
         super().calculate(atoms, properties, system_changes)
 
         # prepare data
-        data = Config.from_ase(atoms, r_cut=self.r_cut)
+        data = Config.from_ase(atoms, r_cut=self.r_cut, geometry_dtype=self.dtype)
         compute_stress = self.need_stress and data.has_input_volume.item()
+        reciprocal = None
+        if self.use_reciprocal:
+            reciprocal = ReciprocalEdges.from_graph(
+                data.edge_index, data.shift_vector.long()
+            ).to(self.device)
         data.to(self.device)
         data.pos.requires_grad_(True)
 
@@ -118,6 +132,7 @@ class CarnetCalculator(Calculator):
             data.edge_index,
             data.atom_type,
             data.num_atoms,
+            reciprocal=reciprocal,
         )
 
         # Compute forces (and stress)
@@ -125,7 +140,6 @@ class CarnetCalculator(Calculator):
             forces, stress = compute_forces_stress_single_config(
                 energy, data.pos, data.cell, strain
             )
-            stress = stress.detach().cpu().numpy()
         else:
             forces = compute_forces(energy, data.pos)
 
@@ -134,4 +148,4 @@ class CarnetCalculator(Calculator):
             "forces": forces.detach().cpu().numpy(),
         }
         if compute_stress:
-            self.results["stress"] = stress
+            self.results["stress"] = stress.detach().cpu().numpy()

@@ -203,9 +203,7 @@ def test_training_checkpoint_ase(tmp_path, backend, strategy):
     for use_ema in (False, True):
         expected = restored.forward_ema(batch.clone())[:3] if use_ema else after
         atoms = _atoms(repeat=2)
-        atoms.calc = CarnetCalculator(
-            checkpoint, use_ema_params=use_ema, device=device, model_cls=CompactIP
-        )
+        atoms.calc = CarnetCalculator(checkpoint, use_ema_params=use_ema, device=device)
         values = (
             atoms.get_potential_energy(),
             atoms.get_forces(),

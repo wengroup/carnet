@@ -2,6 +2,7 @@ import pandas as pd
 import pytest
 import torch
 
+from carnet.data.data import get_edge_vec_single
 from carnet.data.dataset import DatasetIP
 from carnet.data.species import SpeciesMap
 from carnet.model.ip import InteratomicPotential
@@ -345,7 +346,9 @@ def test_zero_force_auto_scale_preserves_energy_gradient(tmp_path):
     energies = []
     for graph in dataset:
         energy, _ = model(
-            graph.edge_vector,
+            get_edge_vec_single(
+                graph.pos, graph.shift_vector, graph.cell, graph.edge_index
+            ),
             graph.edge_index,
             graph.atom_type,
             graph.num_atoms,

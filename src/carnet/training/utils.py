@@ -26,6 +26,8 @@ def load_model(
     overrides: dict | None = None,
     params_load_mode: str = "separate",
     reset_ema: bool = False,
+    *,
+    execution_preset: str | None = None,
 ):
     """
     Load the lightning module from checkpoint.
@@ -105,15 +107,29 @@ def load_model(
             overrides["other_hparams"]["model"] = model_hparams
 
     # Create model
-    model = model_cls(**model_hparams)
+    from carnet.compact.model import InteratomicPotential as CompactPotential
 
-    # Model values intended to survive checkpoint loading (e.g. finetuning shifts,
-    # scales, and neighbor normalization) are non-persistent buffers. Learned
-    # parameters and persistent architectural buffers continue to come from the
-    # checkpoint.
-    lit_model = lit_model_cls.load_from_checkpoint(
-        checkpoint, map_location=map_location, model=model, **overrides
-    )
+    if execution_preset:
+        from carnet.training.presets import execution_settings
+
+        if not issubclass(model_cls, CompactPotential):
+            raise ValueError("Execution presets require compact storage")
+        _, settings = execution_settings(
+            execution_preset, model_hparams.get("z2_sym_mode", "none")
+        )
+        model_hparams = model_hparams | settings
+    previous_dtype = torch.get_default_dtype()
+    try:
+        if issubclass(model_cls, CompactPotential):
+            torch.set_default_dtype(
+                d["state_dict"]["model.backbone.atom_embedding.weight"].dtype
+            )
+        model = model_cls(**model_hparams)
+        lit_model = lit_model_cls.load_from_checkpoint(
+            checkpoint, map_location=map_location, model=model, **overrides
+        )
+    finally:
+        torch.set_default_dtype(previous_dtype)
 
     # How model params and ema params are loaded
     if params_load_mode == "separate":

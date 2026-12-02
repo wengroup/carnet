@@ -119,15 +119,12 @@ python -m pytest tests/compact/test_acceptance.py -k triton
 python -m pytest tests/compact/test_acceptance.py -k tilelang
 ```
 
-Reconstruct compact checkpoints in ASE by explicitly selecting their model class:
+Load an ordinary or parity compact checkpoint in ASE:
 
 ```python
-from carnet.compact.model import InteratomicPotential
 from carnet.ext.ase.calculator import CarnetCalculator
 
-atoms.calc = CarnetCalculator(
-    "compact.ckpt", device="cuda", model_cls=InteratomicPotential
-)
+atoms.calc = CarnetCalculator("compact.ckpt", device="cuda")
 ```
 
 The checkpoint model configuration specifies the strategies and backend. Dense

@@ -1,14 +1,16 @@
-"""Exercise the compact magnetic training and prediction scripts on one batch."""
+"""Exercise the compact training and prediction scripts on one batch."""
 
 import json
 from pathlib import Path
 
 import pytest
 import torch
+from ase import Atoms
 from lightning import Callback
 from scripts import predict_ip, train_ip
 
 from carnet.compact.model import InteratomicPotential
+from carnet.ext.ase.calculator import CarnetCalculator
 from carnet.training.config import read_config
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.utils import load_model
@@ -30,13 +32,22 @@ class CheckStep(Callback):
         )
         module.eval()
         self.batch = batch.clone()
-        self.before = [x.detach().clone() for x in module(self.batch.clone())]
+        self.before = [
+            x.detach().clone() if x is not None else None
+            for x in module(self.batch.clone())
+        ]
         self.ema_energy = module.forward_ema(self.batch.clone())[0].detach().clone()
         module.train()
 
 
-@pytest.mark.parametrize("mode", ["collinear", "time_reversal"])
-def test_train_reload_predict(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize("mode", ["none", "parity", "collinear", "time_reversal"])
+@pytest.mark.parametrize("backend", ["torch", "triton", "tilelang"])
+def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
+    device = "cpu" if backend == "torch" else "cuda"
+    if device == "cuda":
+        if not torch.cuda.is_available():
+            pytest.skip("needs CUDA")
+        pytest.importorskip(backend)
     monkeypatch.chdir(tmp_path)
     previous_dtype = torch.get_default_dtype()
     source = tmp_path / "magnetic.json"
@@ -52,30 +63,41 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode):
     )
     source.write_text(json.dumps([row]))
     shift = tmp_path / "shift.json"
-    shift.write_text(json.dumps([dict(atomic_number=26, energy=0.25, energy_1=0.5)]))
-    flavor = "collinear" if mode == "collinear" else "magnetic"
+    magnetic_mode = mode in ("collinear", "time_reversal")
+    shift_row = dict(atomic_number=26, energy=0.25)
+    if magnetic_mode:
+        shift_row["energy_1"] = 0.5
+    shift.write_text(json.dumps([shift_row]))
+    suffix = {
+        "none": "",
+        "parity": "_parity",
+        "collinear": "_collinear",
+        "time_reversal": "_magnetic",
+    }[mode]
     config = read_config(
-        Path(train_ip.__file__).parent / "configs" / f"config_ip_{flavor}.yaml"
+        Path(train_ip.__file__).parent / "configs" / f"config_ip{suffix}.yaml"
     )
     for split in ("train", "val", "test"):
         config["data"][f"{split}set_filename"] = str(source)
         config["data"][f"{split}_batch_size"] = 1
     config["data"]["column_names"] = {"magmom": "initial_moments"}
-    if mode == "collinear":
+    if mode == "collinear" and device == "cpu":
         config["default_dtype"] = "float64"
     config["data"]["r_cut"] = 3.0
     config["model"].update(
         F=4,
-        z2_sym_mode=mode,
         feature_max_L=1,
         polyadics_max_L=1,
         atomic_energy_shift=str(shift),
-        atomic_energy_shift_basis_degree=1,
         atomic_energy_scale=None,
     )
+    if magnetic_mode:
+        config["model"]["atomic_energy_shift_basis_degree"] = 1
+    config["execution_preset"] = "torch" if backend == "torch" else f"rtx5090-{backend}"
     config["trainer"] = dict(
         max_epochs=1,
-        accelerator="cpu",
+        accelerator="cpu" if device == "cpu" else "gpu",
+        devices=1,
         inference_mode=False,
         enable_progress_bar=False,
         enable_model_summary=False,
@@ -83,32 +105,83 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode):
         callbacks=[dict(class_path=f"{__name__}.CheckStep")],
     )
     try:
-        trainer = train_ip.main(config, InteratomicPotential)
+        trainer = train_ip.main(config)
         step = next(cb for cb in trainer.callbacks if isinstance(cb, CheckStep))
         checkpoint = tmp_path / "last_epoch.ckpt"
-        restored = load_model(
-            InteratomicPotentialLitModule,
-            InteratomicPotential,
-            checkpoint,
-            map_location="cpu",
-        ).eval()
-        torch.testing.assert_close(
-            restored.model.backbone.magmom_scale,
-            trainer.lightning_module.model.backbone.magmom_scale,
+        restored = (
+            load_model(
+                InteratomicPotentialLitModule,
+                InteratomicPotential,
+                checkpoint,
+                map_location=device,
+            )
+            .to(device)
+            .eval()
         )
-        torch.testing.assert_close(
-            restored.model.readout.one_body_magnetic.W, torch.tensor([[0.25, 0.5]])
+        assert restored.model.backbone.z2_sym_mode == mode
+        if magnetic_mode:
+            torch.testing.assert_close(
+                restored.model.backbone.magmom_scale,
+                trainer.lightning_module.model.backbone.magmom_scale.to(device),
+            )
+            torch.testing.assert_close(
+                restored.model.readout.one_body_magnetic.W,
+                torch.tensor([[0.25, 0.5]], device=device),
+            )
+        # GPU reductions can accumulate contributions in a different order on reload.
+        reload_tol = (
+            dict(rtol=1e-5, atol=1e-9) if device == "cuda" else dict(rtol=0, atol=0)
         )
         for actual, expected in zip(
             restored(step.batch.clone()), step.before, strict=True
         ):
+            if expected is None:
+                assert actual is None
+                continue
             assert actual.isfinite().all()
-            torch.testing.assert_close(actual, expected, atol=0, rtol=0)
+            torch.testing.assert_close(actual, expected, **reload_tol)
         torch.set_default_dtype(torch.float32)
-        predicted = predict_ip.predict(
-            source, checkpoint, model_class=InteratomicPotential
-        )
+        predicted = predict_ip.predict(source, checkpoint, map_location=device)
         assert torch.get_default_dtype() == torch.float32
-        torch.testing.assert_close(predicted, step.ema_energy, atol=0, rtol=0)
+        torch.testing.assert_close(predicted, step.ema_energy, **reload_tol)
+        if magnetic_mode:
+            with pytest.raises(ValueError, match="nonmagnetic checkpoint"):
+                CarnetCalculator(checkpoint, device=device)
+            return
+
+        atoms = Atoms(
+            numbers=row["atomic_number"],
+            positions=row["coords"],
+            cell=row["cell"],
+            pbc=True,
+        )
+        for preset in [None, "torch"] if device == "cuda" else [None]:
+            atoms.calc = CarnetCalculator(
+                checkpoint, use_ema_params=False, device=device, execution_preset=preset
+            )
+            if preset == "torch":
+                reference = dict(restored.model.named_parameters())
+                for name, param in atoms.calc.model.named_parameters():
+                    torch.testing.assert_close(
+                        param, reference[name].cpu(), rtol=0, atol=0
+                    )
+            energy, forces, stress, _ = step.before
+            observations = [
+                (atoms.get_potential_energy(), energy.squeeze()),
+                (atoms.get_forces(), forces),
+                (atoms.get_stress(voigt=False), stress.squeeze(0)),
+            ]
+            for actual, expected in observations:
+                torch.testing.assert_close(
+                    torch.as_tensor(
+                        actual, dtype=expected.dtype, device=expected.device
+                    ),
+                    expected,
+                    atol=1e-6,
+                    rtol=2e-5 if preset == "torch" else 1e-5,
+                    msg=lambda error: (
+                        f"{mode}, {backend}, ASE preset={preset}: {error}"
+                    ),
+                )
     finally:
         torch.set_default_dtype(previous_dtype)
