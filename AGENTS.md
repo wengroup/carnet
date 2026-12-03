@@ -58,16 +58,16 @@ Compact atom features have shape `(Na, S, F, W)`, with one row per atom, `S` sym
 
 At `L = 2`, the scalar, vector, and rank-2 blocks occupy `0:1`, `1:4`, and `4:9`. The legacy full-storage representation stores all nine Cartesian entries for rank 2, giving 13 entries across those same three ranks.
 
-### Z2 symmetry modes
+### Interatomic potential modes
 
-`carnet.model.ip.build_potential` selects a concrete model using `z2_sym_mode`. Both nonmagnetic modes use `Potential`, `Backbone`, and `Layer`. The vector-magnetic classes have the suffix `Magnetic`, and the signed-scalar classes have the suffix `Collinear`. The table gives the sector count before optional final-layer pruning.
+`carnet.model.ip.build_potential` selects a concrete model from the public `model.mode` setting. Only the backbone and its operators use the internal symmetry representation. Both nonmagnetic modes use `Potential`, `Backbone`, and `Layer`. The vector-magnetic classes have the suffix `Magnetic`, and the signed-scalar classes have the suffix `Collinear`. The table gives the sector count before optional final-layer pruning.
 
-| `z2_sym_mode` | Sectors | Physical input and symmetry |
+| `model.mode` | Sectors | Physical input and symmetry |
 |---|---|---|
-| `"none"` | 1 | Nonmagnetic, without a separate parity sector |
+| `"no_parity"` | 1 | Nonmagnetic, without a separate parity sector |
 | `"parity"` | 2 | Nonmagnetic, with spatial inversion symmetry |
 | `"collinear"` | 2 | Signed scalar magnetic moment per atom, with time-reversal symmetry |
-| `"time_reversal"` | 2 | Three-component magnetic moment per atom, with time-reversal symmetry |
+| `"noncollinear"` | 2 | Three-component magnetic moment per atom, with time-reversal symmetry |
 
 ### Model building blocks
 
@@ -83,12 +83,12 @@ At `L = 2`, the scalar, vector, and rank-2 blocks occupy `0:1`, `1:4`, and `4:9`
 ### Data pipeline (`src/carnet/data/`)
 
 - Input: a pandas DataFrame file (JSON/CSV) with columns `coords`, `atomic_number`, `energy`, and optionally `cell`, `pbc`, `forces`, `stress`.
-- `BaseDataset` / `DatasetIP` / `DatasetTensor` — PyG `InMemoryDataset` subclasses; pre-process computes neighbor lists (matscipy) and caches to `_processed.pt`.
+- `DatasetIP` builds spatial IP graphs for no-parity and parity models. `DatasetIPMagnetic` adds atomic moments, magnetic-force labels, and magnetic statistics for collinear and noncollinear models. Both share neighbor construction and optional saving to a sibling `.pt` file. `DatasetTensor` handles tensor-property graphs.
 - `SpeciesMap` assigns compact atom types once during dataset setup in ascending atomic-number order.
 
 ### Training (`src/carnet/training/`)
 
-All four IP modes use `InteratomicPotentialLitModule` in `pl_ip.py` for Lightning training, including magnetic-force losses when configured.
+All four modes use `PotentialLightningModule`. Magnetic potentials receive per-atom inputs from `batch.magmom` and optional magnetic-force labels from `batch.y["magnetic_forces"]`. Collinear datasets specify `data.magmom_format` and, when fitting magnetic forces, `data.magnetic_forces_format` as `scalar`, `x`, `y`, or `z`.
 
 - The two IP training launchers accept an optional positional YAML path from the family’s `configs/` directory. Tensor and multitask scripts live in `scripts/physical_tensor/`.
 

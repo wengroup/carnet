@@ -91,7 +91,7 @@ SI_LATTICE_A = 5.43
 JITTER = 0.05
 
 
-def model_config(L: int, layers: int, F: int = 128, z2_sym_mode: str = "none") -> dict:
+def model_config(L: int, layers: int, F: int = 128, mode: str = "no_parity") -> dict:
     """MatPES-sized architecture with a 5 Angstrom benchmark cutoff."""
     return dict(
         F=F,
@@ -109,7 +109,7 @@ def model_config(L: int, layers: int, F: int = 128, z2_sym_mode: str = "none") -
         tp_path_polar_only=True,
         output_mlp_hidden_layers=[F, F],
         use_zbl=True,
-        z2_sym_mode=z2_sym_mode,
+        mode=mode,
     )
 
 
@@ -121,7 +121,12 @@ def build_model(kind: str, config: dict) -> torch.nn.Module:
     if kind == "full":
         from carnet.legacy.ip import InteratomicPotential
 
-        return InteratomicPotential(**config)
+        full_config = config.copy()
+        mode = full_config.pop("mode")
+
+        return InteratomicPotential(
+            z2_sym_mode="none" if mode == "no_parity" else mode, **full_config
+        )
 
     raise ValueError(f"model must be 'compact' or 'full', got {kind!r}")
 
@@ -129,7 +134,7 @@ def build_model(kind: str, config: dict) -> torch.nn.Module:
 def resolved_config(kind: str, config: dict) -> dict:
     """The configuration with every default of the model filled in."""
     if kind == "compact":
-        from carnet.model.ip import PotentialBase as constructor
+        from carnet.model.ip import Potential as constructor
     elif kind == "full":
         from carnet.legacy.ip import InteratomicPotential as constructor
     else:
@@ -140,6 +145,8 @@ def resolved_config(kind: str, config: dict) -> dict:
         for p in parameters
         if p.default is not inspect.Parameter.empty
     }
+    defaults.pop("z2_sym_mode", None)
+
     return {**defaults, **config}
 
 
@@ -781,8 +788,8 @@ def _dense_reference_outputs(model, config: dict, system: dict):
 
 def _attach_radial_map(system, graph, config, device):
     """Attach a physical graph's radial indices for compact reciprocal evaluation."""
-    if config.get("radial_sharing") == "reciprocal" and config["z2_sym_mode"] in (
-        "none",
+    if config.get("radial_sharing") == "reciprocal" and config["mode"] in (
+        "no_parity",
         "parity",
     ):
         from carnet.module.reciprocal import ReciprocalEdges

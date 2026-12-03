@@ -5,6 +5,9 @@ default_dtype: float32
 checkpoint_path: ./last_epoch.ckpt # required pretrained checkpoint
 
 data:
+  # For a collinear checkpoint, declare the format of the fine-tuning data:
+  # magmom_format: x
+  # magnetic_forces_format: x
   # Dataset must include:
   # - coords, atomic numbers, and cell (if periodic) for constructing the graph
   # - `energy` (scalar)

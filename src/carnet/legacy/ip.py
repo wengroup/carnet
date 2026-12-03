@@ -78,6 +78,7 @@ class InteratomicPotential(PredictionHeadsMixin, nn.Module):
             For all other args, see :class:`~carnet.legacy.backbone.Backbone`.
         """
         super().__init__()
+        self.mode = "no_parity" if z2_sym_mode == "none" else z2_sym_mode
         self.species_map = SpeciesMap(atomic_numbers)
         num_atom_types = len(atomic_numbers)
         atomic_energy_scale = self.species_map.compact_table(atomic_energy_scale)
@@ -209,7 +210,7 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
     tensors carry Nz=2 sectors: sector 0 for time-even and sector 1 for time-odd
     components.
 
-    Use :class:`~carnet.training.pl_ip.InteratomicPotentialLitModule`
+    Use :class:`~carnet.training.pl_ip.PotentialLightningModule`
     for training.
     """
 
@@ -279,6 +280,7 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
             For all other args, see :class:`InteratomicPotential`.
         """
         super().__init__()
+        self.mode = "noncollinear"
         self.species_map = SpeciesMap(atomic_numbers)
         num_atom_types = len(atomic_numbers)
         atomic_energy_scale = self.species_map.compact_table(atomic_energy_scale)
@@ -501,6 +503,7 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
             For all other args, see :class:`InteratomicPotential`.
         """
         super().__init__()
+        self.mode = "collinear"
         self.species_map = SpeciesMap(atomic_numbers)
         num_atom_types = len(atomic_numbers)
         atomic_energy_scale = self.species_map.compact_table(atomic_energy_scale)

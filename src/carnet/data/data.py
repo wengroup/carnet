@@ -29,6 +29,8 @@ class Config(Data):
             between atom j and atom i is given by:
              `edge_vector = pos[j] - pos[i] + shift_vector.dot(cell)`.
         edge_vector: (num_edges, 3) array of distance vectors.
+        magmom_format: Source representation (scalar, vector, x, y, z). Omit for already prepared inputs.
+        magmom: Signed moments (N,) or Cartesian moments (N, 3), in atom order.
         x: input to the model, e.g. initial node features.
         y: reference value for the output of the model, such as energy and forces.
         num_neigh: (num_atoms,) array of the number of neighbors for each atom.
@@ -58,6 +60,9 @@ class Config(Data):
         y: dict[str, np.ndarray] = None,
         num_neigh: Optional[np.ndarray] = None,
         geometry_dtype: torch.dtype | None = None,
+        *,
+        magmom: np.ndarray | Tensor | None = None,
+        magmom_format: str | None = None,
         **kwargs,
     ):
         ## Should not do the following check, because PyG will create an empty data by
@@ -85,6 +90,9 @@ class Config(Data):
             num_atoms = torch.tensor([pos.shape[0]])
         else:
             num_atoms = None
+
+        if magmom is not None:
+            magmom = magnetic_tensor(magmom, magmom_format, len(pos), dtype=DTYPE)
 
         if atomic_number is not None:
             atomic_number = torch.as_tensor(atomic_number, dtype=DTYPE_INT)
@@ -176,6 +184,7 @@ class Config(Data):
 
         super().__init__(
             pos=pos,
+            magmom=magmom,
             atomic_number=atomic_number,
             cell=cell,
             edge_index=edge_index,
@@ -278,6 +287,8 @@ class Config(Data):
         x: dict[str, np.ndarray],
         y: dict[str, np.ndarray],
         *,
+        magmom: np.ndarray | Tensor | None = None,
+        magmom_format: str | None = None,
         include_edge_vector: bool = False,
         geometry_dtype: torch.dtype | None = None,
         **kwargs,
@@ -291,6 +302,8 @@ class Config(Data):
             cell: Lattice vectors as rows. A missing or zero nonperiodic cell
                 is stored as an identity matrix with has_input_volume set to false.
             r_cut: Neighbor cutoff in the same length units as pos.
+            magmom_format: Source representation or Cartesian component to extract.
+            magmom: Per-atom signed scalars or Cartesian vectors, in coordinate order.
             x: Optional input features.
             y: Optional target tensors.
             include_edge_vector: Store Cartesian edge displacements on the graph.
@@ -337,6 +350,8 @@ class Config(Data):
 
         return cls(
             pos=pos,
+            magmom=magmom,
+            magmom_format=magmom_format,
             atomic_number=atomic_number,
             cell=cell,
             edge_index=edge_index,
@@ -360,6 +375,8 @@ class Config(Data):
         atomic_number: np.ndarray = None,
         pbc=(True, True, True),
         *,
+        magmom: np.ndarray | Tensor | None = None,
+        magmom_format: str | None = None,
         include_edge_vector: bool = False,
         geometry_dtype: torch.dtype | None = None,
         **kwargs,
@@ -377,6 +394,8 @@ class Config(Data):
             r_cut=r_cut,
             x=x,
             y=y,
+            magmom=magmom,
+            magmom_format=magmom_format,
             include_edge_vector=include_edge_vector,
             geometry_dtype=geometry_dtype,
             **kwargs,
@@ -388,6 +407,8 @@ class Config(Data):
         atoms,
         r_cut: float,
         *,
+        magmom: np.ndarray | Tensor | None = None,
+        magmom_format: str | None = None,
         include_edge_vector: bool = False,
         geometry_dtype: torch.dtype | None = None,
     ):
@@ -403,9 +424,41 @@ class Config(Data):
             r_cut=r_cut,
             x={},
             y={},
+            magmom=magmom,
+            magmom_format=magmom_format,
             include_edge_vector=include_edge_vector,
             geometry_dtype=geometry_dtype,
         )
+
+
+def magnetic_tensor(values, layout, num_atoms, *, dtype):
+    """Build an atom-aligned magnetic input or force label in the requested dtype.
+
+    Args:
+        values: Per-atom magnetic values in source order.
+        layout: Scalar (s or scalar), vector, or a Cartesian component (x, y, z).
+            None preserves an already prepared scalar or vector input.
+        num_atoms: Number of positions in the configuration.
+        dtype: Floating-point dtype of the configuration.
+
+    Returns:
+        Signed scalars or Cartesian vectors in atom order.
+    """
+    tensor = torch.as_tensor(values, dtype=dtype)
+    scalar = (num_atoms,)
+    vector = (num_atoms, 3)
+    if layout is None and tensor.shape in (scalar, vector):
+        return tensor
+    if layout in ("s", "scalar") and tensor.shape == scalar:
+        return tensor
+    if tensor.shape == vector:
+        if layout == "vector":
+            return tensor
+        if layout in ("x", "y", "z"):
+            return tensor[:, "xyz".index(layout)].contiguous()
+    raise ValueError(
+        f"Magnetic values of shape {tuple(tensor.shape)} do not match layout {layout!r} for {num_atoms} atoms."
+    )
 
 
 @torch.jit.script

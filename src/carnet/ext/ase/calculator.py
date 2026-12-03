@@ -13,10 +13,8 @@ from carnet.model.force_stress import (
     compute_forces,
     compute_forces_stress_single_config,
 )
-from carnet.model.ip import build_potential
 from carnet.module.reciprocal import ReciprocalEdges
-from carnet.training.pl_ip import InteratomicPotentialLitModule
-from carnet.training.utils import load_model
+from carnet.training.utils import load_potential_checkpoint
 
 
 class CarnetCalculator(Calculator):
@@ -51,13 +49,11 @@ class CarnetCalculator(Calculator):
         if execution_preset:
             from carnet.training.presets import execution_settings
 
-            device, _ = execution_settings(execution_preset, "none")
+            device, _ = execution_settings(execution_preset, "no_parity")
         self.device = torch.device(device)
         self.need_stress = need_stress
 
-        lit_model = load_model(
-            InteratomicPotentialLitModule,
-            build_potential,
+        lit_model = load_potential_checkpoint(
             model_path,
             map_location=device,
             execution_preset=execution_preset,
@@ -79,7 +75,7 @@ class CarnetCalculator(Calculator):
         backbone = self.model.backbone
         self.dtype = backbone.atom_embedding.weight.dtype
         self.use_reciprocal = backbone.radial_sharing == "reciprocal"
-        if backbone.z2_sym_mode not in ("none", "parity"):
+        if self.model.mode not in ("no_parity", "parity"):
             raise ValueError("CarnetCalculator requires a nonmagnetic checkpoint.")
         self.results = {}
 

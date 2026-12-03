@@ -14,9 +14,102 @@ data:
   save_processed: false
   # JSON inputs save beside the source (train.json -> train.pt); no overwriting.
   # For .pt inputs, save_processed is ignored with a warning.
-  trainset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
-  valset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
-  testset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
+  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.1/matpes_n20.json
+  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.1/matpes_n20.json
+  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.1/matpes_n20.json
+  # Match the species covered by the r2SCAN atomic-energy reference table.
+  atomic_number:
+    [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79,
+      80,
+      81,
+      82,
+      83,
+      89,
+      90,
+      91,
+      92,
+      93,
+      94,
+    ]
   target_names:
     - energy
     - forces
@@ -53,7 +146,7 @@ data:
 model:
   # Track even and odd features under spatial inversion (r -> -r).
   # Only even scalars enter the energy, so inversion preserves the predicted energy.
-  z2_sym_mode: parity
+  mode: parity
   # General
   # `tp_path_mode` and `tp_path_polar_only` control the way to select the paths for
   # tensor product.
@@ -85,7 +178,7 @@ model:
   # if `null`, not used
   # if `auto`, automatically determined from dataset
   atomic_energy_scale: auto
-  atomic_energy_shift: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_r2scan_atomic_energy.json
+  atomic_energy_shift: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.1/matpes_r2scan_atomic_energy.json
   element_bias: false
 
   # radial

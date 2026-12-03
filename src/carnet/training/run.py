@@ -11,7 +11,12 @@ from lightning import Trainer
 from torch.utils.data import DataLoader
 from torch_geometric.data import Batch
 
-from carnet.data.dataset import ConcatDatasetIP, DatasetIP
+from carnet.data.dataset import (
+    ConcatDatasetIP,
+    ConcatDatasetIPMagnetic,
+    DatasetIP,
+    DatasetIPMagnetic,
+)
 from carnet.data.routing import PredictionHeadDataset
 from carnet.data.sampler import (
     LengthlessDynamicBatchSampler,
@@ -24,7 +29,7 @@ from carnet.utils import timer
 
 from . import config_ip, config_ip_collinear, config_ip_magnetic
 from .config import read_config
-from .pl_ip import InteratomicPotentialLitModule
+from .pl_ip import PotentialLightningModule
 from .presets import execution_settings
 from .utils import instantiate_class
 
@@ -84,17 +89,15 @@ def resolve_training_settings(
         On resume the model and training sections come from the saved run.
     """
     training_settings = deepcopy(config)
-    mode = training_settings["model"].get("z2_sym_mode", "none")
+    mode = training_settings["model"].get("mode", "no_parity")
     preset = training_settings.get("execution_preset")
     if checkpoint_settings is not None:
         training_settings.update(
             {key: deepcopy(checkpoint_settings[key]) for key in _TRAINING_SECTIONS}
         )
-        saved_mode = checkpoint_settings["model"].get("z2_sym_mode", "none")
+        saved_mode = checkpoint_settings["model"].get("mode", "no_parity")
         if mode != saved_mode:
-            raise ValueError(
-                f"Requested z2_sym_mode {mode!r}, checkpoint uses {saved_mode!r}"
-            )
+            raise ValueError(f"Requested mode {mode!r}, checkpoint uses {saved_mode!r}")
         training_settings["model"] = deepcopy(checkpoint_settings["model"])
         # Resume graphs must use the checkpoint's compact rows and neighbor cutoff.
         for key, value in (
@@ -157,7 +160,7 @@ def resolve_finetune_settings(
             "Fine-tuning requires a compact interatomic-potential checkpoint"
         )
     saved_model = checkpoint_settings["model"]
-    mode = saved_model.get("z2_sym_mode", "none")
+    mode = saved_model.get("mode", "no_parity")
     backend_options = {}
     if preset := training_settings.get("execution_preset"):
         backend_options = _apply_training_preset(
@@ -205,11 +208,11 @@ def _config_for_mode(mode: str):
     Raises:
         ValueError: If the mode is unknown.
     """
-    if mode in ("none", "parity"):
+    if mode in ("no_parity", "parity"):
         return config_ip
     if mode == "collinear":
         return config_ip_collinear
-    if mode == "time_reversal":
+    if mode == "noncollinear":
         return config_ip_magnetic
     raise ValueError(f"Unknown interatomic-potential symmetry mode {mode!r}")
 
@@ -219,24 +222,34 @@ def get_dataset(
     target_names: list[str],
     atomic_number: list[int],
     r_cut: float,
-    z2_sym_mode: str = "none",
+    mode: str = "no_parity",
     column_names: dict[str, str] | None = None,
     save_processed: bool = False,
     reciprocal: bool | None = True,
+    magmom_format=None,
+    magnetic_forces_format=None,
 ):
-    dataset = DatasetIP(
-        filename=filename,
-        target_names=target_names,
+    graph_options = dict(
         r_cut=r_cut,
         species_map=SpeciesMap(atomic_number),
         log=False,
-        z2_sym_mode=z2_sym_mode,
         column_names=column_names,
         save_processed=save_processed,
         reciprocal=reciprocal,
     )
+    if mode in ("collinear", "noncollinear"):
+        return DatasetIPMagnetic(
+            filename,
+            target_names,
+            collinear=mode == "collinear",
+            magmom_format=magmom_format,
+            magnetic_forces_format=magnetic_forces_format,
+            **graph_options,
+        )
+    if magmom_format is not None or magnetic_forces_format is not None:
+        raise ValueError("Moment formats are only used for collinear data.")
 
-    return dataset
+    return DatasetIP(filename, target_names, **graph_options)
 
 
 def collate_graphs(graphs):
@@ -335,7 +348,9 @@ def get_dataloaders(
     test_batch_size=None,
     batch_size_mode="graph",
     eval_batch_size_mode=None,
-    z2_sym_mode="none",
+    magmom_format=None,
+    magnetic_forces_format=None,
+    mode="no_parity",
     target_names=("energy", "forces"),
     column_names=None,
     sampling=None,
@@ -359,8 +374,10 @@ def get_dataloaders(
             target_names,
             atomic_number,
             r_cut,
-            z2_sym_mode,
+            mode,
             column_names,
+            magmom_format=magmom_format,
+            magnetic_forces_format=magnetic_forces_format,
             save_processed=should_save,
             reciprocal=reciprocal,
         )
@@ -392,7 +409,12 @@ def get_dataloaders(
         replay_trainset = _with_prediction_head(
             replay_trainset, sampling.get("replay_prediction_head")
         )
-        trainset = ConcatDatasetIP([primary_trainset, replay_trainset])
+        concat = (
+            ConcatDatasetIPMagnetic
+            if mode in ("collinear", "noncollinear")
+            else ConcatDatasetIP
+        )
+        trainset = concat([primary_trainset, replay_trainset])
         sampler = ReplaySampler(
             primary_size=len(primary_trainset),
             replay_size=len(replay_trainset),
@@ -462,7 +484,7 @@ def model_settings_from_data(
     """
     mode = (
         checkpoint_settings if checkpoint_settings is not None else training_settings
-    )["model"].get("z2_sym_mode", "none")
+    )["model"].get("mode", "no_parity")
     resolved = _config_for_mode(mode).resolve_model_config(
         training_settings, dataset, base_config=checkpoint_settings
     )
@@ -504,7 +526,7 @@ def build_ip(training_settings: dict, model_settings: dict):
     """
     potential = build_potential(**model_settings)
 
-    return InteratomicPotentialLitModule(
+    return PotentialLightningModule(
         potential, **lightning_settings(training_settings, model_settings)
     )
 

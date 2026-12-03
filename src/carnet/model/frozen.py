@@ -28,7 +28,7 @@ def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
         raise ValueError("Expected positive intervals and running or ema weights")
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
     config = saved["hyper_parameters"]["other_hparams"]["model"].copy()
-    if config.get("z2_sym_mode", "none") != "none":
+    if config.get("mode", "no_parity") != "no_parity":
         raise ValueError("Frozen lookup requires the single-sector nonmagnetic model")
     prefix = "model." if weights == "running" else "ema.ema_model."
     state = {

@@ -8,12 +8,12 @@ checkpoint_path: null # path to checkpoint to restore from; if `null`, train fro
 execution_preset: torch
 
 data:
-  # Dataset must include `magmom` (per-atom magnetic moment vectors, shape (N, 3) or
-  # scalars shape (N,)) and `magnetic_forces` labels.
-  # The collinear config extracts the x-component of each 3-vector as a scalar.
-  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
-  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
-  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
+  # Use s or scalar for signed scalars or x, y, z to select a Cartesian component.
+  magmom_format: x
+  magnetic_forces_format: x
+  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
+  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
+  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
   # The model reads magmom automatically as an input.
   target_names:
     - energy
@@ -29,7 +29,7 @@ data:
 
 model:
   # Track even and odd features under reversal of all signed scalar magnetic moments.
-  z2_sym_mode: collinear
+  mode: collinear
   # General
   # `tp_path_mode` and `tp_path_polar_only` control the way to select the paths for
   # tensor product.

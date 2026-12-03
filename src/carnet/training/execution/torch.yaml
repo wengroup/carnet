@@ -10,7 +10,7 @@ model:
 modes:
   collinear:
     collinear_mixing: null
-  time_reversal:
+  noncollinear:
     indexed_sender_moment: false
     tiled_first_layer: false
     moment_tp_strategy: dense

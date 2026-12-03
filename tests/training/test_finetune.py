@@ -124,7 +124,8 @@ def test_warm_start_does_not_add_element_bias_unless_explicitly_unfrozen(
 ):
     model = _WarmStartedModel(element_bias=False)
     monkeypatch.setattr(
-        "carnet.training.finetune.load_model", lambda *args, **kwargs: model
+        "carnet.training.finetune.load_potential_checkpoint",
+        lambda *args, **kwargs: model,
     )
     config = {
         "freeze": freeze_config,
@@ -144,7 +145,8 @@ def test_warm_start_does_not_add_element_bias_unless_explicitly_unfrozen(
 def test_warm_start_adds_element_bias_when_explicitly_unfrozen(monkeypatch):
     model = _WarmStartedModel(element_bias=False)
     monkeypatch.setattr(
-        "carnet.training.finetune.load_model", lambda *args, **kwargs: model
+        "carnet.training.finetune.load_potential_checkpoint",
+        lambda *args, **kwargs: model,
     )
     config = {
         "freeze": {"element_bias": False},

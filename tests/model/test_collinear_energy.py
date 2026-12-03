@@ -63,7 +63,6 @@ def test_magnetic_energy_and_force_loss(backend, case):
     model_cls = PotentialMagnetic if vector else PotentialCollinear
     compact = model_cls(
         **config,
-        z2_sym_mode="time_reversal" if vector else "collinear",
         indexed_sender_moment=vector and gpu and not tiled,
         tiled_first_layer=tiled,
         moment_tp_strategy="sparse" if case == "vector_squared" else "dense",
@@ -156,7 +155,7 @@ def test_zero_moment_one_body_curvature(compact):
         atomic_energy_shift_basis_degree=1,
     )
     model = (
-        PotentialCollinear(**config, z2_sym_mode="collinear")
+        PotentialCollinear(**config)
         if compact
         else InteratomicPotentialCollinear(**config)
     )
@@ -187,7 +186,6 @@ def test_vector_zero_moment_one_body_cusp():
         num_layers=1,
         num_average_neigh=1.0,
         r_cut=4.0,
-        z2_sym_mode="time_reversal",
         m_cut=torch.tensor(2.0),
         magmom_scale=torch.tensor(1.0),
         atomic_energy_shift={1: [0.0, 1.0]},

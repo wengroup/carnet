@@ -9,7 +9,7 @@ from torch_geometric.loader import DataLoader
 
 from carnet.data.data import Config
 from carnet.data.species import SpeciesMap
-from carnet.training.pl_ip import InteratomicPotentialLitModule
+from carnet.training.pl_ip import PotentialLightningModule
 
 
 class _PairEnergy(nn.Module):
@@ -32,11 +32,9 @@ class _PairEnergy(nn.Module):
 def _module(stress_ratio=1.0, forces_ratio=1.0, magnetic_forces_ratio=0.0):
     pair_energy = _PairEnergy()
     pair_energy.backbone = nn.Identity()
-    pair_energy.backbone.z2_sym_mode = (
-        "time_reversal" if magnetic_forces_ratio else "none"
-    )
+    pair_energy.mode = "noncollinear" if magnetic_forces_ratio else "no_parity"
 
-    return InteratomicPotentialLitModule(
+    return PotentialLightningModule(
         pair_energy,
         loss_hparams=dict(
             type="mse",
@@ -52,9 +50,9 @@ def _module(stress_ratio=1.0, forces_ratio=1.0, magnetic_forces_ratio=0.0):
     )
 
 
-def _data(labeled):
+def _data(labeled, *, magmom=None):
     atoms = Atoms("Si2", positions=[[0, 0, 0], [1, 0, 0]], cell=[5, 5, 5], pbc=True)
-    data = Config.from_ase(atoms, r_cut=2.0)
+    data = Config.from_ase(atoms, r_cut=2.0, magmom=magmom)
     data.atom_type = SpeciesMap([14]).to_atom_type(data.atomic_number)
     data.y = dict(energy=torch.zeros(1), forces=torch.zeros_like(data.pos))
     if labeled is not None:
@@ -346,8 +344,7 @@ def test_mixed_json_periodic_and_missing_cell_batches_and_trains(
 
 def test_ema_magnetic_forces_without_stress_or_force_objective():
     model = _module(forces_ratio=0.0, magnetic_forces_ratio=1.0).eval()
-    data = _data(True)
-    data.y["magmom"] = torch.ones_like(data.pos)
+    data = _data(True, magmom=torch.ones(2, 3))
     batch = next(iter(DataLoader([data])))
     with_stress = model.forward_ema(batch.clone())
     model.need_stress = False
@@ -355,4 +352,4 @@ def test_ema_magnetic_forces_without_stress_or_force_objective():
     assert stress is None
     torch.testing.assert_close(energy, with_stress[0])
     assert forces is None
-    torch.testing.assert_close(magnetic_forces, -2 * data.y["magmom"])
+    torch.testing.assert_close(magnetic_forces, -2 * data.magmom)

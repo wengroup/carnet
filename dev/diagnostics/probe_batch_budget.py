@@ -152,8 +152,10 @@ def probe_from_config(
         target_names=data.get("target_names", ("energy", "forces")),
         atomic_number=data["atomic_number"],
         r_cut=data["r_cut"],
-        z2_sym_mode=training_settings["model"].get("z2_sym_mode", "none"),
+        mode=training_settings["model"].get("mode", "no_parity"),
         column_names=data.get("column_names", {}),
+        magmom_format=data.get("magmom_format"),
+        magnetic_forces_format=data.get("magnetic_forces_format"),
         reciprocal=data["reciprocal"],
     )
 
@@ -376,7 +378,7 @@ def default_ip_step(model: torch.nn.Module, batch: Any) -> None:
     ``Trainer`` (which ``self.log`` requires) needs to be attached.
 
     Args:
-        model: An :class:`InteratomicPotentialLitModule`-like module whose call
+        model: An :class:`PotentialLightningModule`-like module whose call
             returns ``(e_pred, f_pred, s_pred, mf_pred)``.
         batch: A PyG batch already moved to the target device.
     """

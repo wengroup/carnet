@@ -15,7 +15,12 @@ pytestmark = pytest.mark.usefixtures("float64_default")
 
 @pytest.mark.parametrize(
     ("backend", "symmetry"),
-    [("torch", "none"), ("torch", "parity"), ("triton", "none"), ("tilelang", "none")],
+    [
+        ("torch", "no_parity"),
+        ("torch", "parity"),
+        ("triton", "no_parity"),
+        ("tilelang", "no_parity"),
+    ],
 )
 def test_reciprocal_periodic_energy_and_derivatives(backend, symmetry):
     if backend != "torch":
@@ -82,7 +87,7 @@ def test_batched_reciprocal_training(tmp_path, monkeypatch):
     import json
 
     from carnet.data.dataset import DatasetIP
-    from carnet.training.pl_ip import InteratomicPotentialLitModule
+    from carnet.training.pl_ip import PotentialLightningModule
     from carnet.training.run import get_dataloaders
 
     source = tmp_path / "structures.json"
@@ -131,7 +136,7 @@ def test_batched_reciprocal_training(tmp_path, monkeypatch):
     assert batch.reciprocal.reverse_edge.numel() == 2
     reference = next(iter(directed))
     model = build_potential(**model_config)
-    module = InteratomicPotentialLitModule(
+    module = PotentialLightningModule(
         model,
         loss_hparams=dict(
             type="mse",

@@ -5,14 +5,14 @@ import torch
 from torch_geometric.data import Data
 
 from carnet.model.ip import Potential
-from carnet.training.pl_ip import InteratomicPotentialLitModule
+from carnet.training.pl_ip import PotentialLightningModule
 from tests.helpers import cluster
 from tests.model.test_ip import config, models
 
 pytestmark = pytest.mark.usefixtures("float64_default")
 
 
-@pytest.mark.parametrize("mode", ["none", "parity"])
+@pytest.mark.parametrize("mode", ["no_parity", "parity"])
 @pytest.mark.parametrize("use_zbl", [False, True])
 def test_mixed_heads(mode, use_zbl):
     full, compact = models(**config(1, mode, num_prediction_heads=2, use_zbl=use_zbl))
@@ -63,7 +63,7 @@ def test_mixed_heads(mode, use_zbl):
         torch.testing.assert_close(atomic, results[1][1][sl])
         torch.testing.assert_close(force, results[1][2][sl])
 
-    lit = InteratomicPotentialLitModule(
+    lit = PotentialLightningModule(
         compact,
         loss_hparams={"type": "mse", "forces_ratio": 1.0},
         metrics_hparams={"type": "mae"},

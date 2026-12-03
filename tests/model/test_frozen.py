@@ -6,7 +6,7 @@ import torch
 
 from carnet.model.frozen import _publish, export_frozen, load_frozen
 from carnet.model.ip import build_potential
-from carnet.training.pl_ip import InteratomicPotentialLitModule
+from carnet.training.pl_ip import PotentialLightningModule
 from tests.integration.test_acceptance import _config
 
 pytestmark = pytest.mark.usefixtures("float64_default")
@@ -113,7 +113,7 @@ def test_frozen_dtype_contract(tmp_path):
 
 def _model(config):
     model = build_potential(**config).float()
-    module = InteratomicPotentialLitModule(
+    module = PotentialLightningModule(
         model,
         loss_hparams=dict(
             type="mse", normalize=True, energy_ratio=1.0, forces_ratio=1.0

@@ -3,7 +3,7 @@
 import torch
 
 from carnet import warnings
-from carnet.data.dataset import DatasetIP
+from carnet.data.dataset import DatasetIPMagnetic
 
 from .config import (
     check_magnetic_forces,
@@ -44,7 +44,7 @@ def process_config(config: dict, base_config: dict | None = None) -> dict:
 
 
 def resolve_model_config(
-    config: dict, dataset: DatasetIP, base_config: dict | None = None
+    config: dict, dataset: DatasetIPMagnetic, base_config: dict | None = None
 ) -> dict:
     """Finalize the ``model`` config for a collinear magnetic potential.
 
@@ -134,7 +134,7 @@ def resolve_model_config(
 def _resolve_magmom_scale_with_base(
     magmom_scale,
     base_model_config: dict,
-    dataset: DatasetIP,
+    dataset: DatasetIPMagnetic,
     base_atomic_numbers: list[int],
 ) -> torch.Tensor | None:
     """Resolve the carrier scale ``magmom_scale`` for fine-tuning.

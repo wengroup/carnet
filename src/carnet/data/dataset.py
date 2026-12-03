@@ -15,7 +15,7 @@ from torch_geometric.data import InMemoryDataset
 from torch_geometric.transforms import Compose
 
 from carnet import warnings
-from carnet.data.data import Config, add_reciprocal_indices
+from carnet.data.data import Config, add_reciprocal_indices, magnetic_tensor
 from carnet.data.species import SpeciesMap
 from carnet.module.radial import ChebyshevBasis
 
@@ -61,8 +61,6 @@ class BaseDataset(InMemoryDataset):
         - `forces`, forces on the atoms
         - `stress`, stress tensor of the system
     """
-
-    PROCESSED_FORMAT_VERSION = 1
 
     def __init__(
         self,
@@ -123,7 +121,7 @@ class BaseDataset(InMemoryDataset):
             payload = self.read_processed(self.filename)
             metadata = payload["metadata"]
             expected = self._metadata()
-            for key in ("dataset", "r_cut", "collinear", "dtype"):
+            for key in ("dataset", "r_cut", "dtype", *self._input_metadata()):
                 if metadata.get(key) != expected[key]:
                     raise ValueError(f"Processed dataset has incompatible {key}.")
             if column_names is not None and metadata["columns"] != self.column_names:
@@ -176,8 +174,8 @@ class BaseDataset(InMemoryDataset):
     def _prepare_processed_targets(self, data: dict) -> set[str]:
         return set(self.target_names)
 
-    @classmethod
-    def read_processed(cls, path: str | Path) -> dict:
+    @staticmethod
+    def read_processed(path: str | Path) -> dict:
         """Read a processed dataset containing tensors and preprocessing metadata.
 
         Args:
@@ -197,27 +195,27 @@ class BaseDataset(InMemoryDataset):
             or not {
                 "dataset",
                 "r_cut",
-                "collinear",
                 "dtype",
                 "targets",
                 "columns",
             }.issubset(payload["metadata"])
             or not isinstance(payload["data"], dict)
             or not {"pos", "atomic_number", "edge_index", "y"}.issubset(payload["data"])
-            or payload["metadata"].get("format_version") != cls.PROCESSED_FORMAT_VERSION
         ):
             raise ValueError("Unsupported processed dataset; regenerate it from JSON.")
 
         return payload
 
+    def _input_metadata(self):
+        return {}
+
     def _metadata(self) -> dict:
         return {
-            "format_version": self.PROCESSED_FORMAT_VERSION,
             "dataset": type(self).__name__,
             "r_cut": float(self.r_cut),
             "targets": self.target_names,
             "columns": self.column_names,
-            "collinear": getattr(self, "z2_sym_mode", "none") == "collinear",
+            **self._input_metadata(),
             "dtype": str(torch.get_default_dtype()),
         }
 
@@ -238,27 +236,6 @@ class BaseDataset(InMemoryDataset):
         """
         return self.num_neigh.to(torch.get_default_dtype()).mean()
 
-    def _get_column(self, row, name: str):
-        source_name = self.column_names[name]
-        try:
-            return row[source_name]
-        except KeyError as exc:
-            row_index = getattr(row, "name", None)
-            available_columns = ", ".join(map(str, row.index))
-            standard_names = ", ".join(sorted(_DEFAULT_COLUMN_NAMES))
-            raise ValueError(
-                f"Trying to access {source_name!r} in the JSON data failed at "
-                f"row {row_index!r}. This column is used for the standard CarNet "
-                f"name {name!r}. Available columns in the JSON data are: "
-                f"{available_columns}. "
-                f"Standard CarNet names are: {standard_names}. If the JSON file "
-                "uses a different column name, pass `column_names` to map the "
-                "standard CarNet name to the source column."
-            ) from exc
-
-    def _has_column(self, row, name: str) -> bool:
-        return self.column_names[name] in row
-
     @staticmethod
     def _resolve_column_names(column_names: Mapping[str, str] | None) -> dict[str, str]:
         if column_names is None:
@@ -278,9 +255,9 @@ class BaseDataset(InMemoryDataset):
 
 
 class DatasetIP(BaseDataset):
-    """Dataset for interatomic potentials."""
+    """Spatial graphs and supervision for nonmagnetic interatomic potentials."""
 
-    PROCESSED_FORMAT_VERSION = 2
+    target_fields = {"energy", "forces", "stress"}
 
     def __init__(
         self,
@@ -293,7 +270,6 @@ class DatasetIP(BaseDataset):
         pre_transform=None,
         pre_filter=None,
         log: bool = True,
-        z2_sym_mode: str = "none",
         column_names: Mapping[str, str] | None = None,
         save_processed: bool = False,
         reciprocal: bool | None = True,
@@ -301,19 +277,14 @@ class DatasetIP(BaseDataset):
     ):
         """
         Args:
-            z2_sym_mode: Model symmetry. Magnetic models also load per-atom moments.
-                Collinear models use the signed x component of the stored vectors.
             species_map: Attach model-specific compact types after loading the graphs.
             reciprocal: True requires reciprocal maps and False disables them.
                 None builds maps for JSON and uses any maps saved in processed data.
             For all other args, see :class:`BaseDataset`.
         """
-        self.z2_sym_mode = z2_sym_mode
-        if (
-            z2_sym_mode in ("time_reversal", "collinear")
-            and "magmom" not in target_names
-        ):
-            target_names = [*target_names, "magmom"]
+        unsupported = set(target_names) - self.target_fields
+        if unsupported:
+            raise ValueError(f"Unsupported IP targets: {sorted(unsupported)}")
         if reciprocal is not False and Path(filename).suffix.lower() == ".json":
             pre_transform = (
                 add_reciprocal_indices
@@ -364,22 +335,12 @@ class DatasetIP(BaseDataset):
             y = {
                 name: row.get(self.column_names[name])
                 if name == "stress"
-                else self._get_column(row, name)
+                else row[self.column_names[name]]
                 for name in self.target_names
             }
             y = _to_numpy(y)
 
             y["energy"] = y["energy"].reshape(1)
-
-            # For collinear magnetic systems, magnetic moments and forces are stored
-            # as 3-vectors but only the x-component (the collinear axis) is used.
-            if self.z2_sym_mode == "collinear":
-                for name in ("magmom", "magnetic_forces"):
-                    if name in y and y[name].ndim == 2:
-                        y[name] = y[name][:, 0]
-
-            cell = _optional_geometry_value(row.get(self.column_names["cell"]))
-            pbc = _optional_geometry_value(row.get(self.column_names["pbc"]))
 
             # stress can be a 3x3 array, or None (e.g. clusters and partially-periodic
             # structures, which carry no stress). _to_numpy passes None through.
@@ -399,20 +360,11 @@ class DatasetIP(BaseDataset):
                     )
                 y["has_stress_label"] = has_stress_label
 
-            for name in ("energy", "forces", "stress", "magmom", "magnetic_forces"):
+            for name in ("energy", "forces", "stress"):
                 if name in y:
                     y[name] = torch.as_tensor(y[name], dtype=torch.get_default_dtype())
 
-            data = Config.from_points(
-                pos=np.asarray(self._get_column(row, "coords")),
-                atomic_number=np.asarray(self._get_column(row, "atomic_number")),
-                pbc=pbc,
-                cell=cell,
-                r_cut=self.r_cut,
-                x=None,
-                y=y,
-            )
-
+            data = self._build_config(row, y)
             if (
                 "stress" in y
                 and y["has_stress_label"].item()
@@ -427,6 +379,18 @@ class DatasetIP(BaseDataset):
         configs = df.apply(process_a_row, axis=1).tolist()
 
         return configs
+
+    def _build_config(self, row, y, **inputs):
+        return Config.from_points(
+            pos=np.asarray(row[self.column_names["coords"]]),
+            atomic_number=np.asarray(row[self.column_names["atomic_number"]]),
+            pbc=_optional_geometry_value(row.get(self.column_names["pbc"])),
+            cell=_optional_geometry_value(row.get(self.column_names["cell"])),
+            r_cut=self.r_cut,
+            x=None,
+            y=y,
+            **inputs,
+        )
 
     def get_mean_atomic_energy(self) -> Tensor:
         """Get the mean atomic energy.
@@ -448,6 +412,105 @@ class DatasetIP(BaseDataset):
         energies = [config.y["energy"].item() for config in self]
 
         return linear_fit_atomic_energy(atomic_numbers, energies)
+
+    def get_std_residual_atomic_energy(self, fitted_energies: Tensor) -> Tensor:
+        """Get the std of per-atom residual energies after subtracting the fitted energy.
+
+        Uses the full fitted energy (not just a per-element constant) so that the
+        residuals are correct for both non-magnetic and magnetic models. std is used
+        rather than RMS because the least-squares fit does not guarantee zero-mean
+        per-atom residuals when configuration sizes vary.
+
+        Args:
+            fitted_energies: Fitted total energy for each configuration, as returned
+                by :meth:`get_linear_fit_atomic_energy` or
+                :meth:`get_linear_fit_atomic_energy_magnetic`. Shape (n_configs,).
+
+        Returns:
+            Scalar tensor with the std of residual per-atom energies.
+        """
+        return _get_std_residual_atomic_energy(self, fitted_energies)
+
+    def get_root_mean_square_force(self) -> Tensor:
+        """Get the root-mean-square force.
+
+        Returns:
+             Scalar tensor.
+        """
+        return _get_root_mean_square_force(self)
+
+
+class DatasetIPMagnetic(DatasetIP):
+    """IP graphs with required atomic moments and optional magnetic-force labels.
+
+    Args:
+        filename: JSON structures or processed graphs.
+        target_names: Supervised quantities to load.
+        collinear: Read signed scalar moments for collinear potentials.
+        magmom_format: Collinear moment representation (scalar, x, y, or z).
+        magnetic_forces_format: Representation of requested collinear force labels.
+        **kwargs: Shared graph and storage options accepted by DatasetIP.
+    """
+
+    target_fields = DatasetIP.target_fields | {"magnetic_forces"}
+
+    def __init__(
+        self,
+        filename,
+        target_names,
+        *,
+        collinear=False,
+        magmom_format=None,
+        magnetic_forces_format=None,
+        **kwargs,
+    ):
+        if collinear:
+            self.magmom_format = magmom_format
+            self.magnetic_forces_format = magnetic_forces_format
+            formats = [magmom_format]
+            if "magnetic_forces" in target_names:
+                formats.append(magnetic_forces_format)
+            if any(not fmt or fmt == "vector" for fmt in formats):
+                raise ValueError(
+                    "Collinear magnetic data requires a scalar format or a Cartesian axis for each magnetic column."
+                )
+            axes = {fmt for fmt in formats if fmt in ("x", "y", "z")}
+            if len(axes) > 1:
+                raise ValueError(
+                    "Vector moments and magnetic forces must use the same collinear axis."
+                )
+        elif magmom_format is not None or magnetic_forces_format is not None:
+            raise ValueError("Moment formats are only used for collinear data.")
+        else:
+            self.magmom_format = self.magnetic_forces_format = "vector"
+
+        super().__init__(filename, target_names, **kwargs)
+
+    def _input_metadata(self):
+        fields = {"magmom_format": self.magmom_format}
+        if "magnetic_forces" in self.target_names:
+            fields["magnetic_forces_format"] = self.magnetic_forces_format
+
+        return {
+            key: "scalar" if value in ("s", "scalar") else value
+            for key, value in fields.items()
+        }
+
+    def _build_config(self, row, y):
+        if "magnetic_forces" in y:
+            y["magnetic_forces"] = magnetic_tensor(
+                y["magnetic_forces"],
+                self.magnetic_forces_format,
+                len(row[self.column_names["coords"]]),
+                dtype=torch.get_default_dtype(),
+            )
+
+        return super()._build_config(
+            row,
+            y,
+            magmom=row[self.column_names["magmom"]],
+            magmom_format=self.magmom_format,
+        )
 
     def get_linear_fit_atomic_energy_magnetic(
         self,
@@ -478,7 +541,7 @@ class DatasetIP(BaseDataset):
         atomic_numbers, magmom_magnitudes, energies = [], [], []
         for config in self:
             atomic_numbers.append(config["atomic_number"].tolist())
-            magnitude = _magmom_magnitude(config.y["magmom"])
+            magnitude = _magmom_magnitude(config.magmom)
             magmom_magnitudes.append(magnitude**2 if squared else magnitude)
             energies.append(config.y["energy"].item())
 
@@ -491,32 +554,6 @@ class DatasetIP(BaseDataset):
             atomic_numbers, magmom_magnitudes, energies, degree, m_cut
         )
 
-    def get_std_residual_atomic_energy(self, fitted_energies: Tensor) -> Tensor:
-        """Get the std of per-atom residual energies after subtracting the fitted energy.
-
-        Uses the full fitted energy (not just a per-element constant) so that the
-        residuals are correct for both non-magnetic and magnetic models. std is used
-        rather than RMS because the least-squares fit does not guarantee zero-mean
-        per-atom residuals when configuration sizes vary.
-
-        Args:
-            fitted_energies: Fitted total energy for each configuration, as returned
-                by :meth:`get_linear_fit_atomic_energy` or
-                :meth:`get_linear_fit_atomic_energy_magnetic`. Shape (n_configs,).
-
-        Returns:
-            Scalar tensor with the std of residual per-atom energies.
-        """
-        return _get_std_residual_atomic_energy(self, fitted_energies)
-
-    def get_root_mean_square_force(self) -> Tensor:
-        """Get the root-mean-square force.
-
-        Returns:
-             Scalar tensor.
-        """
-        return _get_root_mean_square_force(self)
-
     def get_magmom_rms(self) -> Tensor:
         """Global RMS ||magmom|| as a scalar, averaged across all atoms and species.
 
@@ -528,7 +565,7 @@ class DatasetIP(BaseDataset):
         sq_sum = torch.tensor(0.0)
         count = 0
         for config in self:
-            magmom = config.y["magmom"]  # (Na, 3)
+            magmom = config.magmom  # (Na, 3)
             sq_sum += magmom.pow(
                 2
             ).sum()  # sum of all squared components = sum of ||m_i||^2
@@ -563,21 +600,19 @@ class DatasetIP(BaseDataset):
             ValueError: If all magnetic moments in the dataset are zero.
         """
         max_z = max(atomic_numbers)
-        present_z = torch.tensor(atomic_numbers, dtype=torch.long)
 
         sq_sum = torch.zeros(max_z + 1)
         counts = torch.zeros(max_z + 1)
         for config in self:
-            norms_sq = _magmom_magnitude(config.y["magmom"]) ** 2  # (Na,)
+            norms_sq = _magmom_magnitude(config.magmom) ** 2  # (Na,)
             atomic_number = config["atomic_number"]
             sq_sum.scatter_add_(0, atomic_number, norms_sq)
             counts.scatter_add_(0, atomic_number, torch.ones(len(atomic_number)))
 
-        counts.clamp_(min=1)
-        rms_per_species = (sq_sum / counts).sqrt()
+        rms_per_species = (sq_sum / counts.clamp_min(1)).sqrt()
 
         # Global RMS weighted by counts (same formula as get_magmom_rms).
-        global_rms = (sq_sum[present_z].sum() / counts[present_z].sum()).sqrt()
+        global_rms = (sq_sum.sum() / counts.sum()).sqrt()
         _check_nonzero_magmom_rms(global_rms)
         rms_per_species.clamp_(min=global_rms * floor_fraction)
 
@@ -614,7 +649,7 @@ class DatasetIP(BaseDataset):
         per_species_min = torch.full((max_z + 1,), float("inf"))
         per_species_max = torch.full((max_z + 1,), float("-inf"))
         for config in self:
-            vals = _magmom_magnitude(config.y["magmom"])  # (Na,)
+            vals = _magmom_magnitude(config.magmom)  # (Na,)
             per_species_min.scatter_reduce_(
                 0, config["atomic_number"], vals, reduce="amin", include_self=True
             )
@@ -650,14 +685,8 @@ class ConcatDatasetIP(ConcatDataset):
 
     get_mean_atomic_energy = DatasetIP.get_mean_atomic_energy
     get_linear_fit_atomic_energy = DatasetIP.get_linear_fit_atomic_energy
-    get_linear_fit_atomic_energy_magnetic = (
-        DatasetIP.get_linear_fit_atomic_energy_magnetic
-    )
     get_std_residual_atomic_energy = DatasetIP.get_std_residual_atomic_energy
     get_root_mean_square_force = DatasetIP.get_root_mean_square_force
-    get_magmom_rms = DatasetIP.get_magmom_rms
-    get_magmom_rms_per_species = DatasetIP.get_magmom_rms_per_species
-    get_magmom_value_range = DatasetIP.get_magmom_value_range
 
     def get_atomic_number(self) -> list[int]:
         """Return the sorted union of atomic numbers in all source datasets."""
@@ -676,6 +705,17 @@ class ConcatDatasetIP(ConcatDataset):
             total_atoms += config.num_neigh.numel()
 
         return total_neighbors / total_atoms
+
+
+class ConcatDatasetIPMagnetic(ConcatDatasetIP):
+    """Compute magnetic training statistics over the combined primary and replay graphs."""
+
+    get_linear_fit_atomic_energy_magnetic = (
+        DatasetIPMagnetic.get_linear_fit_atomic_energy_magnetic
+    )
+    get_magmom_rms = DatasetIPMagnetic.get_magmom_rms
+    get_magmom_rms_per_species = DatasetIPMagnetic.get_magmom_rms_per_species
+    get_magmom_value_range = DatasetIPMagnetic.get_magmom_value_range
 
 
 class DatasetTensor(BaseDataset):

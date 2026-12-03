@@ -28,13 +28,10 @@ import re
 import torch
 from torch import nn
 
-from carnet.model.ip import build_potential
-
-from .pl_ip import InteratomicPotentialLitModule
 from .run import (
     lightning_settings,
 )
-from .utils import load_model
+from .utils import load_potential_checkpoint
 
 
 def build_warm_started_ip(
@@ -55,9 +52,7 @@ def build_warm_started_ip(
     num_prediction_heads = model_options.pop("num_prediction_heads", None)
     overrides = lightning_settings(training_settings, model_options)
 
-    model = load_model(
-        InteratomicPotentialLitModule,
-        build_potential,
+    model = load_potential_checkpoint(
         checkpoint_path,
         map_location="cpu",
         overrides=overrides,

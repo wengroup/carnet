@@ -5,10 +5,8 @@ import torch
 import tqdm
 from torch import Tensor
 
-from carnet.model.ip import build_potential
-from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.run import build_dataloader, get_dataset
-from carnet.training.utils import load_model
+from carnet.training.utils import load_potential_checkpoint
 
 
 def get_dataloader(
@@ -16,9 +14,10 @@ def get_dataloader(
     atomic_number: list[int],
     r_cut: float,
     batch_size: int,
-    z2_sym_mode: str = "none",
+    mode: str = "no_parity",
     column_names: dict | None = None,
     reciprocal: bool = False,
+    magmom_format=None,
 ):
     """
     Get the dataset and loader for prediction.
@@ -34,7 +33,8 @@ def get_dataloader(
         r_cut=r_cut,
         atomic_number=atomic_number,
         reciprocal=None if reciprocal else False,
-        z2_sym_mode=z2_sym_mode,
+        mode=mode,
+        magmom_format=magmom_format,
     )
 
     return build_dataloader(dataset, batch_size=batch_size)
@@ -48,6 +48,7 @@ def predict(
     prediction_head: int = 0,
     execution_preset: str | None = None,
     *,
+    magmom_format: str | None = None,
     return_references: bool = False,
 ) -> Tensor | tuple[Tensor, Tensor, Tensor]:
     """
@@ -60,6 +61,7 @@ def predict(
         batch_size: Number of structures per prediction batch.
         execution_preset: Override the checkpoint execution settings and device.
         prediction_head: Prediction head to use. Head 0 is the default target.
+        magmom_format: Override the saved collinear input format for this dataset.
         return_references: Include dataset energies and atom counts for evaluation.
 
     Returns:
@@ -70,10 +72,8 @@ def predict(
     if execution_preset:
         from carnet.training.presets import execution_settings
 
-        map_location, _ = execution_settings(execution_preset, "none")
-    model = load_model(
-        InteratomicPotentialLitModule,
-        build_potential,
+        map_location, _ = execution_settings(execution_preset, "no_parity")
+    model = load_potential_checkpoint(
         checkpoint,
         map_location,
         execution_preset=execution_preset,
@@ -90,7 +90,8 @@ def predict(
             batch_size=batch_size,
             column_names=data_config.get("column_names"),
             reciprocal=getattr(backbone, "radial_sharing", None) == "reciprocal",
-            z2_sym_mode=backbone.z2_sym_mode,
+            mode=model.model.mode,
+            magmom_format=magmom_format or data_config.get("magmom_format"),
         )
 
         model.need_stress = False
@@ -129,6 +130,7 @@ def predict_cli():
     parser.add_argument("checkpoint")
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--execution-preset")
+    parser.add_argument("--magmom-format", metavar="{s,scalar,x,y,z}")
     args = parser.parse_args()
     filename, checkpoint, device = args.filename, args.checkpoint, args.device
 
@@ -137,6 +139,7 @@ def predict_cli():
         checkpoint,
         map_location=device,
         execution_preset=args.execution_preset,
+        magmom_format=args.magmom_format,
         return_references=True,
     )
     e_pred = predicted.cpu()

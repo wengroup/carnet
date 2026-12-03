@@ -85,7 +85,7 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
             device: Device to run the model on (e.g., 'cpu', 'cuda').
         """
         super().__init__()
-        if model.backbone.z2_sym_mode not in ("none", "parity"):
+        if model.mode not in ("no_parity", "parity"):
             raise ValueError("ML-IAP requires a nonmagnetic checkpoint")
         self.model = model
         self.dtype = (

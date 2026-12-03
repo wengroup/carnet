@@ -432,7 +432,7 @@ def resolve_magmom_cut(
             distinct from the radial length cutoff ``r_cut``).
         bound: ``"upper"`` or ``"lower"``; selects the dataset extreme and the sign of
             the padding offset used by the ``auto_*`` modes.
-        stats: Magnetic-moment statistics from ``DatasetIP.get_magmom_value_range``.
+        stats: Magnetic-moment statistics from ``DatasetIPMagnetic.get_magmom_value_range``.
             Only read for the ``auto_*`` modes.
         atomic_numbers: All atomic numbers the cutoff is built over (the dataset's
             species when training from scratch, the pretrained model's when fine-tuning).

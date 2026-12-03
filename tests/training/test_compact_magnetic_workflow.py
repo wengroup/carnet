@@ -18,12 +18,10 @@ from carnet.model.ip import (
     Potential,
     PotentialCollinear,
     PotentialMagnetic,
-    build_potential,
 )
 from carnet.training.config import read_config
-from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.predict import predict
-from carnet.training.utils import load_model
+from carnet.training.utils import load_potential_checkpoint
 
 
 class CheckStep(Callback):
@@ -50,7 +48,7 @@ class CheckStep(Callback):
         module.train()
 
 
-@pytest.mark.parametrize("mode", ["none", "parity", "collinear", "time_reversal"])
+@pytest.mark.parametrize("mode", ["no_parity", "parity", "collinear", "noncollinear"])
 @pytest.mark.parametrize("backend", ["torch", "triton", "tilelang"])
 def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
     device = "cpu" if backend == "torch" else "cuda"
@@ -76,23 +74,17 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         row["magnetic_forces"] = [[1, 0, 0], [-1, 0, 0], [0, 0, 0]]
     source.write_text(json.dumps([row]))
     shift = tmp_path / "shift.json"
-    magnetic_mode = mode in ("collinear", "time_reversal")
+    magnetic_mode = mode in ("collinear", "noncollinear")
     shift_row = dict(atomic_number=26, energy=0.25)
     if magnetic_mode:
         shift_row["energy_1"] = 0.5
     shift.write_text(json.dumps([shift_row]))
-    config_name = {
-        "none": "no_parity",
-        "parity": "parity",
-        "collinear": "collinear",
-        "time_reversal": "noncollinear",
-    }[mode]
     config = read_config(
         Path(__file__).resolve().parents[2]
         / "scripts"
         / ("ip_magnetic" if magnetic_mode else "ip")
         / "configs"
-        / f"{config_name}.yaml"
+        / f"{mode}.yaml"
     )
     for split in ("train", "val", "test"):
         config["data"][f"{split}set_filename"] = str(source)
@@ -101,9 +93,9 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         "energy": "dft_energy",
         "magmom": "initial_moments",
     }
-    # Moment inputs follow the potential family independently of requested labels.
-    if not magnetic_mode:
-        config["data"]["target_names"].append("magmom")
+    if mode == "collinear":
+        config["data"]["magmom_format"] = "s"
+        config["data"]["magnetic_forces_format"] = "x"
 
     if magnetic_mode and device == "cpu":
         config["default_dtype"] = "float64"
@@ -119,7 +111,7 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         atomic_energy_shift=str(shift),
         atomic_energy_scale=None,
     )
-    if mode == "none" and backend == "torch":
+    if mode == "no_parity" and backend == "torch":
         config["model"].update(num_prediction_heads=2, element_bias=False)
     if magnetic_mode:
         config["model"]["atomic_energy_shift_basis_degree"] = 1
@@ -149,7 +141,7 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
                 warm_start["checkpoint_path"] = str(checkpoint)
                 warm_start["model"] = {}
                 warm_start["data"].pop("atomic_number", None)
-                if mode == "none":
+                if mode == "no_parity":
                     warm_start["freeze"] = {"element_bias": False}
                 warm_start["default_dtype"] = "float32"
                 target_backend = "torch"
@@ -160,9 +152,7 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
                 requested = copy.deepcopy(warm_start)
                 tuned = finetune_script.main(warm_start)
                 assert warm_start == requested
-                reloaded = load_model(
-                    InteratomicPotentialLitModule,
-                    build_potential,
+                reloaded = load_potential_checkpoint(
                     workdir / "last_epoch.ckpt",
                     map_location="cpu",
                 )
@@ -181,32 +171,30 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
                             network.backbone.magmom_scale,
                             trainer.lightning_module.model.backbone.magmom_scale.float().cpu(),
                         )
-                    if mode == "none":
+                    if mode == "no_parity":
                         assert len(network.prediction_heads) == 1
                         for head in (network.readout, *network.prediction_heads):
                             assert head.element_bias is not None
             assert tuned.global_step == 1
-            assert tuned.lightning_module.model.backbone.z2_sym_mode == mode
+            assert tuned.lightning_module.model.mode == mode
             assert (
                 type(tuned.lightning_module.model)
                 is {
-                    "none": Potential,
+                    "no_parity": Potential,
                     "parity": Potential,
                     "collinear": PotentialCollinear,
-                    "time_reversal": PotentialMagnetic,
+                    "noncollinear": PotentialMagnetic,
                 }[mode]
             )
         restored = (
-            load_model(
-                InteratomicPotentialLitModule,
-                build_potential,
+            load_potential_checkpoint(
                 checkpoint,
                 map_location=device,
             )
             .to(device)
             .eval()
         )
-        assert restored.model.backbone.z2_sym_mode == mode
+        assert restored.model.mode == mode
         if magnetic_mode:
             torch.testing.assert_close(
                 restored.model.backbone.magmom_scale,

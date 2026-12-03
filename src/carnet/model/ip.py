@@ -49,7 +49,6 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
         element_bias: bool = True,
         use_zbl: bool = False,
         zbl_trainable: bool = True,
-        z2_sym_mode: str | None = None,
         edge_strategy: str | list[str] = "dense",
         atom_strategy: str | list[str] = "fused",
         backend: str = "torch",
@@ -66,8 +65,6 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
         num_atom_types = len(atomic_numbers)
         atomic_energy_scale = self.species_map.compact_table(atomic_energy_scale)
         atomic_energy_shift = self.species_map.compact_table(atomic_energy_shift)
-        if z2_sym_mode is None:
-            z2_sym_mode = self.backbone_class.modes[0]
         backbone_options, readout_options = self._component_options(**family_settings)
         self.backbone = self.backbone_class(
             prune_final_sector=prune_final_sector,
@@ -90,7 +87,12 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
             if tp_path_polar_only is None
             else tp_path_polar_only,
             level=level,
-            z2_sym_mode=z2_sym_mode,
+            z2_sym_mode={
+                "no_parity": "none",
+                "parity": "parity",
+                "collinear": "collinear",
+                "noncollinear": "time_reversal",
+            }[self.mode],
             use_linear_channel_input=use_linear_channel_input,
             use_linear_channel_hyper=use_linear_channel_hyper,
             use_linear_channel_residual=use_linear_channel_residual,
@@ -207,7 +209,7 @@ class Potential(PotentialBase):
         element_bias: bool = True,
         use_zbl: bool = False,
         zbl_trainable: bool = True,
-        z2_sym_mode: str | None = None,
+        mode: str = "no_parity",
         edge_strategy: str | list[str] = "dense",
         atom_strategy: str | list[str] = "fused",
         backend: str = "torch",
@@ -218,6 +220,7 @@ class Potential(PotentialBase):
         *,
         prune_final_sector: bool = False,
     ):
+        self.mode = mode
         super().__init__(
             F=F,
             feature_max_L=feature_max_L,
@@ -248,7 +251,6 @@ class Potential(PotentialBase):
             element_bias=element_bias,
             use_zbl=use_zbl,
             zbl_trainable=zbl_trainable,
-            z2_sym_mode=z2_sym_mode,
             edge_strategy=edge_strategy,
             atom_strategy=atom_strategy,
             backend=backend,
@@ -313,6 +315,7 @@ class Potential(PotentialBase):
 class PotentialMagnetic(PotentialBase):
     """Magnetic potential for one vector moment per atom."""
 
+    mode = "noncollinear"
     backbone_class = BackboneMagnetic
     default_polar_only = True
     readout_class = StructureScalarMagnetic
@@ -380,6 +383,7 @@ class PotentialMagnetic(PotentialBase):
 class PotentialCollinear(PotentialBase):
     """Collinear magnetic potential for one signed moment per atom."""
 
+    mode = "collinear"
     backbone_class = BackboneCollinear
     default_polar_only = True
     readout_class = StructureScalarMagnetic
@@ -446,19 +450,19 @@ class PotentialCollinear(PotentialBase):
         )
 
 
-def build_potential(**model_settings) -> PotentialBase:
+def build_potential(*, mode: str = "no_parity", **model_settings) -> PotentialBase:
     """Build an energy model for the configured symmetry.
 
     Args:
-        **model_settings: Potential constructor arguments, including optional z2_sym_mode.
+        mode: Public IP mode: no_parity, parity, collinear, or noncollinear.
+        **model_settings: Constructor settings for the selected potential.
 
     Returns:
         The nonmagnetic, vector-magnetic, or collinear potential.
     """
-    mode = model_settings.get("z2_sym_mode", "none")
-    if mode in ("none", "parity"):
-        return Potential(**model_settings)
-    if mode == "time_reversal":
+    if mode in ("no_parity", "parity"):
+        return Potential(mode=mode, **model_settings)
+    if mode == "noncollinear":
         return PotentialMagnetic(**model_settings)
     if mode == "collinear":
         return PotentialCollinear(**model_settings)

@@ -18,6 +18,26 @@ def instantiate_class(d: dict | list[dict]):
         raise ValueError(f"Cannot instantiate class from {d}")
 
 
+def load_potential_checkpoint(checkpoint: Path, map_location=None, **options):
+    """Restore the potential and its Lightning module.
+
+    Args:
+        checkpoint: Path to the saved training checkpoint.
+        map_location: Torch device for the restored weights.
+        **options: Overrides and weight selection accepted by load_model.
+
+    Returns:
+        Lightning module for the checkpoint's symmetry mode.
+    """
+    from carnet.model.ip import build_potential
+
+    from .pl_ip import PotentialLightningModule
+
+    return load_model(
+        PotentialLightningModule, build_potential, checkpoint, map_location, **options
+    )
+
+
 def load_model(
     lit_model_cls,
     model_cls,
@@ -40,7 +60,7 @@ def load_model(
     overridden during finetuning must be registered with ``persistent=False`` so the
     checkpoint does not overwrite the values used to construct the model.
 
-    Currently, the lighting module (e.g. InteratomicPotentialLitModule) takes as
+    Currently, the lighting module (e.g. PotentialLightningModule) takes as
     arguments the below hyperparameters:
     - model and ema model. Both are created and parameters loaded from state dict.
     - `loss` and `metrics`. They will be created, but no internal states to load.
@@ -57,7 +77,7 @@ def load_model(
     overwritten by the checkpoint loaded by the trainer.
 
     Args:
-        lit_model_cls: the Lightning model class, e.g. `InteratomicPotentialLitModule`
+        lit_model_cls: the Lightning model class, e.g. `PotentialLightningModule`
         model_cls: constructor for the PyTorch model. Use `build_potential` for IP checkpoints
         checkpoint: path to the checkpoint
         map_location: device to load the model to
@@ -121,7 +141,7 @@ def load_model(
         if not is_potential:
             raise ValueError("Execution presets require compact storage")
         _, settings = execution_settings(
-            execution_preset, model_hparams.get("z2_sym_mode", "none")
+            execution_preset, model_hparams.get("mode", "no_parity")
         )
         model_hparams = model_hparams | settings
     previous_dtype = torch.get_default_dtype()
@@ -231,10 +251,10 @@ def update_checkpoint(
 
 if __name__ == "__main__":
     # from carnet.model.ip import build_potential
-    # from carnet.training.pl_ip import InteratomicPotentialLitModule
+    # from carnet.training.pl_ip import PotentialLightningModule
     #
     # lit_model = load_model(
-    #     InteratomicPotentialLitModule,
+    #     PotentialLightningModule,
     #     build_potential,
     #     "/Users/mjwen/Packages/carnet/scripts/last_epoch.ckpt",
     # )

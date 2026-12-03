@@ -3,7 +3,7 @@
 import torch
 
 from carnet import warnings
-from carnet.data.dataset import DatasetIP
+from carnet.data.dataset import DatasetIPMagnetic
 
 from .config import (
     check_magnetic_forces,
@@ -37,7 +37,7 @@ def process_config(config: dict, base_config: dict | None = None) -> dict:
 
 
 def resolve_model_config(
-    config: dict, dataset: DatasetIP, base_config: dict | None = None
+    config: dict, dataset: DatasetIPMagnetic, base_config: dict | None = None
 ) -> dict:
     """Finalize the ``model`` config for a vector-magnetic potential.
 
@@ -119,7 +119,7 @@ def resolve_model_config(
 
 
 def _resolve_m_cut(
-    m_cut, dataset: DatasetIP, atomic_numbers: list[int]
+    m_cut, dataset: DatasetIPMagnetic, atomic_numbers: list[int]
 ) -> torch.Tensor:
     """Resolve the magnetic-moment magnitude cutoff ``m_cut`` from config and dataset.
 
@@ -141,7 +141,7 @@ def _resolve_m_cut(
 def _resolve_m_cut_with_base(
     m_cut,
     base_model_config: dict,
-    dataset: DatasetIP,
+    dataset: DatasetIPMagnetic,
     base_atomic_numbers: list[int],
 ) -> torch.Tensor:
     """Resolve the magnetic-moment cutoff ``m_cut`` for fine-tuning.
@@ -180,7 +180,7 @@ def _resolve_m_cut_with_base(
 
 
 def _resolve_magmom_scale(
-    mode, dataset: DatasetIP, atomic_numbers: list[int]
+    mode, dataset: DatasetIPMagnetic, atomic_numbers: list[int]
 ) -> torch.Tensor | None:
     """Resolve the magnetic-moment normalization scale from the mode and dataset.
 
@@ -224,7 +224,7 @@ def _check_magmom_scale_number(magmom_scale) -> None:
 
 
 def _resolve_magmom_scale_from_scratch(
-    magmom_scale, mode, dataset: DatasetIP, atomic_numbers: list[int]
+    magmom_scale, mode, dataset: DatasetIPMagnetic, atomic_numbers: list[int]
 ) -> torch.Tensor | None:
     """Resolve ``magmom_scale`` when training from scratch.
 
@@ -306,7 +306,7 @@ def _fixed_magmom_scale_with_base(
 def _resolve_magmom_scale_with_base(
     magmom_scale,
     base_model_config: dict,
-    dataset: DatasetIP,
+    dataset: DatasetIPMagnetic,
     base_atomic_numbers: list[int],
 ) -> torch.Tensor | None:
     """Resolve ``magmom_scale`` for fine-tuning.

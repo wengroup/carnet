@@ -26,7 +26,7 @@ RTOL64 = 1e-12
 RTOL32 = 1e-4
 
 
-def config(L=2, mode="none", **kwargs):
+def config(L=2, mode="no_parity", **kwargs):
     base = dict(
         F=4,
         feature_max_L=L,
@@ -36,7 +36,7 @@ def config(L=2, mode="none", **kwargs):
         num_average_neigh=5.0,
         max_degree=3,
         tp_path_mode="full",
-        z2_sym_mode=mode,
+        mode=mode,
         use_linear_channel_input=True,
         use_linear_channel_hyper=True,
     )
@@ -45,7 +45,11 @@ def config(L=2, mode="none", **kwargs):
 
 
 def models(r_cut=4.0, **kwargs):
-    a = full.InteratomicPotential(r_cut=r_cut, **kwargs)
+    full_config = kwargs.copy()
+    mode = full_config.pop("mode")
+    a = full.InteratomicPotential(
+        r_cut=r_cut, z2_sym_mode="none" if mode == "no_parity" else mode, **full_config
+    )
     b = build_potential(r_cut=r_cut, **kwargs)
     scramble(a)
     b.load_state_dict(a.state_dict(), strict=True)
@@ -64,11 +68,12 @@ def force_loss_grad(model, pos, cell, idx, shifts, types):
     return e.detach(), f.detach(), s.detach(), dict(zip(names, grads))
 
 
-@pytest.mark.parametrize("mode", ["none", "parity"])
+@pytest.mark.parametrize("mode", ["no_parity", "parity"])
 @pytest.mark.parametrize("L", [1, 2, 3])
 def test_backbone(mode, L):
     kwargs = config(L, mode)
     kwargs["num_atom_types"] = len(kwargs.pop("atomic_numbers"))
+    kwargs["z2_sym_mode"] = "none" if kwargs.pop("mode") == "no_parity" else "parity"
     a = full_backbone.Backbone(r_cut=torch.tensor(4.0), **kwargs)
     b = Backbone(r_cut=torch.tensor(4.0), **kwargs)
     scramble(a)
@@ -82,7 +87,7 @@ def test_backbone(mode, L):
         assert relative(y, to_compact(x, L)) < RTOL64
 
 
-@pytest.mark.parametrize("mode", ["none", "parity"])
+@pytest.mark.parametrize("mode", ["no_parity", "parity"])
 @pytest.mark.parametrize("L", [1, 2, 3])
 def test_ip(mode, L):
     a, b = models(**config(L, mode))
@@ -178,9 +183,9 @@ def test_no_edges():
 @pytest.mark.parametrize(
     "mode, polar, proper",
     [
-        ("none", False, True),
-        ("none", True, True),
-        ("none", True, False),  # polar paths only: invariant under inversion
+        ("no_parity", False, True),
+        ("no_parity", True, True),
+        ("no_parity", True, False),  # polar paths only: invariant under inversion
         ("parity", False, True),
         ("parity", False, False),  # sectors route the odd paths
     ],
@@ -202,7 +207,7 @@ def test_equivariance(mode, polar, proper):
 def test_inversion_breaks_without_sectors():
     # all SO(3) paths without a parity sector: not invariant under inversion,
     # in the full-array model as well
-    a, b = models(**config(2, "none"))
+    a, b = models(**config(2, "no_parity"))
     # Make the parity-breaking signal resolvable with bias-free radial networks.
     scramble(a, scale=0.8)
     b.load_state_dict(a.state_dict())
@@ -214,7 +219,7 @@ def test_inversion_breaks_without_sectors():
         assert not torch.allclose(e0, e1)
 
 
-@pytest.mark.parametrize("mode", ["none", "parity"])
+@pytest.mark.parametrize("mode", ["no_parity", "parity"])
 def test_fp32(mode):
     _, b = models(**config(2, mode))
     pos, cell, idx, shifts = periodic(5, seed=6)
@@ -229,7 +234,7 @@ def test_fp32(mode):
         assert relative(y.double(), x) < RTOL32
 
 
-@pytest.mark.parametrize("mode", ["none", "parity"])
+@pytest.mark.parametrize("mode", ["no_parity", "parity"])
 def test_double_after_fp32_construction(mode):
     # coefficients are regenerated on the cast, so the output is that of a model
     # built in float64 and no coefficient keeps its float32 rounding
@@ -256,7 +261,7 @@ def test_double_after_fp32_construction(mode):
         assert relative(y, x) < RTOL64
 
 
-@pytest.mark.parametrize("mode", ["none", "parity"])
+@pytest.mark.parametrize("mode", ["no_parity", "parity"])
 def test_finite_differences(mode):
     # energy against finite differences to second order in positions: forces and
     # the force Jacobian a force loss differentiates through
@@ -276,7 +281,7 @@ def test_finite_differences(mode):
 #: (mode, paths, edge, atom); together they cover every strategy, both path modes
 #: and per-layer choices
 STRATEGIES = [
-    ("none", "lite", "shared", "self"),
+    ("no_parity", "lite", "shared", "self"),
     ("parity", "lite", "harmonic_first", "folded"),
     ("parity", "full", ["so2_reference", "harmonic_first"], ["self_folded", "shared"]),
     # the fused message and atom TPs, with sectors and species weight tables

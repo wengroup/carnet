@@ -27,13 +27,8 @@ from carnet.model.force_stress import (
 from .loss import HuberLoss, validate_huber_delta
 
 
-class InteratomicPotentialLitModule(LightningModule):
-    """Lightning wrapper for interatomic potential training.
-
-    Supports energy + forces + (optional) stress + (optional) magnetic forces.
-    Stress and magnetic forces are enabled by setting their respective ratios > 0
-    in ``loss_hparams``.
-    """
+class PotentialLightningModule(LightningModule):
+    """Train and evaluate spatial and magnetic potentials with optional force and stress objectives."""
 
     def __init__(
         self,
@@ -62,10 +57,6 @@ class InteratomicPotentialLitModule(LightningModule):
             )
 
         self.model = model
-        self.requires_moments = model.backbone.z2_sym_mode in (
-            "time_reversal",
-            "collinear",
-        )
         self.loss_hparams = loss_hparams
         self.metrics_hparams = metrics_hparams
         self.optimizer_hparams = optimizer_hparams
@@ -77,10 +68,10 @@ class InteratomicPotentialLitModule(LightningModule):
         # below and (for huber) which per-property `delta` keys are required.
         self.need_forces = self.loss_hparams.get("forces_ratio", 0.0) > 1e-6
         self.need_stress = self.loss_hparams.get("stress_ratio", 0.0) > 1e-6
+        self.requires_moments = model.mode in ("collinear", "noncollinear")
         self.need_magnetic_forces = (
             self.loss_hparams.get("magnetic_forces_ratio", 0.0) > 1e-6
         )
-
         if self.need_magnetic_forces and not self.requires_moments:
             raise ValueError("A magnetic-force loss requires a magnetic potential.")
 
@@ -95,13 +86,11 @@ class InteratomicPotentialLitModule(LightningModule):
             self.energy_loss_fn = fn
             self.forces_loss_fn = fn
             self.stress_loss_fn = fn
-            self.magnetic_forces_loss_fn = fn
         elif loss_type == "mae":
             fn = nn.functional.l1_loss
             self.energy_loss_fn = fn
             self.forces_loss_fn = fn
             self.stress_loss_fn = fn
-            self.magnetic_forces_loss_fn = fn
         elif loss_type == "huber":
             delta = self.loss_hparams.get("delta", None)
             keys = (
@@ -117,11 +106,6 @@ class InteratomicPotentialLitModule(LightningModule):
             )
             self.stress_loss_fn = (
                 HuberLoss(delta["stress"]) if self.need_stress else None
-            )
-            self.magnetic_forces_loss_fn = (
-                HuberLoss(delta["magnetic_forces"])
-                if self.need_magnetic_forces
-                else None
             )
         else:
             raise ValueError(f"Unknown loss type: {loss_type}")
@@ -155,11 +139,14 @@ class InteratomicPotentialLitModule(LightningModule):
             self.stress_metric = None
 
         if self.need_magnetic_forces:
+            self.magnetic_forces_loss_fn = (
+                HuberLoss(delta["magnetic_forces"])
+                if loss_type == "huber"
+                else self.energy_loss_fn
+            )
             self.magnetic_forces_metric = nn.ModuleDict(
                 {f"metrics_{mode}": MetricClass() for mode in modes}
             )
-        else:
-            self.magnetic_forces_metric = None
 
     def forward(self, batch):
         return self._forward(batch, self.model)
@@ -169,7 +156,24 @@ class InteratomicPotentialLitModule(LightningModule):
         return self._forward(batch, self.ema)
 
     def _forward(self, batch, func):
-        """Compute energy, forces, and (optionally) stress and/or magnetic forces."""
+        inputs, pos, cell, strain = self._geometry(batch)
+        if self.requires_moments:
+            inputs["magmom"] = batch.magmom
+            if self.need_magnetic_forces:
+                batch.magmom.requires_grad_(True)
+        energy, _ = func(**inputs)
+        if self.need_magnetic_forces:
+            forces, stress, magnetic_forces = self._magnetic_derivatives(
+                energy, pos, cell, strain, batch.magmom
+            )
+        else:
+            forces, stress = self._spatial_derivatives(energy, pos, cell, strain)
+            magnetic_forces = None
+
+        return energy, forces, stress, magnetic_forces
+
+    def _geometry(self, batch):
+        """Prepare differentiable positions, strain, and spatial model inputs."""
 
         # Note: edge_vector must be computed here rather than in the DataLoader.
         # Computing it earlier would break the autograd graph during multiprocessing
@@ -223,41 +227,38 @@ class InteratomicPotentialLitModule(LightningModule):
         if hasattr(batch, "prediction_head"):
             call_kwargs["prediction_head"] = batch.prediction_head
 
-        if self.requires_moments:
-            magmom = batch.y["magmom"]
-            if self.need_magnetic_forces:
-                magmom.requires_grad_(True)
-            call_kwargs["magmom"] = magmom
+        return call_kwargs, pos, cell, strain
 
-        e_pred, _ = func(**call_kwargs)
+    def _spatial_derivatives(self, energy, pos, cell, strain):
+        if self.need_stress:
+            return compute_forces_stress(energy, pos, cell, strain, self.training)
+        if self.need_forces:
+            return compute_forces(energy, pos, self.training), None
 
-        if self.need_magnetic_forces and self.need_stress:
-            f_pred, s_pred, mf_pred = compute_forces_stress_magnetic_forces(
-                e_pred, pos, magmom, cell, strain, self.training
-            )
-        elif self.need_stress:
-            f_pred, s_pred = compute_forces_stress(
-                e_pred, pos, cell, strain, self.training
-            )
-            mf_pred = None
-        elif self.need_magnetic_forces and self.need_forces:
-            f_pred, mf_pred = compute_forces_magnetic_forces(
-                e_pred, pos, magmom, self.training
-            )
-            s_pred = None
-        elif self.need_magnetic_forces:
-            mf_pred = compute_magnetic_forces(e_pred, magmom, self.training)
-            f_pred = s_pred = None
-        elif self.need_forces:
-            f_pred = compute_forces(e_pred, pos, self.training)
-            s_pred = None
-            mf_pred = None
-        else:
-            f_pred = None
-            s_pred = None
-            mf_pred = None
+        return None, None
 
-        return e_pred, f_pred, s_pred, mf_pred
+    def _magnetic_derivatives(self, energy, pos, cell, strain, moments):
+        if self.need_stress:
+            return compute_forces_stress_magnetic_forces(
+                energy, pos, moments, cell, strain, self.training
+            )
+        if self.need_forces:
+            forces, magnetic_forces = compute_forces_magnetic_forces(
+                energy, pos, moments, self.training
+            )
+
+            return forces, None, magnetic_forces
+
+        return None, None, compute_magnetic_forces(energy, moments, self.training)
+
+    def _labeled_stress(self, prediction, batch):
+        if not self.need_stress:
+            return None, None
+
+        reference = batch.y["stress"]
+        labeled = batch.y["has_stress_label"]
+
+        return prediction[labeled], reference.reshape(-1, 3, 3)[labeled]
 
     def on_train_start(self):
         """Reject a requested stress objective with no training stress labels.
@@ -292,24 +293,15 @@ class InteratomicPotentialLitModule(LightningModule):
     def training_step(self, batch, batch_idx):
 
         e_ref = batch.y["energy"]
-        f_ref = batch.y.get("forces", None)
-        s_ref = batch.y.get("stress", None)
-        mf_ref = batch.y.get("magnetic_forces", None)
+        f_ref = batch.y["forces"] if self.need_forces else None
 
         num_atoms = batch.num_atoms
         batch_size = batch.num_graphs
 
         e_pred, f_pred, s_pred, mf_pred = self(batch)
 
-        # select only the samples that have stress labels
-        if self.need_stress and s_ref is not None:
-            s_ref = s_ref.reshape(-1, 3, 3)  # (B*3, 3) -> (B, 3, 3)
-
-            # bool to indicate whether a config has stress, shape (B,)
-            has_stress_label = batch.y["has_stress_label"]
-            s_pred = s_pred[has_stress_label]
-            s_ref = s_ref[has_stress_label]
-
+        s_pred, s_ref = self._labeled_stress(s_pred, batch)
+        mf_ref = batch.y["magnetic_forces"] if self.need_magnetic_forces else None
         losses = self.compute_loss(
             e_pred, f_pred, s_pred, e_ref, f_ref, s_ref, num_atoms, mf_pred, mf_ref
         )
@@ -344,71 +336,35 @@ class InteratomicPotentialLitModule(LightningModule):
     def _val_test_step(self, batch, batch_idx, mode: str):
         with torch.enable_grad():
             e_ref = batch.y["energy"]
-            f_ref = batch.y.get("forces", None)
-            s_ref = batch.y.get("stress", None)
-            mf_ref = batch.y.get("magnetic_forces", None)
+            f_ref = batch.y["forces"] if self.need_forces else None
 
-            num_atoms = batch.num_atoms
-            batch_size = batch.num_graphs
+            mf_ref = batch.y["magnetic_forces"] if self.need_magnetic_forces else None
 
-            # use current model
-            e_pred, f_pred, s_pred, mf_pred = self(batch)
-
-            # select only the samples that have stress labels
-            if self.need_stress and s_ref is not None:
-                s_ref = s_ref.reshape(-1, 3, 3)  # (B*3, 3) -> (B, 3, 3)
-
-                # bool to indicate whether a config has stress, shape (B,)
-                has_stress_label = batch.y["has_stress_label"]
-                s_pred = s_pred[has_stress_label]
-                s_ref = s_ref[has_stress_label]
-
-            metrics = self.compute_metrics(
-                e_pred,
-                f_pred,
-                s_pred,
-                e_ref,
-                f_ref,
-                s_ref,
-                num_atoms,
-                mode,
-                mf_pred,
-                mf_ref,
-            )
-            self.log_dict(
-                metrics,
-                on_step=False,
-                on_epoch=True,
-                prog_bar=True,
-                batch_size=batch_size,
-            )
-
-            # use EMA model
-            e_pred_ema, f_pred_ema, s_pred_ema, mf_pred_ema = self.forward_ema(batch)
-
-            # select only the samples that have stress labels
-            if self.need_stress and s_ref is not None:
-                s_pred_ema = s_pred_ema[has_stress_label]
-
-            metrics_ema = self.compute_metrics(
-                e_pred_ema,
-                f_pred_ema,
-                s_pred_ema,
-                e_ref,
-                f_ref,
-                s_ref,
-                num_atoms,
-                mode + "_ema",
-                mf_pred_ema,
-                mf_ref,
-            )
-            self.log_dict(
-                metrics_ema,
-                on_step=False,
-                on_epoch=True,
-                prog_bar=True,
-                batch_size=batch_size,
-            )
+            for metric_mode, forward in (
+                (mode, self),
+                (mode + "_ema", self.forward_ema),
+            ):
+                e_pred, f_pred, s_pred, mf_pred = forward(batch)
+                s_pred, s_ref = self._labeled_stress(s_pred, batch)
+                metrics = self.compute_metrics(
+                    e_pred,
+                    f_pred,
+                    s_pred,
+                    e_ref,
+                    f_ref,
+                    s_ref,
+                    batch.num_atoms,
+                    metric_mode,
+                    mf_pred,
+                    mf_ref,
+                )
+                self.log_dict(
+                    metrics,
+                    on_step=False,
+                    on_epoch=True,
+                    prog_bar=True,
+                    batch_size=batch.num_graphs,
+                )
 
     def compute_loss(
         self,
@@ -436,9 +392,6 @@ class InteratomicPotentialLitModule(LightningModule):
 
         Stress (if need_stress):
             L_s = (1/(9Nc)) * L(S_pred, S_ref)
-
-        Magnetic forces (if need_magnetic_forces):
-            L_mf = (1/Nf) * L(MF_pred, MF_ref)
 
         where Nc is the number of configurations in the batch, Nf is the total number
         of forces components in the batch (3 * total number of atoms in the batch).
@@ -472,7 +425,8 @@ class InteratomicPotentialLitModule(LightningModule):
             loss = loss + f_loss
             losses["train/loss_forces"] = f_loss
 
-        if self.need_stress and s_ref is not None and s_ref.numel() > 0:
+        # Masking leaves s_ref empty when no structure in this batch has a stress label.
+        if self.need_stress and s_ref.numel() > 0:
             s_loss = self.loss_hparams["stress_ratio"] * self.stress_loss_fn(
                 s_pred, s_ref
             )
@@ -483,10 +437,11 @@ class InteratomicPotentialLitModule(LightningModule):
             mf_loss = self.loss_hparams[
                 "magnetic_forces_ratio"
             ] * self.magnetic_forces_loss_fn(mf_pred, mf_ref)
-            loss = loss + mf_loss
             losses["train/loss_magnetic_forces"] = mf_loss
+            loss = loss + mf_loss
 
         losses["train/loss_total"] = loss
+
         return losses
 
     def compute_loss_1(self, e_pred, f_pred, e_ref, f_ref, num_atoms):
@@ -561,36 +516,34 @@ class InteratomicPotentialLitModule(LightningModule):
         Forces MAE:
             MAE = mean_k 1/(3N_k) sum_i |F_pred - F_ref|
         """
+        metrics = {}
         if self.metrics_hparams["normalize"]:
-            self.energy_metric[f"metrics_{mode}"](e_pred / num_atoms, e_ref / num_atoms)
-        else:
-            self.energy_metric[f"metrics_{mode}"](e_pred, e_ref)
+            e_pred = e_pred / num_atoms
+            e_ref = e_ref / num_atoms
 
-        metrics = {
-            f"{mode}/{self.metrics_type}_e": self.energy_metric[f"metrics_{mode}"]
-        }
+        metric = self.energy_metric[f"metrics_{mode}"]
+        metric(e_pred, e_ref)
+        metrics[f"{mode}/{self.metrics_type}_e"] = metric
 
         # NOTE, the below will bias the MAE towards larger structures, because each
         # atom contributes to the MAE.
         # If we want to have a per-structure MAE, we should compute the MAE for each
         # structure separately, and then average over the structures.
         if self.need_forces:
-            self.forces_metric[f"metrics_{mode}"](f_pred, f_ref)
-            metrics[f"{mode}/{self.metrics_type}_f"] = self.forces_metric[
-                f"metrics_{mode}"
-            ]
+            metric = self.forces_metric[f"metrics_{mode}"]
+            metric(f_pred, f_ref)
+            metrics[f"{mode}/{self.metrics_type}_f"] = metric
 
-        if self.need_stress and s_ref is not None and s_ref.numel() > 0:
-            self.stress_metric[f"metrics_{mode}"](s_pred, s_ref)
-            metrics[f"{mode}/{self.metrics_type}_s"] = self.stress_metric[
-                f"metrics_{mode}"
-            ]
+        # Masking leaves s_ref empty when no structure in this batch has a stress label.
+        if self.need_stress and s_ref.numel() > 0:
+            metric = self.stress_metric[f"metrics_{mode}"]
+            metric(s_pred, s_ref)
+            metrics[f"{mode}/{self.metrics_type}_s"] = metric
 
         if self.need_magnetic_forces:
-            self.magnetic_forces_metric[f"metrics_{mode}"](mf_pred, mf_ref)
-            metrics[f"{mode}/{self.metrics_type}_mf"] = self.magnetic_forces_metric[
-                f"metrics_{mode}"
-            ]
+            metric = self.magnetic_forces_metric[f"metrics_{mode}"]
+            metric(mf_pred, mf_ref)
+            metrics[f"{mode}/{self.metrics_type}_mf"] = metric
 
         return metrics
 

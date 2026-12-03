@@ -5,9 +5,7 @@ from pathlib import Path
 import torch
 
 from carnet.ext.lammps.mliap import LAMMPS_MLIAP_CarNet
-from carnet.model.ip import build_potential
-from carnet.training.pl_ip import InteratomicPotentialLitModule
-from carnet.training.utils import load_model
+from carnet.training.utils import load_potential_checkpoint
 
 
 def export_model_for_lammps_mliap(
@@ -27,9 +25,7 @@ def export_model_for_lammps_mliap(
     model_path = Path(model_path)
 
     # Load LitModule
-    lit_model = load_model(
-        InteratomicPotentialLitModule,
-        build_potential,
+    lit_model = load_potential_checkpoint(
         model_path,
         map_location=map_location,
     )

@@ -57,7 +57,7 @@ data:
 
 model:
   # Track even and odd features under reversal of all magnetic moment vectors.
-  z2_sym_mode: time_reversal
+  mode: noncollinear
   # General
   # `tp_path_mode` and `tp_path_polar_only` control the way to select the paths for
   # tensor product.

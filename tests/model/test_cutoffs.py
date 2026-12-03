@@ -23,7 +23,11 @@ def test_spatial_cutoff(model_cls, mode):
             r_cut=4.0,
             num_layers=2,
             num_average_neigh=2.0,
-            z2_sym_mode=mode,
+            **(
+                {"z2_sym_mode": mode}
+                if model_cls is FullIP
+                else {"mode": "no_parity" if mode == "none" else mode}
+            ),
             radial_mlp_hidden_layers=[4, 5],
             max_degree=2,
         )

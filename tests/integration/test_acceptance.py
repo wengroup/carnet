@@ -26,8 +26,8 @@ from carnet.model.force_stress import apply_strain, compute_forces_stress
 from carnet.model.frozen import export_frozen, load_frozen
 from carnet.model.ip import build_potential
 from carnet.module.reciprocal import ReciprocalEdges
-from carnet.training.pl_ip import InteratomicPotentialLitModule
-from carnet.training.utils import load_model
+from carnet.training.pl_ip import PotentialLightningModule
+from carnet.training.utils import load_potential_checkpoint
 
 pytestmark = pytest.mark.usefixtures("float64_default")
 
@@ -48,26 +48,33 @@ def test_gpu_acceptance(backend, layers, strategy, mode, record_property):
     pytest.importorskip(backend)
     torch.set_default_dtype(torch.float32)
     torch.manual_seed(17)
-    config = dict(_config(F=128, layers=layers), z2_sym_mode=mode)
+    config = _config(F=128, layers=layers)
     if mode == "parity":
         config["tp_path_polar_only"] = False
     # Near-equilibrium forces cancel enough to obscure FP32 equivalence.
     data = next(
         iter(DataLoader([_data(repeat=3, displacement=0.2)], batch_size=1))
     ).cuda()
-    full = FullIP(**config).cuda()
+    full = FullIP(**config, z2_sym_mode=mode).cuda()
     dense = build_potential(
-        **config, edge_strategy="dense", atom_strategy="dense"
+        mode="no_parity" if mode == "none" else mode,
+        **config,
+        edge_strategy="dense",
+        atom_strategy="dense",
     ).cuda()
     fused = build_potential(
-        **config, edge_strategy=strategy, atom_strategy="fused", backend=backend
+        mode="no_parity" if mode == "none" else mode,
+        **config,
+        edge_strategy=strategy,
+        atom_strategy="fused",
+        backend=backend,
     ).cuda()
     for model in (dense, fused):
         model.load_state_dict(full.state_dict(), strict=True)
     # Promote identical float32 weights and geometry, not independently sampled inputs.
     # Build reference coefficients natively in float64, then load the shared weights.
     torch.set_default_dtype(torch.float64)
-    oracle_model = FullIP(**config).cuda()
+    oracle_model = FullIP(**config, z2_sym_mode=mode).cuda()
     oracle_model.load_state_dict(full.state_dict(), strict=True)
     oracle_data = data.clone()
     for key, value in oracle_data:
@@ -75,7 +82,10 @@ def test_gpu_acceptance(backend, layers, strategy, mode, record_property):
             oracle_data[key] = value.double()
     oracle = _outputs(oracle_model, oracle_data)
     dense64 = build_potential(
-        **config, edge_strategy="dense", atom_strategy="dense"
+        mode="no_parity" if mode == "none" else mode,
+        **config,
+        edge_strategy="dense",
+        atom_strategy="dense",
     ).cuda()
     torch.set_default_dtype(torch.float32)
     dense64.load_state_dict(full.state_dict(), strict=True)
@@ -136,7 +146,7 @@ def test_training_checkpoint_ase(tmp_path, backend, strategy):
     initial = {
         name: parameter.detach().clone() for name, parameter in model.named_parameters()
     }
-    module = InteratomicPotentialLitModule(
+    module = PotentialLightningModule(
         model,
         loss_hparams=dict(
             type="mse",
@@ -173,9 +183,7 @@ def test_training_checkpoint_ase(tmp_path, backend, strategy):
     assert all(torch.isfinite(parameter).all() for parameter in model.parameters())
     checkpoint = tmp_path / "compact.ckpt"
     trainer.save_checkpoint(checkpoint)
-    restored = load_model(
-        InteratomicPotentialLitModule, build_potential, checkpoint, map_location=device
-    )
+    restored = load_potential_checkpoint(checkpoint, map_location=device)
     restored.eval()
     batch = next(iter(loader)).to(device)
     # Lightning releases its GPU placement when fit returns.

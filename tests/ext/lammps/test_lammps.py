@@ -30,7 +30,7 @@ class ImageExchange:
         target[: self.nlocal].copy_(source[: self.nlocal] + source[self.nlocal :])
 
 
-@pytest.mark.parametrize("mode", ["none", "parity"])
+@pytest.mark.parametrize("mode", ["no_parity", "parity"])
 def test_local_energies_and_pair_gradients(mode):
     model = build_potential(
         F=4,
@@ -40,7 +40,7 @@ def test_local_energies_and_pair_gradients(mode):
         r_cut=4.0,
         num_layers=2,
         num_average_neigh=2,
-        z2_sym_mode=mode,
+        mode=mode,
     ).double()
     pos, edges = cluster(4)
     vectors = (pos[edges[1]] - pos[edges[0]]).double().requires_grad_()

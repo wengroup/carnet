@@ -16,9 +16,9 @@ from carnet.model.ip import build_potential
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("collinear", "time_reversal"))
+    parser.add_argument("mode", choices=("collinear", "noncollinear"))
     args = parser.parse_args()
-    vector = args.mode == "time_reversal"
+    vector = args.mode == "noncollinear"
     torch.manual_seed(27)
     atoms = bulk("Si", "diamond", a=5.43, cubic=True).repeat((4, 4, 8))
     i, j, shifts = neighbor_list("ijS", atoms, 5.0)
@@ -65,7 +65,7 @@ def main():
         else:
             model = build_potential(
                 **config,
-                z2_sym_mode=args.mode,
+                mode=args.mode,
                 backend=backend,
                 atom_strategy="fused",
                 edge_strategy="fused",

@@ -1,7 +1,12 @@
 import pytest
 import torch
 
-from carnet.data.dataset import DatasetIP, DatasetMultiTask, DatasetTensor
+from carnet.data.dataset import (
+    DatasetIP,
+    DatasetIPMagnetic,
+    DatasetMultiTask,
+    DatasetTensor,
+)
 from carnet.data.species import SpeciesMap
 
 
@@ -50,9 +55,9 @@ def test_dataset_ip_reads_mapped_json_columns(tmp_path):
         encoding="utf-8",
     )
 
-    dataset = DatasetIP(
+    dataset = DatasetIPMagnetic(
         filename=filename,
-        target_names=("energy", "magmom"),
+        target_names=("energy",),
         root=tmp_path / "dataset",
         log=False,
         column_names={"coords": "positions", "magmom": "magmom_ddec6"},
@@ -62,8 +67,49 @@ def test_dataset_ip_reads_mapped_json_columns(tmp_path):
 
     assert torch.allclose(config.pos, torch.tensor([[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]))
     assert torch.allclose(
-        config.y["magmom"], torch.tensor([[1.0, 0.0, 0.0], [0.0, 2.0, 0.0]])
+        config.magmom, torch.tensor([[1.0, 0.0, 0.0], [0.0, 2.0, 0.0]])
     )
+
+
+def test_collinear_input_component_survives_processed_roundtrip(tmp_path):
+    import json
+
+    source = tmp_path / "moments.json"
+    source.write_text(
+        json.dumps(
+            [
+                dict(
+                    coords=[[0, 0, 0], [1, 0, 0]],
+                    atomic_number=[26, 26],
+                    energy=0,
+                    magmom=[[1, 2, -3], [4, 5, 6]],
+                    magnetic_forces=[[7, 8, 9], [10, 11, -12]],
+                )
+            ]
+        )
+    )
+    options = dict(
+        target_names=["energy", "magnetic_forces"],
+        collinear=True,
+        magmom_format="z",
+        magnetic_forces_format="z",
+    )
+    raw = DatasetIPMagnetic(source, save_processed=True, **options)
+    loaded = DatasetIPMagnetic(source.with_suffix(".pt"), **options)
+    for dataset in (raw, loaded):
+        graph = dataset[0]
+        assert set(graph.y) == {"energy", "magnetic_forces"}
+        torch.testing.assert_close(graph.magmom, torch.tensor([-3.0, 6.0]))
+        torch.testing.assert_close(
+            graph.y["magnetic_forces"], torch.tensor([9.0, -12.0])
+        )
+    with pytest.raises(ValueError):
+        DatasetIPMagnetic(source, **(options | {"magmom_format": "scalar"}))
+    with pytest.raises(ValueError):
+        DatasetIPMagnetic(
+            source.with_suffix(".pt"),
+            **(options | {"magmom_format": "x", "magnetic_forces_format": "x"}),
+        )
 
 
 def test_dataset_rejects_unknown_column_name_key(tmp_path):
@@ -165,7 +211,7 @@ class _FakeConfig:
 
     def __init__(self, atomic_number, magmom):
         self._atomic_number = torch.tensor(atomic_number)
-        self.y = {"magmom": torch.tensor(magmom)}
+        self.magmom = torch.tensor(magmom)
 
     def __getitem__(self, key):
         assert key == "atomic_number"
@@ -177,7 +223,7 @@ def test_get_magmom_value_range_vector():
     configs = [
         _FakeConfig([26, 26, 13], [[3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 0.0]]),
     ]
-    stats = DatasetIP.get_magmom_value_range(configs, atomic_numbers=[13, 26])
+    stats = DatasetIPMagnetic.get_magmom_value_range(configs, atomic_numbers=[13, 26])
 
     assert stats["per_species_max"].shape == (27,)
     assert stats["per_species_min"].shape == (27,)
@@ -191,14 +237,14 @@ def test_get_magmom_value_range_vector():
 
 def test_get_magmom_rms_per_species_is_atomic_number_indexed():
     configs = [
-        _FakeConfig([26, 26, 13], [[3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 2.0]]),
+        _FakeConfig([26, 26, 13], [[3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 0.0]]),
     ]
-    rms = DatasetIP.get_magmom_rms_per_species(
-        configs, atomic_numbers=[13, 26], floor_fraction=0.0
+    rms = DatasetIPMagnetic.get_magmom_rms_per_species(
+        configs, atomic_numbers=[8, 13, 26], floor_fraction=0.1
     )
 
     assert rms.shape == (27,)
-    assert torch.allclose(rms[13], torch.tensor(2.0))
+    assert torch.allclose(rms[13], 0.1 * torch.sqrt(torch.tensor(25.0 / 3)))
     assert torch.allclose(rms[26], torch.sqrt(torch.tensor(12.5)))
 
 
@@ -210,11 +256,13 @@ def test_get_magmom_value_range_fill_absent_with_global():
         _FakeConfig([26, 26, 13], [[3.0, 0.0, 0.0], [0.0, 4.0, 0.0], [0.0, 0.0, 0.0]]),
     ]
     # Z=14 (Si) is absent from the data.
-    sentinels = DatasetIP.get_magmom_value_range(configs, atomic_numbers=[13, 26])
+    sentinels = DatasetIPMagnetic.get_magmom_value_range(
+        configs, atomic_numbers=[13, 26]
+    )
     assert sentinels["per_species_max"][14].isneginf()
     assert sentinels["per_species_min"][14].isposinf()
 
-    filled = DatasetIP.get_magmom_value_range(
+    filled = DatasetIPMagnetic.get_magmom_value_range(
         configs, atomic_numbers=[13, 26], fill_absent_with_global=True
     )
     assert filled["per_species_max"][14] == filled["global_max"]
@@ -226,7 +274,7 @@ def test_get_magmom_value_range_collinear():
     configs = [
         _FakeConfig([26, 26, 13], [2.0, -3.0, 0.5]),
     ]
-    stats = DatasetIP.get_magmom_value_range(configs, atomic_numbers=[13, 26])
+    stats = DatasetIPMagnetic.get_magmom_value_range(configs, atomic_numbers=[13, 26])
 
     assert stats["per_species_max"][26] == 3.0
     assert stats["per_species_min"][26] == 2.0
@@ -323,13 +371,16 @@ def test_processed_target_subset_matches_json(tmp_path, count, targets):
         cell=torch.eye(3).tolist(), magmom=[[1, 0, 0]] * 3, stress=[[0, 0, 0]] * 3
     )
     source.write_text(json.dumps(rows * count))
-    DatasetIP(source, ["energy", "magmom", "stress"], save_processed=True)
-    raw = DatasetIP(source, targets)
-    loaded = DatasetIP(source.with_suffix(".pt"), targets)
+    DatasetIPMagnetic(source, ["energy", "stress"], save_processed=True)
+    raw = DatasetIPMagnetic(source, targets)
+    loaded = DatasetIPMagnetic(source.with_suffix(".pt"), targets)
     for dataset in (raw, loaded):
         batch = next(iter(DataLoader(dataset, batch_size=count)))
         expected = set(targets) | (
             {"has_stress_label"} if "stress" in targets else set()
+        )
+        torch.testing.assert_close(
+            batch.magmom, torch.tensor([[1.0, 0.0, 0.0]] * (3 * count))
         )
         assert set(batch.y) == expected
         assert set(dataset[0].y) == expected
