@@ -1,6 +1,4 @@
-"""This is the same as train_structure_tensor.py, but uses self-constructed trainer
-instead of the one from PyTorch Lightning.
-"""
+"""Train atomic tensor predictions with the custom PyTorch trainer."""
 
 import itertools
 import os
@@ -15,7 +13,7 @@ from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetTensor
 from carnet.data.species import SpeciesMap
-from carnet.model.tensor_model import StructureTensorModel
+from carnet.model.tensor_model import AtomicTensorModel
 from carnet.training.config import read_config
 from carnet.training.trainer import TensorPyTorchTrainer
 from carnet.training.utils import get_git_commit
@@ -213,7 +211,7 @@ def main(config: dict):
 
     # Create new model
     if restore_checkpoint is None:
-        model = StructureTensorModel(**config["model"])
+        model = AtomicTensorModel(**config["model"])
 
     # Load from checkpoint
     else:
@@ -268,8 +266,7 @@ def main(config: dict):
 
 
 if __name__ == "__main__":
-    # config_file = Path(__file__).parent / "configs" / "config_dielectric_tensor.yaml"
-    config_file = Path(__file__).parent / "configs" / "config_elastic_tensor.yaml"
+    config_file = Path(__file__).resolve().parent / "configs" / "shielding.yaml"
 
     config = read_config(config_file)
     pprint(config)

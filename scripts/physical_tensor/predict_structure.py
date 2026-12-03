@@ -184,7 +184,7 @@ if __name__ == "__main__":
 
     filename = "/Users/mjwen/Packages/carnet_analysis/dataset/elastic_tensor/20230504/crystal_elasticity_filtered_n20.json"
 
-    # To generate an example checkpoint, first run `train_structure_tensor.py` and then
+    # To generate an example checkpoint, first run `train_structure.py` and then
     # checkout `./carnet_proj` to get the checkpoint you want to use.
     checkpoint = "./carnet_proj/uusbks8w/checkpoints/epoch=1-step=6.ckpt"
 

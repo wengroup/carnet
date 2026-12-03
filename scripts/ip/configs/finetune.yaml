@@ -1,0 +1,163 @@
+seed_everything: 35
+default_dtype: float32
+
+# Checkpoint for the pretrained interatomic potential.
+restore_checkpoint: ./last_epoch.ckpt # required pretrained checkpoint
+
+data:
+  # Dataset must include:
+  # - coords, atomic numbers, and cell (if periodic) for constructing the graph
+  # - `energy` (scalar)
+  #
+  # The below target are optional;
+  # - `forces` (gradients of energy w.r.t. atomic positions, shape (N, 3)) labels.
+  # - `stress` (gradients of energy w.r.t. strain, shape (6,)) labels.
+  #
+  trainset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
+  valset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
+  testset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
+  target_names:
+    - energy
+    - forces
+    - stress
+
+  # null reuses the pretrained cutoff; provide a number to override it
+  r_cut: null
+  batch_size_mode: graph # `graph`: by graphs; `edge`: by edges; `node`: by nodes.
+  train_batch_size: 4
+  val_batch_size: 20
+  test_batch_size: 20
+
+  # Optional multi-head routing. Omit these fields for the original single-head mode.
+  # With endpoint data as the primary trainset and old data as replay, use:
+  # train_prediction_head: 0
+  # val_prediction_head: 0
+  # test_prediction_head: 0
+  # sampling:
+  #   mode: replay
+  #   replay_trainset_filename: /path/to/original_train.json
+  #   primary_samples_per_epoch: null
+  #   replay_samples_per_epoch: 456
+  #   replay_prediction_head: 1
+  #   seed: 35
+
+model:
+  # Set to 2 to clone head 0 for the replay dataset's DFT convention.
+  # Omit it to retain the checkpoint's number of heads (one for legacy checkpoints).
+  # num_prediction_heads: 2
+  num_average_neigh: null
+  atomic_energy_shift: auto
+  atomic_energy_scale: auto
+
+# Optionally keep part of the pretrained model fixed, so only the remaining parameters
+# are optimized. Frozen parameters are excluded from the optimizer. Common practice is to
+# freeze the early, more transferable parts (embedding, first interaction layers) and
+# adapt only the later layers and the readout. Remove or comment out this whole section
+# (or set every entry to false/empty) to finetune all parameters.
+#
+# `element_bias: null` (or omitting it) leaves the pretrained model unchanged. `false`
+# adds zero-initialized per-element energy biases when missing and keeps them trainable;
+# `true` freezes existing biases but does not add them when missing.
+freeze:
+  embedding: true # the atom-type embedding
+  readout: false # the readout head, excluding element_bias
+  element_bias: null # controlled independently from the rest of the readout
+  # Interaction layers to freeze: a list of indices (negative counts from the last
+  # layer, e.g. -1 is the last one), or `all`. Empty list / null freezes none.
+  # For example, `[0, 1]` freezes the first two layers.
+  layers: [0, 1]
+  # Extra regular expressions matched (with `re.search`) against parameter names, such
+  # as `backbone.layers.0.linear.weight`, for anything the shorthands above do not
+  # cover. Each pattern must match at least one parameter. For example, to freeze the
+  # radial MLPs of every layer but nothing else (the radial bases themselves hold no
+  # learnable parameters):
+  #   patterns: ['^backbone\.layers\.\d+\.atomic_moment\..*radial_mlp\.']
+  patterns: []
+
+loss:
+  type: huber # options are `mse` `mae` and `huber`
+  # Specify the Huber delta for each target property.
+  delta:
+    energy: 0.01
+    forces: 0.01
+    # To use a stepwise schedule for forces instead, replace the scalar above with a dict
+    # (fill in your own numeric values for the placeholders):
+    # forces:
+    #   threshold: [t1, t2, t3]      # N increasing edges
+    #   delta: [d1, d2, d3, d4]      # N+1 per-bin deltas
+    stress: 0.01
+  energy_ratio: 1.0
+  forces_ratio: 1.0
+  # If stress ratio is 0 or not set, stress is not used in training
+  stress_ratio: 1.0
+  normalize: true # normalize energy by number of atoms
+
+metrics:
+  type: mae
+  normalize: true # normalize energy by number of atoms
+
+optimizer:
+  class_path: torch.optim.AdamW
+  init_args:
+    lr: 0.002
+    weight_decay: 1.0e-8
+
+lr_scheduler:
+  class_path: torch.optim.lr_scheduler.CosineAnnealingLR
+  init_args:
+    T_max: 10 # should be equal to trainer.max_epochs
+    eta_min: 1.0e-6 # minimum learning rate
+#lr_scheduler:
+#  monitor: val_ema/mae_f
+#  class_path: torch.optim.lr_scheduler.ReduceLROnPlateau
+#  init_args:
+#    mode: min
+#    factor: 0.8
+#    patience: 100
+
+ema: # exponential moving average, https://github.com/lucidrains/ema-pytorch
+  beta: 0.999
+  update_after_step: 1000
+  update_every: 1
+  power: 0.75
+  include_online_model: false
+
+trainer:
+  max_epochs: 10
+  accelerator: cpu
+  num_nodes: 1
+  check_val_every_n_epoch: 1
+  log_every_n_steps: 50
+  detect_anomaly: false
+  inference_mode: false # Enable calculation of gradients (forces) in val/test step
+  gradient_clip_val: 100.0
+
+  logger:
+    class_path: lightning.pytorch.loggers.wandb.WandbLogger
+    init_args:
+      project: carnet_proj
+
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelSummary
+      init_args:
+        max_depth: -1
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args:
+        logging_interval: null
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        monitor: val_ema/mae_f
+        mode: min
+        save_top_k: 3
+        verbose: false
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val_ema/mae_f
+        mode: min
+        patience: 200
+        verbose: true
+    # Prints one compact summary line per epoch (epoch time + metrics); no
+    # per-step output, so log files stay small (e.g. on HPC).
+    - class_path: carnet.training.progress.EpochSummaryProgressBar
+
+wandb_base_url: https://api.bandw.top

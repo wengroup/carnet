@@ -10,18 +10,18 @@ import torch
 from lightning import Trainer
 from torch_geometric.loader.dataloader import DataLoader
 
-from carnet.data.dataset import DatasetMultiTask
+from carnet.data.dataset import DatasetTensor
 from carnet.data.species import SpeciesMap
-from carnet.model.multitask_model import MultiTaskModel
+from carnet.model.tensor_model import StructureTensorModel
 from carnet.training.config import read_config
-from carnet.training.pl_multitask_model import MultiTaskLitModule
+from carnet.training.pl_tensor_model import StructureTensorLitModule
 from carnet.training.utils import get_git_commit, instantiate_class, load_model
 
 
 def get_dataset(
     filename: Path, target_names: list[str], atomic_number: list[int], r_cut: float
 ):
-    dataset = DatasetMultiTask(
+    dataset = DatasetTensor(
         filename=filename,
         target_names=target_names,
         r_cut=r_cut,
@@ -48,20 +48,13 @@ def get_dataloaders(
 ):
     # TODO, check target in dataframe is consistent with target_signature
 
-    names = []
-    for nm in target_name:
-        # For tensor properties
-        if "tensor" in nm:
-            names.append(nm + "_natural")  # Always include natural tensor
-            if target_mode == "natural":
-                pass
-            elif target_mode in ["full", "voigt"]:
-                names.append(nm + "_" + target_mode)
-            else:
-                raise ValueError(f"Unknown target mode: {target_mode}.")
-        # For energy and forces
-        else:
-            names.append(nm)
+    names = [target_name + "_natural"]  # Always add natural target
+    if target_mode == "natural":
+        pass
+    elif target_mode in ["full", "voigt"]:
+        names.append(target_name + "_" + target_mode)
+    else:
+        raise ValueError(f"Unknown target mode: {target_mode}.")
 
     trainset = get_dataset(trainset_filename, names, atomic_number, r_cut)
     train_loader = DataLoader(
@@ -95,7 +88,7 @@ def update_data_configs(config: dict) -> dict:
     return config
 
 
-def update_model_configs(config: dict, dataset: DatasetMultiTask) -> dict:
+def update_model_configs(config: dict, dataset: DatasetTensor) -> dict:
     """Update the model configs in the config file.
 
     A couple of internally determined parameters are added to the `model` section of
@@ -111,10 +104,9 @@ def update_model_configs(config: dict, dataset: DatasetMultiTask) -> dict:
     # params already provided in the `data` section of the config file
     num_atom_types = len(config["data"]["atomic_number"])
     r_cut = config["data"]["r_cut"]
-    target_name = config["data"]["target_name"]
     output_signature = config["data"]["target_signature"]
 
-    for name in ["num_atom_types", "r_cut", "target_name", "target_signature"]:
+    for name in ["num_atom_types", "r_cut", "target_signature"]:
         if name in config["model"]:
             raise ValueError(
                 f"Parameter {name} already provided in the `data` section of the "
@@ -145,7 +137,6 @@ def update_model_configs(config: dict, dataset: DatasetMultiTask) -> dict:
     # update config file
     config["model"]["num_atom_types"] = num_atom_types
     config["model"]["r_cut"] = r_cut
-    config["model"]["target_name"] = target_name
     config["model"]["output_signature"] = output_signature
     config["model"]["target_shift"] = shift
     config["model"]["target_scale"] = scale
@@ -153,7 +144,6 @@ def update_model_configs(config: dict, dataset: DatasetMultiTask) -> dict:
 
     print(f"Updated model configs - `num_atom_types`: {num_atom_types}")
     print(f"Updated model configs - `r_cut`: {r_cut}")
-    print(f"Updated model configs - `target_name`: {target_name}")
     print(f"Updated model configs - `output_signature`: {output_signature}")
     print(f"Updated model configs - `target_shift`: {shift}")
     print(f"Updated model configs - `target_scale`: {scale}")
@@ -182,9 +172,9 @@ def update_loss_configs(config: dict) -> dict:
             )
 
     # Check ranks in target_signature and loss.ratio are consistent
-    for k, v in target_signature.items():
-        if k not in config["loss"]["ratio"]:
-            raise ValueError(f"{k} not provided in loss.ratio")
+    assert set(target_signature.keys()) == set(config["loss"]["ratio"].keys()), (
+        "target_signature and loss.ratio have inconsistent ranks"
+    )
 
     config["loss"]["target_name"] = target_name
     config["loss"]["target_mode"] = target_mode
@@ -208,7 +198,7 @@ def get_model(
     ema_hparams=None,
     other_hparams: dict = None,
 ):
-    m = MultiTaskModel(**model_hparams)
+    m = StructureTensorModel(**model_hparams)
 
     # TODO, enable jit
     # m = torch.jit.script(m)
@@ -221,7 +211,7 @@ def get_model(
     # m = torch.compile(m)
     # TODO, It should work for tensor predictions
 
-    model = MultiTaskLitModule(
+    model = StructureTensorLitModule(
         m,
         loss_hparams=loss_hparams,
         metrics_hparams=metrics_hparams,
@@ -286,8 +276,8 @@ def main(config: dict):
         overrides = {v: config.pop(k) for k, v in names.items()}
 
         model = load_model(
-            MultiTaskLitModule,
-            MultiTaskModel,
+            StructureTensorLitModule,
+            StructureTensorModel,
             restore_checkpoint,
             overrides=overrides,
         )
@@ -312,14 +302,17 @@ def main(config: dict):
     trainer = Trainer(callbacks=callbacks, logger=logger, **config["trainer"])
 
     # Pass ckpt_path to trainer.fit() to restore epoch, optimizer state, lr_scheduler
-    # state, callbacks etc.
-    # See: https://lightning.ai/docs/pytorch/1.6.0/common/checkpointing.html#restoring-training-state
+    # state, callbacks etc. See:
+    # https://lightning.ai/docs/pytorch/1.6.0/common/checkpointing.html#restoring-training-state
     #
-    # So, in a restoring training, if, e.g., lr_scheduler hyperparameters are changed
-    # and new values are provided in the `config`, they won't be used in the training
-    # process, since their state will be restored from the checkpoint.
-    # Then, if you want to change the hyperparameters of the lr_scheduler, you can
-    # update the checkpoint file manually, e.g. via:
+    # If you just want to use model parameters saved in a checkpoint, which is loaded
+    # above in load_model(), but not restore settings like epoch, comment out
+    # `ckpt_path = restore_checkpint`.
+    #
+    # In a restoring training, if, e.g., lr_scheduler hyperparameters are changed and
+    # new values are provided in `config`, they won't be effective, since their state
+    # will be restored from the checkpoint. Then, if you want to change them, you can
+    # manually update the checkpoint file, e.g. via:
     # carnet.training.utils.update_checkpoint()
     #
     # This will only change stuff that is related to the training process that is
@@ -359,7 +352,11 @@ def main(config: dict):
 
 
 if __name__ == "__main__":
-    config_file = Path(__file__).parent / "configs" / "config_multitask.yaml"
+    config_file = Path(__file__).resolve().parent / "configs" / "elastic.yaml"
+    # config_file = (
+    #     Path(__file__).resolve().parent / "configs" / "polarizability.yaml"
+    # )
+    # config_file = Path(__file__).resolve().parent / "configs" / "dipole_moment.yaml"
 
     config = read_config(config_file)
     pprint(config)

@@ -353,7 +353,7 @@ def main(config: dict):
 
 
 if __name__ == "__main__":
-    config_file = Path(__file__).parent / "configs" / "config_shielding_tensor.yaml"
+    config_file = Path(__file__).resolve().parent / "configs" / "shielding.yaml"
 
     config = read_config(config_file)
     pprint(config)

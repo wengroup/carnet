@@ -1,6 +1,9 @@
 """Shared dataset, dataloader, model, and training-phase helpers."""
 
+import argparse
+import os
 from pathlib import Path
+from pprint import pprint
 
 import torch
 from lightning import Trainer
@@ -19,13 +22,34 @@ from carnet.model.ip import InteratomicPotential
 from carnet.utils import timer
 
 from . import config_ip, config_ip_collinear, config_ip_magnetic
+from .config import read_config
 from .pl_ip import InteratomicPotentialLitModule
 from .presets import execution_settings
 from .utils import instantiate_class
 
 
-def prepare_compact_run(config: dict):
-    """Resolve compact physics and execution settings before building graphs.
+def read_ip_cli_config(default_config: Path, description: str) -> dict:
+    """Read the selected IP configuration and apply its logging settings.
+
+    Args:
+        default_config: Physics YAML used when no path is supplied.
+        description: Description shown in the command-line help.
+
+    Returns:
+        The configuration passed to training or fine-tuning.
+    """
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("config", nargs="?", type=Path, default=default_config)
+    config = read_config(parser.parse_args().config)
+    pprint(config)
+    if url := config.pop("wandb_base_url", None):
+        os.environ["WANDB_BASE_URL"] = url
+
+    return config
+
+
+def prepare_ip_run(config: dict):
+    """Resolve IP symmetry and execution settings before building graphs.
 
     Args:
         config: Training configuration, updated in place.
@@ -123,11 +147,11 @@ def ip_config_resolver(mode: str):
     raise ValueError(f"Unknown interatomic-potential symmetry mode {mode!r}")
 
 
-def build_compact_ip(config, dataset, resolver, saved):
-    """Build the compact training module with resolved or checkpoint physics.
+def build_ip(config, dataset, resolver, saved):
+    """Build the IP training module from the dataset or checkpoint settings.
 
     Args:
-        config: Configuration prepared by prepare_compact_run.
+        config: Configuration prepared by prepare_ip_run.
         dataset: Training dataset for resolving fresh model parameters.
         resolver: Configuration module for the selected symmetry.
         saved: Checkpoint hyperparameters, or None for a fresh model.

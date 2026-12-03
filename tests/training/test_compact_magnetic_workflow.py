@@ -8,12 +8,16 @@ import pytest
 import torch
 from ase import Atoms
 from lightning import Callback
-from scripts import finetune_ip, predict_ip, train_ip
+from scripts.ip import finetune as finetune_ip
+from scripts.ip import train as train_ip
+from scripts.ip_magnetic import finetune as finetune_magnetic
+from scripts.ip_magnetic import train as train_magnetic
 
 from carnet.ext.ase.calculator import CarnetCalculator
 from carnet.model.ip import InteratomicPotential
 from carnet.training.config import read_config
 from carnet.training.pl_ip import InteratomicPotentialLitModule
+from carnet.training.predict import predict
 from carnet.training.utils import load_model
 
 
@@ -56,7 +60,7 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         coords=[[0.0, 0.0, 0.0], [1.9, 0.1, 0.0], [0.3, 2.1, 0.2]],
         cell=(torch.eye(3) * 6).tolist(),
         atomic_number=[26] * 3,
-        energy=0.75,
+        dft_energy=0.75,
         forces=[[0.1, 0.2, -0.1]] * 3,
         magnetic_forces=[[0.2, -0.1, 0.3]] * 3,
         stress=torch.eye(3).tolist(),
@@ -69,19 +73,26 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
     if magnetic_mode:
         shift_row["energy_1"] = 0.5
     shift.write_text(json.dumps([shift_row]))
-    suffix = {
-        "none": "",
-        "parity": "_parity",
-        "collinear": "_collinear",
-        "time_reversal": "_magnetic",
+    config_name = {
+        "none": "no_parity",
+        "parity": "parity",
+        "collinear": "collinear",
+        "time_reversal": "noncollinear",
     }[mode]
     config = read_config(
-        Path(train_ip.__file__).parent / "configs" / f"config_ip{suffix}.yaml"
+        Path(__file__).resolve().parents[2]
+        / "scripts"
+        / ("ip_magnetic" if magnetic_mode else "ip")
+        / "configs"
+        / f"{config_name}.yaml"
     )
     for split in ("train", "val", "test"):
         config["data"][f"{split}set_filename"] = str(source)
         config["data"][f"{split}_batch_size"] = 1
-    config["data"]["column_names"] = {"magmom": "initial_moments"}
+    config["data"]["column_names"] = {
+        "energy": "dft_energy",
+        "magmom": "initial_moments",
+    }
     if magnetic_mode and device == "cpu":
         config["default_dtype"] = "float64"
         scale_mode = (
@@ -113,7 +124,8 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
     )
     try:
         warm_start = copy.deepcopy(config)
-        trainer = train_ip.main(config)
+        train_script = train_magnetic if magnetic_mode else train_ip
+        trainer = train_script.main(config)
         step = next(cb for cb in trainer.callbacks if isinstance(cb, CheckStep))
         checkpoint = tmp_path / "last_epoch.ckpt"
         if backend == "torch":
@@ -131,7 +143,8 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
                 if mode == "collinear" and torch.cuda.is_available():
                     warm_start["execution_preset"] = "rtx5090-triton"
                     target_backend = "triton"
-                tuned = finetune_ip.main(warm_start)
+                finetune_script = finetune_magnetic if magnetic_mode else finetune_ip
+                tuned = finetune_script.main(warm_start)
                 reloaded = load_model(
                     InteratomicPotentialLitModule,
                     InteratomicPotential,
@@ -193,7 +206,11 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
             assert actual.isfinite().all()
             torch.testing.assert_close(actual, expected, **reload_tol)
         torch.set_default_dtype(torch.float32)
-        predicted = predict_ip.predict(source, checkpoint, map_location=device)
+        predicted, reference, counts = predict(
+            source, checkpoint, map_location=device, return_references=True
+        )
+        assert reference.tolist() == [row["dft_energy"]]
+        assert counts.tolist() == [len(row["atomic_number"])]
         assert torch.get_default_dtype() == torch.float32
         torch.testing.assert_close(predicted, step.ema_energy, **reload_tol)
         if magnetic_mode:

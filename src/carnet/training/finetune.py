@@ -1,4 +1,26 @@
-"""Warm-start and parameter-freezing utilities for fine-tuning."""
+"""Finetune an interatomic potential from a pretrained checkpoint.
+
+Unlike training from scratch, finetuning reuses the pretrained architecture and
+weights. Dataset-derived quantities default to their checkpoint values, while
+``atomic_energy_shift``, ``atomic_energy_scale``, ``num_average_neigh``, and magnetic
+cutoffs may be explicitly recomputed from the finetuning dataset. The positional
+cutoff may also be explicitly overridden. In all cases, ``null`` reuses the pretrained
+value; ``atomic_energy_shift`` additionally accepts a path to a file.
+
+The optional ``freeze`` config section keeps part of the pretrained model fixed (e.g. the
+embedding and the early interaction layers), so only the remaining parameters are
+optimized. Omit the section to finetune all parameters. Its ``element_bias`` entry also
+decides whether the readout gains per-element energy biases: ``false`` adds them when the
+pretrained model has none and trains them, while ``null`` and ``true`` leave the
+architecture as the checkpoint had it.
+
+For datasets with incompatible energy references, ``model.num_prediction_heads`` can
+add heads cloned from head 0 after strict checkpoint loading. Route primary, replay,
+validation, and test structures with the corresponding ``*_prediction_head`` data
+settings. All heads share the same backbone.
+
+The checkpoint selects the compact model symmetry and dataset conventions.
+"""
 
 import copy
 import re
@@ -7,7 +29,45 @@ import torch
 from torch import nn
 
 from .pl_ip import InteratomicPotentialLitModule
+from .run import (
+    ip_config_resolver,
+    training_preset_settings,
+)
 from .utils import load_model
+
+
+def prepare_finetune_config(config: dict, checkpoint: str):
+    """Resolve graph and execution settings from the pretrained checkpoint.
+
+    Args:
+        config: Fine-tuning configuration, updated in place.
+        checkpoint: Pretrained compact checkpoint path.
+
+    Returns:
+        The physics resolver, pretrained configuration, and execution overrides.
+    """
+    torch.set_default_dtype(getattr(torch, config.get("default_dtype", "float32")))
+    config_ckpt = torch.load(checkpoint, map_location="cpu", weights_only=True)[
+        "hyper_parameters"
+    ]["other_hparams"]
+    if config_ckpt.get("model_storage") != "compact":
+        raise ValueError(
+            "Fine-tuning requires a compact interatomic-potential checkpoint"
+        )
+    saved_model = config_ckpt["model"]
+    mode = saved_model.get("z2_sym_mode", "none")
+    resolver = ip_config_resolver(mode)
+    settings = {}
+    if preset := config.get("execution_preset"):
+        settings = training_preset_settings(preset, mode, config["trainer"])
+    config["model_storage"] = "compact"
+    sharing = (config["model"] | settings).get(
+        "radial_sharing", saved_model.get("radial_sharing", "reciprocal")
+    )
+    config["data"].setdefault("reciprocal", None if sharing == "reciprocal" else False)
+    resolver.process_config(config, base_config=config_ckpt)
+
+    return resolver, config_ckpt, settings
 
 
 def load_warm_started_model(

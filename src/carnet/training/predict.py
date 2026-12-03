@@ -1,7 +1,6 @@
+import argparse
 from pathlib import Path
 
-import matplotlib.pyplot as plt
-import pandas as pd
 import torch
 import tqdm
 from torch import Tensor
@@ -49,7 +48,9 @@ def predict(
     batch_size: int = 20,
     prediction_head: int = 0,
     execution_preset: str | None = None,
-) -> Tensor:
+    *,
+    return_references: bool = False,
+) -> Tensor | tuple[Tensor, Tensor, Tensor]:
     """
     Predict energy.
 
@@ -60,9 +61,11 @@ def predict(
         batch_size: Number of structures per prediction batch.
         execution_preset: Override the checkpoint execution settings and device.
         prediction_head: Prediction head to use. Head 0 is the default target.
+        return_references: Include dataset energies and atom counts for evaluation.
 
     Returns:
-        energy: shape (N,), energy of each configuration
+        Predicted energies of shape (N,) on the model device. When requested,
+        also returns reference energies and atom counts of shape (N,) on CPU.
     """
 
     if execution_preset:
@@ -95,36 +98,76 @@ def predict(
         model.need_stress = False
 
         energy = []
+        references = []
+        atom_counts = []
         for batch in tqdm.tqdm(loader):
             batch.pos.requires_grad_(False)
             batch.prediction_head = torch.full(
                 (batch.num_graphs,), prediction_head, dtype=torch.long
             )
 
+            if return_references:
+                references.append(batch.y["energy"].reshape(-1).cpu())
+                atom_counts.append(batch.num_atoms.reshape(-1).cpu())
+
             batch = batch.to(model.device)
             e_pred, _, _, _ = model.forward_ema(batch)
 
             energy.append(e_pred.detach())
 
-        return torch.cat(energy)
+        predicted = torch.cat(energy)
+        if return_references:
+            return predicted, torch.cat(references), torch.cat(atom_counts)
+
+        return predicted
     finally:
         torch.set_default_dtype(previous_dtype)
 
 
-def get_references(filename: Path) -> tuple[Tensor, Tensor]:
+def predict_cli():
+    """Evaluate a checkpoint against its dataset labels and write energy plots."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("filename")
+    parser.add_argument("checkpoint")
+    parser.add_argument("--device", default="cpu")
+    parser.add_argument("--execution-preset")
+    args = parser.parse_args()
+    filename, checkpoint, device = args.filename, args.checkpoint, args.device
 
-    # Get references
-    df = pd.read_json(filename)
-    e_ref = df["energy"].to_list()
-    e_ref = torch.tensor(e_ref)
+    predicted, e_ref, n_atoms = predict(
+        filename,
+        checkpoint,
+        map_location=device,
+        execution_preset=args.execution_preset,
+        return_references=True,
+    )
+    e_pred = predicted.cpu()
 
-    n_atoms = torch.tensor(df["coords"].apply(len).to_list())
+    # Overall metrics
+    e_mae = torch.mean(torch.abs(e_ref - e_pred))
+    e_mae_per_atom = torch.mean(torch.abs(e_ref - e_pred) / n_atoms)
+    print(f"MAE of energy: {e_mae:.4e}")
+    print(f"MAE of energy/atom: {e_mae_per_atom:.4e}")
 
-    return e_ref, n_atoms
+    e_rmse = torch.sqrt(torch.mean((e_ref - e_pred) ** 2))
+    e_rmse_per_atom = torch.sqrt(torch.mean((e_ref / n_atoms - e_pred / n_atoms) ** 2))
+    print(f"RMSE of energy: {e_rmse:.4e}")
+    print(f"RMSE of energy/atom: {e_rmse_per_atom:.4e}")
+
+    # Distribution of energy errors
+    e_diff = e_pred - e_ref
+    plot_hist(
+        e_diff.numpy(), "E_pred - E_ref", "energy_diff", filename="energy_diff.pdf"
+    )
+
+    # Plot parity e_pred vs e_ref
+    plot_parity(e_ref.cpu().numpy(), e_pred.cpu().numpy(), filename="parity.pdf")
 
 
 def plot_hist(data, x_label, title: str, filename=None):
     """Create a histogram of the data and save it to a file."""
+
+    import matplotlib.pyplot as plt
 
     fig, ax = plt.subplots()
     ax.hist(data, bins=100)
@@ -141,8 +184,8 @@ def plot_hist(data, x_label, title: str, filename=None):
 
 def plot_parity(x, y, filename: str = "parity.pdf"):
     """Plot parity distribution."""
-    fig, ax = plt.subplots()
-    """Create a parity plot of the data and save it to a file."""
+    import matplotlib.pyplot as plt
+
     fig, ax = plt.subplots()
     ax.plot(x, y, ".")
     ax.set_xlabel("x")
@@ -156,55 +199,12 @@ def plot_parity(x, y, filename: str = "parity.pdf"):
     # Compute R^2 and add to figure
     from scipy import stats
 
-    slope, intercept, r_value, p_value, std_err = stats.linregress(x, y)
-    r_squared = r_value**2  # R² = Pearson correlation squared
-    print(f"$R^2$: {r_squared:.4f}")
-
-    # Add R^2 to figure
-    ax.text(0.05, 0.95, f"$R^2$: {r_squared:.4f}", transform=ax.transAxes)
+    if x_min < x_max:
+        r_squared = stats.linregress(x, y).rvalue ** 2
+        label = f"$R^2$: {r_squared:.4f}"
+    else:
+        label = "$R^2$: undefined"
+    print(label)
+    ax.text(0.05, 0.95, label, transform=ax.transAxes)
 
     fig.savefig(filename, bbox_inches="tight")
-
-
-if __name__ == "__main__":
-    import argparse
-
-    parser = argparse.ArgumentParser()
-    parser.add_argument("filename")
-    parser.add_argument("checkpoint")
-    parser.add_argument("--device", default="cpu")
-    parser.add_argument("--execution-preset")
-    args = parser.parse_args()
-    filename, checkpoint, device = args.filename, args.checkpoint, args.device
-
-    # Get references and predictions
-    e_ref, n_atoms = get_references(filename)
-    e_ref = e_ref.cpu()
-    n_atoms = n_atoms.cpu()
-
-    e_pred = predict(
-        filename,
-        checkpoint,
-        map_location=device,
-        batch_size=20,
-        execution_preset=args.execution_preset,
-    ).cpu()
-
-    # Overall metrics
-    e_mae = torch.mean(torch.abs(e_ref - e_pred))
-    e_mae_per_atom = torch.mean(torch.abs(e_ref - e_pred) / n_atoms)
-    # f_mae = torch.mean(torch.abs(f_ref - f_pred))
-    print(f"MAE of energy: {e_mae:.4e}")
-    print(f"MAE of energy/atom: {e_mae_per_atom:.4e}")
-
-    e_rmse = torch.sqrt(torch.mean((e_ref - e_pred) ** 2))
-    e_rmse_per_atom = torch.sqrt(torch.mean((e_ref / n_atoms - e_pred / n_atoms) ** 2))
-    print(f"RMSE of energy: {e_rmse:.4e}")
-    print(f"RMSE of energy/atom: {e_rmse_per_atom:.4e}")
-
-    # Distribution of energy errors
-    e_diff = e_pred - e_ref
-    plot_hist(e_diff.cpu().numpy(), "E_pred - E_ref", "energy_diff")
-
-    # Plot parity e_pred vs e_ref
-    plot_parity(e_ref.cpu().numpy(), e_pred.cpu().numpy(), filename="parity.pdf")

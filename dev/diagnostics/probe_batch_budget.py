@@ -19,7 +19,7 @@ factor and reported.
 This is a standalone calibration tool, deliberately decoupled from a training
 run -- you run it once for a (config, GPU) pair, then set ``batch_size_mode`` to
 ``"edge"`` or ``"node"`` and paste the reported value into the corresponding
-``*_batch_size`` config fields. It reuses ``train_ip.py``'s build path
+``*_batch_size`` config fields. It reuses ``train.py``'s build path
 (:func:`probe_from_config`) so the model, dataset, and loss exactly match what
 training would construct; only the batching budget is swept.
 
@@ -45,10 +45,10 @@ import torch
 from carnet.data.sampler import LengthlessDynamicBatchSampler
 from carnet.training.config import read_config
 from carnet.training.run import (
-    build_compact_ip,
+    build_ip,
     collate_graphs,
     get_dataset,
-    prepare_compact_run,
+    prepare_ip_run,
 )
 
 # CPU mock mode uses one synthetic byte per edge/node so the limit is easy to read:
@@ -103,7 +103,7 @@ def probe_from_config(
 ) -> int:
     """Build model + dataset from a training config, then probe ``max_num``.
 
-    Mirrors the construction in ``scripts/train_ip.py`` -- ``process_config``,
+    Mirrors the construction in ``scripts/ip/train.py`` -- ``process_config``,
     ``get_dataset`` (the training set only), ``resolve_model_config``,
     ``get_model`` -- so the probed model, data, and loss terms match a real run.
     Only the training set is built (no val/test datasets or dataloaders), and its
@@ -129,7 +129,7 @@ def probe_from_config(
     Returns:
         The recommended ``max_num`` from :func:`find_max_num`.
     """
-    resolver, saved = prepare_compact_run(config)
+    resolver, saved = prepare_ip_run(config)
     accelerator = config["trainer"].get("accelerator", "auto")
     if accelerator == "auto":
         accelerator = "gpu" if torch.cuda.is_available() else "cpu"
@@ -149,7 +149,7 @@ def probe_from_config(
         reciprocal=data["reciprocal"],
     )
 
-    model = build_compact_ip(config, dataset, resolver, saved)
+    model = build_ip(config, dataset, resolver, saved)
 
     return find_max_num(
         model,
@@ -633,8 +633,9 @@ if __name__ == "__main__":
     config_file = (
         Path(__file__).resolve().parents[2]
         / "scripts"
+        / "ip_magnetic"
         / "configs"
-        / "config_ip_magnetic.yaml"
+        / "noncollinear.yaml"
     )
 
     config = read_config(config_file)

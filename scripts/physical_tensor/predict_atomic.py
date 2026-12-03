@@ -182,7 +182,7 @@ if __name__ == "__main__":
 
     filename = "/Users/mjwen/Packages/carnet_analysis/dataset/nmr_tensor/20250424/nmr_tensor_n20.json"
 
-    # To generate an example checkpoint, first run `train_atomic_tensor.py` and then
+    # To generate an example checkpoint, first run `train_atomic.py` and then
     # checkout `./carnet_proj` to get the checkpoint you want to use.
     checkpoint = "./carnet_proj/n228kouh/checkpoints/epoch=1-step=10.ckpt"
 

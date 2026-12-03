@@ -38,18 +38,13 @@ changes, touch only the IP code path and its configs:
 
 - Code: `src/carnet/model/ip.py`, `src/carnet/module/magnetic.py`, `src/carnet/module/linear.py`, plus the
   shared modules they pull in.
-- Scripts: `scripts/train_ip.py`, `scripts/predict_ip.py`,
-  `scripts/finetune_ip.py`.
-- Configs: `scripts/configs/config_ip.yaml`, `config_ip_collinear.yaml`,
-  `config_ip_magnetic.yaml`, `config_ip_magnetic_finetune.yaml`.
+- Each of `scripts/ip/` and `scripts/ip_magnetic/` provides `train.py`, `predict.py`, and `finetune.py`.
+- Ordinary and parity configs live in `scripts/ip/configs/`. Collinear,
+  vector-magnetic, and magnetic fine-tuning configs live in `scripts/ip_magnetic/configs/`.
 
 Do **not** modify the materials-property prediction code or configs on this
 branch — that means leave alone the atomic/structure tensor models
-(`tensor_model.py`, `multitask_model.py`, `train_atomic_tensor*.py`,
-`train_structure_tensor*.py`, `train_multitask.py`) and the property
-configs (`config_dipole_moment_tensor.yaml`, `config_polarizability_tensor.yaml`,
-`config_elastic_tensor.yaml`, `config_shielding_tensor.yaml`,
-`config_multitask.yaml`). Edit those only when a breaking change to a
+under `scripts/physical_tensor/` and their model implementations. Edit those only when a breaking change to a
 shared module would otherwise leave them broken — make the smallest fix
 needed to keep the test suite green, nothing more.
 
@@ -95,7 +90,7 @@ All four modes use `carnet.model.ip.InteratomicPotential`, `Backbone`, and `Laye
 
 All four IP modes use `InteratomicPotentialLitModule` in `pl_ip.py` for Lightning training, including magnetic-force losses when configured.
 
-- Training scripts are in `scripts/` (e.g. `train_ip.py`) and accept YAML config + CLI overrides. Logging via Wandb.
+- The two IP training launchers accept an optional positional YAML path from the family’s `configs/` directory. Tensor and multitask scripts live in `scripts/physical_tensor/`.
 
 ### External interfaces (`src/carnet/ext/`)
 
