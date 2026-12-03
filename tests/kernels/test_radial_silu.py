@@ -5,6 +5,8 @@ import torch
 
 from carnet.kernels._silu import radial_activation
 
+pytestmark = pytest.mark.usefixtures("float64_default")
+
 
 @pytest.mark.parametrize("backend", ["triton", "tilelang"])
 def test_radial_derivatives_match_pytorch(backend):

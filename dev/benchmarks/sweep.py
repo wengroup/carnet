@@ -2,7 +2,7 @@
 
 Each task is one system/model configuration. Implementations and independent
 trials run serially. Each trial records warmups and individual timings through
-bench.py. Optional profiles run in separate subprocesses after all timing trials.
+bench_model.py. Optional profiles run in separate subprocesses after all timing trials.
 Invoke --list to inspect the task matrix before submission.
 """
 
@@ -94,7 +94,7 @@ def main(argv=None):
             output = folder / f"{implementation}-trial-{trial}.jsonl"
             command = [
                 sys.executable,
-                str(Path(__file__).with_name("bench.py")),
+                str(Path(__file__).with_name("bench_model.py")),
                 "--model",
                 "full" if implementation == "full" else "compact",
                 "--system",

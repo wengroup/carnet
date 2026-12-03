@@ -217,3 +217,12 @@ def create_feature_tensors(n_atoms: int, F: int, L: int, Nz: int = 1):
     x = x.unsqueeze(1).expand(n_atoms, Nz, F, -1).clone()  # (n_atoms, Nz, F, T)
 
     return x
+
+
+@pytest.fixture
+def float64_default():
+    # set per test, not at import, so the default does not leak to the rest of the suite
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float64)
+    yield
+    torch.set_default_dtype(previous)

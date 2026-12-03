@@ -1,6 +1,6 @@
 # Model efficiency benchmarks
 
-`bench.py` measures a full-storage or compact model on jittered periodic
+`bench_model.py` measures a full-storage or compact model on jittered periodic
 diamond Si at a 5 Angstrom cutoff. `forces` predicts energy and forces in evaluation
 mode with parameter gradients disabled. `train` includes energy, force and stress
 losses, parameter backward and an AdamW update. Neighbor construction is excluded
@@ -9,7 +9,7 @@ The legacy opt-in `md` workload is application-level and excluded from model
 comparison and backend selection.
 
 ```sh
-python dev/compact/bench.py --system si:1024 --model compact --L 2 --layers 2 \
+python dev/benchmarks/bench_model.py --system si:1024 --model compact --L 2 --layers 2 \
     --F 128 --steps forces,train --device cuda --warmup 5 --repeats 20 \
     --out measurements.jsonl
 ```
@@ -49,13 +49,13 @@ between trials. OOM results remain visible in the summary. An existing task
 output directory prevents accidental overwriting.
 
 ```sh
-python dev/compact/sweep.py --list
-python dev/compact/sweep.py --task-index 0 --out results
+python dev/benchmarks/sweep.py --list
+python dev/benchmarks/sweep.py --task-index 0 --out results
 ```
 
 Use `--matrix full` for the 24 combinations of 512/1024 Si atoms, L=2/3,
 two/three layers and 64/128/256 channels at the same cutoff. Preview them with
-`python dev/compact/sweep.py --matrix full --list` and pass `--matrix full`
+`python dev/benchmarks/sweep.py --matrix full --list` and pass `--matrix full`
 when executing a row. Explicit axis flags override either matrix. The timing
 preset is independent of the matrix selection. Profiling is opt-in and should
 be run separately from timing comparisons.
@@ -68,7 +68,7 @@ their standard deviation and the largest observed whole-workload peak memory.
 
 ## Major-stage profiling
 
-`profiling.py` implements `bench.py --profile`, a profile-only invocation:
+`profiling.py` implements `bench_model.py --profile`, a profile-only invocation:
 only warmups and one profiled step per workload run, with no timing samples.
 `sweep.py --profile` completes every timing trial first, then launches separate
 profile-only subprocesses per implementation. Profiles are stored in
@@ -102,7 +102,7 @@ elapsed time for asynchronous GPU execution time.
 
 ## Nonmagnetic acceptance and ASE integration
 
-`tests/compact/test_acceptance.py` checks the direct float32 GPU backends against
+`tests/integration/test_acceptance.py` checks the direct float32 GPU backends against
 full-storage and compact dense PyTorch references for energies, forces, stress
 and force-loss parameter gradients. The whole-model cases use 216-atom NaCl,
 L=2, 128 channels and two/three layers. Float64 is confined to the PyTorch
@@ -115,8 +115,8 @@ dynamics steps. Synthetic targets exercise the workflow; this is not a physical
 accuracy or stability assessment.
 
 ```sh
-python -m pytest tests/compact/test_acceptance.py -k triton
-python -m pytest tests/compact/test_acceptance.py -k tilelang
+python -m pytest tests/integration/test_acceptance.py -k triton
+python -m pytest tests/integration/test_acceptance.py -k tilelang
 ```
 
 Load an ordinary or parity compact checkpoint in ASE:
@@ -215,12 +215,12 @@ Calibrate the actual model contractions, including force training, separately
 from performance measurement:
 
 ```bash
-python dev/compact/bench.py --model compact --backend triton --device cuda \
+python dev/benchmarks/bench_model.py --model compact --backend triton --device cuda \
   --edge-strategy fused --atom-strategy fused --system si:1024 \
   --L 2 --F 128 --layers 2 --steps forces,train \
   --tune-gpu triton-profile.json --out calibration.jsonl
 
-python dev/compact/bench.py --model compact --backend triton --device cuda \
+python dev/benchmarks/bench_model.py --model compact --backend triton --device cuda \
   --edge-strategy fused --atom-strategy fused --system si:1024 \
   --L 2 --F 128 --layers 2 --steps forces,train --warmup 5 --repeats 20 \
   --gpu-profile triton-profile.json --out measured.jsonl

@@ -29,6 +29,8 @@ from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.utils import load_model
 
+pytestmark = pytest.mark.usefixtures("float64_default")
+
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 @pytest.mark.parametrize("backend", ["triton", "tilelang"])

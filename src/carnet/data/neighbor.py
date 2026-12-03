@@ -66,7 +66,7 @@ def get_neigh(
     # matscipy bug workaround: on non-periodic axes it can emit non-zero shifts S.
     # Zero them out; i, j, D are already correct.
     # TODO: remove this below chunk once the bug is gone.
-    #  See dev/check_matscipy_pbc_shifts.py.
+    #  See dev/diagnostics/check_matscipy_pbc_shifts.py.
     if not pbc.all():
         shift_vec = shift_vec.copy()
         shift_vec[:, ~pbc] = 0

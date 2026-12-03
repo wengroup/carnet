@@ -6,8 +6,10 @@ from natto.ops import selection
 
 from carnet.model.heads import AtomicTensor, TensorMap
 from carnet.model.ip import Backbone
+from tests.helpers import cluster, random_ict, rotate, rotation, scramble
 
-from .helpers import cluster, random_ict, rotate, rotation, scramble
+pytestmark = pytest.mark.usefixtures("float64_default")
+
 
 SPACES = [(2, None), (2, "ij=ji"), (3, None), (3, "ijk=ikj"), (4, "ijkl=jikl=klij")]
 TYPES = torch.tensor([0, 1, 2, 0, 1])

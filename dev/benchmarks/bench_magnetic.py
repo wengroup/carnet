@@ -8,7 +8,7 @@ from functools import partial
 import torch
 from ase.build import bulk
 from ase.neighborlist import neighbor_list
-from bench import time_step
+from bench_model import time_step
 
 from carnet.legacy.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
 from carnet.model.ip import InteratomicPotential

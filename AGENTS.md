@@ -16,8 +16,8 @@ pip install -e ".[test]"
 
 **Run a single test file or test:**
 ```bash
-/Users/mjwen/Packages/miniforge3/envs/carnet/bin/pytest tests/module/test_product.py
-/Users/mjwen/Packages/miniforge3/envs/carnet/bin/pytest tests/module/test_product.py::test_TensorProduct
+/Users/mjwen/Packages/miniforge3/envs/carnet/bin/pytest tests/legacy/test_product.py
+/Users/mjwen/Packages/miniforge3/envs/carnet/bin/pytest tests/legacy/test_product.py::test_TensorProduct
 ```
 
 **Lint and format:**

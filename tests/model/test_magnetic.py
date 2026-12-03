@@ -5,8 +5,10 @@ import torch
 
 from carnet.legacy.layout import to_compact
 from carnet.model.ip import Backbone
+from tests.helpers import cluster, periodic, rotation, scramble
 
-from .helpers import cluster, periodic, rotation, scramble
+pytestmark = pytest.mark.usefixtures("float64_default")
+
 
 full = pytest.importorskip("carnet.legacy.backbone")
 

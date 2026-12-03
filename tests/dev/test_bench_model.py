@@ -7,7 +7,10 @@ from pathlib import Path
 import pytest
 import torch
 
-SCRIPT = Path(__file__).resolve().parents[2] / "dev" / "compact" / "bench.py"
+pytestmark = pytest.mark.usefixtures("float64_default")
+
+
+SCRIPT = Path(__file__).resolve().parents[2] / "dev" / "benchmarks" / "bench_model.py"
 _spec = importlib.util.spec_from_file_location("compact_bench", SCRIPT)
 bench = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(bench)
@@ -488,7 +491,7 @@ def test_timeline_counts_overlapping_gpu_activity_once(tmp_path):
 def test_shared_weight_screen_rejects_existing_outputs(tmp_path, monkeypatch, existing):
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
     spec = importlib.util.spec_from_file_location(
-        "shared_weights", SCRIPT.with_name("shared_weights.py")
+        "shared_weights", SCRIPT.with_name("screen_shared_weight_gradients.py")
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -505,7 +508,15 @@ def test_shared_weight_screen_rejects_existing_outputs(tmp_path, monkeypatch, ex
     monkeypatch.setattr(
         sys,
         "argv",
-        ["shared_weights.py", "--L", "2", "--backend", "triton", "--out", str(output)],
+        [
+            "screen_shared_weight_gradients.py",
+            "--L",
+            "2",
+            "--backend",
+            "triton",
+            "--out",
+            str(output),
+        ],
     )
     with pytest.raises(FileExistsError):
         module.main()

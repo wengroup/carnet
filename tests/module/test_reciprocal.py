@@ -7,9 +7,10 @@ import torch
 
 from carnet.model.ip import InteratomicPotential
 from carnet.module.reciprocal import ReciprocalEdges
+from tests.helpers import energy_forces_stress, periodic
+from tests.model.test_ip import config
 
-from .helpers import energy_forces_stress, periodic
-from .test_model import config
+pytestmark = pytest.mark.usefixtures("float64_default")
 
 
 @pytest.mark.parametrize(

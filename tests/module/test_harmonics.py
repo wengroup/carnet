@@ -4,8 +4,9 @@ from natto.ops import width
 
 from carnet.legacy.layout import to_compact, to_full
 from carnet.module.harmonics import Harmonics
+from tests.helpers import frobenius, random_ict
 
-from .helpers import frobenius, random_ict
+pytestmark = pytest.mark.usefixtures("float64_default")
 
 
 @pytest.mark.parametrize("L", [0, 4])

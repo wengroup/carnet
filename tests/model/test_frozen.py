@@ -7,7 +7,9 @@ import torch
 from carnet.model.frozen import _publish, export_frozen, load_frozen
 from carnet.model.ip import InteratomicPotential
 from carnet.training.pl_ip import InteratomicPotentialLitModule
-from tests.compact.test_acceptance import _config
+from tests.integration.test_acceptance import _config
+
+pytestmark = pytest.mark.usefixtures("float64_default")
 
 
 def test_bessel_first_interval(tmp_path):

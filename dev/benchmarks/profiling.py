@@ -1,6 +1,6 @@
 """Major-stage profiles for the compact and full CarNet benchmark models.
 
-Use through ``bench.py --profile``. Profiles are collected separately from timing runs. Forward module scopes and
+Use through ``bench_model.py --profile``. Profiles are collected separately from timing runs. Forward module scopes and
 derivative/optimizer phases report inclusive CPU time and net device allocation.
 GPU execution time is reported only for CUDA activities, because CPU scopes can
 miss asynchronous work launched by derivatives. Net allocation is distinct

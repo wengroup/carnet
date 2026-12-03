@@ -6,9 +6,10 @@ from torch_geometric.data import Data
 
 from carnet.model.ip import InteratomicPotential
 from carnet.training.pl_ip import InteratomicPotentialLitModule
+from tests.helpers import cluster
+from tests.model.test_ip import config, models
 
-from .helpers import cluster
-from .test_model import config, models
+pytestmark = pytest.mark.usefixtures("float64_default")
 
 
 @pytest.mark.parametrize("mode", ["none", "parity"])

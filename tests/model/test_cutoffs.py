@@ -2,11 +2,11 @@
 
 import pytest
 import torch
-from tests.compact.helpers import scramble
 
 from carnet.legacy.ip import InteratomicPotential as FullIP
 from carnet.model.ip import InteratomicPotential as CompactIP
 from carnet.model.zbl import ZBLEnergy
+from tests.helpers import scramble
 
 
 @pytest.mark.parametrize("model_cls", [FullIP, CompactIP])

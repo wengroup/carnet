@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-import bench
+import bench_model
 import torch
 from natto.ops import TileLangSchedule, TritonSchedule
 from natto.ops.fused import Rows, Slot
@@ -245,12 +245,14 @@ def _resources(backend, launch, path):
 def _capture(rank, slot, *, system_name="si:1024", shared=False):
     from natto.ops import triton as kernels
 
-    config = bench.model_config(rank, 2, 128)
+    config = bench_model.model_config(rank, 2, 128)
     config.update(edge_strategy="fused", atom_strategy="fused", backend="triton")
-    model = bench.build_model("compact", config).cuda().float()
+    model = bench_model.build_model("compact", config).cuda().float()
     system = {
         key: value.cuda().float() if value.is_floating_point() else value.cuda()
-        for key, value in bench.build_system(system_name, config["r_cut"], 0).items()
+        for key, value in bench_model.build_system(
+            system_name, config["r_cut"], 0
+        ).items()
     }
     cases = {}
     original = kernels.contract
@@ -284,7 +286,9 @@ def _capture(rank, slot, *, system_name="si:1024", shared=False):
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
     with patch.object(kernels, "contract", record):
-        bench.make_step(model, system, "train", optimizer, r_cut=config["r_cut"])()
+        bench_model.make_step(
+            model, system, "train", optimizer, r_cut=config["r_cut"]
+        )()
     if not cases:
         raise RuntimeError("No matching model contractions were captured")
 

@@ -9,7 +9,7 @@ import torch
 
 @pytest.fixture
 def diagnostic(monkeypatch):
-    directory = Path(__file__).resolve().parents[2] / "dev" / "compact"
+    directory = Path(__file__).resolve().parents[2] / "dev" / "benchmarks"
     monkeypatch.syspath_prepend(str(directory))
     spec = importlib.util.spec_from_file_location(
         "compact_diagnostic", directory / "diagnose_kernels.py"

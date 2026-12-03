@@ -1,3 +1,5 @@
+"""Compare full-storage polyadics and tensor-product implementations."""
+
 import time
 
 import torch
@@ -5,6 +7,7 @@ import torch
 from carnet.legacy.core.unit_vector import Polyadics as PolyadicsOpt
 from carnet.legacy.core.unit_vector_3 import Polyadics as PolyadicsRef
 from carnet.legacy.product import TensorProduct as TPOpt
+from carnet.legacy.product import TensorProductWeighted1
 from carnet.legacy.product1 import TensorProduct as TPRef
 from carnet.legacy.product2 import TensorProduct as TPOpt1
 
@@ -72,7 +75,7 @@ def run_benchmarks(L=2, B=10000, F=128):
 
     t_tp_ref = benchmark_speed(tp_ref, x, y)
     t_tp_opt1 = benchmark_speed(tp_opt1, x, y)
-    t_tp_opt = benchmark_speed(tp_opt, x, y)
+    t_tp_opt = benchmark_speed(tp_opt, x.unsqueeze(1), y.unsqueeze(1))
 
     m_tp_ref = get_memory(tp_ref)
     m_tp_opt1 = get_memory(tp_opt1)
@@ -86,17 +89,13 @@ def run_benchmarks(L=2, B=10000, F=128):
     # Atomic Moment TP
     tp_ref_am = TPRef(F, L, L, L, for_atomic_moment=True).to(device)
     tp_opt1_am = TPOpt1(F, L, L, L, for_atomic_moment=True).to(device)
-    tp_opt_am = TPOpt(F, L, L, L, for_atomic_moment=True).to(device)
-
-    # Weights R
-    R = {}
-    for l3 in tp_opt_am.L3:
-        for p in tp_opt_am.paths[l3]:
-            R[str(p)] = torch.randn(B, F).to(device)
+    tp_opt_am = TensorProductWeighted1(F, L, L, L).to(device)
+    num_paths = sum(len(paths) for paths in tp_opt_am.paths.values())
+    R = torch.randn(B, num_paths, F, device=device)
 
     t_am_ref = benchmark_speed(tp_ref_am, x, y_atomic, R=R)
     t_am_opt1 = benchmark_speed(tp_opt1_am, x, y_atomic, R=R)
-    t_am_opt = benchmark_speed(tp_opt_am, x, y_atomic, R=R)
+    t_am_opt = benchmark_speed(tp_opt_am, x.unsqueeze(1), y_atomic, R=R)
 
     print(f"\nAtomic TP Ref (product1): {t_am_ref * 1000:.4f} ms")
     print(f"Atomic TP Opt1 (product2): {t_am_opt1 * 1000:.4f} ms")

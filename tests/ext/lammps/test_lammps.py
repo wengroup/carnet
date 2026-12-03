@@ -2,11 +2,12 @@
 
 import pytest
 import torch
+from tests.helpers import cluster
 
 from carnet.ext.lammps.mliap import LAMMPS_MLIAP_CarNet
 from carnet.model.ip import InteratomicPotential
 
-from .helpers import cluster
+pytestmark = pytest.mark.usefixtures("float64_default")
 
 
 class ImageExchange:

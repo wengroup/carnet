@@ -39,7 +39,7 @@ full ``i``, ``j``, ``S`` arrays for every ``[BUG]`` case.
 
 Run::
 
-    python dev/check_matscipy_pbc_shifts.py
+    python dev/diagnostics/check_matscipy_pbc_shifts.py
 """
 
 from itertools import product

@@ -1,151 +1,139 @@
+"""Compact TPs against CarNet's full-array TPs with identical parameters."""
+
+import pytest
 import torch
+from natto.ops import width
 
-from carnet.legacy.product import (
-    TensorProduct,
-    TensorProductWeighted1,
-    TensorProductWeighted2,
+import carnet.module.product as compact
+from carnet.legacy.layout import to_compact
+from carnet.module.harmonics import Harmonics
+from tests.helpers import random_ict, scramble
+
+pytestmark = pytest.mark.usefixtures("float64_default")
+
+
+full = pytest.importorskip("carnet.legacy.product")
+Polyadics = pytest.importorskip("carnet.legacy.core.unit_vector").Polyadics
+
+E, F = 5, 3
+
+
+def pair(name, *args, **kwargs):
+    a = getattr(full, name)(*args, **kwargs)
+    b = getattr(compact, name)(
+        *args, **{k: v for k, v in kwargs.items() if k != "normalize"}
+    )
+    scramble(a)
+    b.load_state_dict(a.state_dict(), strict=True)
+    return a, b
+
+
+# each sector convention and path mode, unequal input ranks and a scalar input
+@pytest.mark.parametrize(
+    "Nz, mode, L1, L2, L3",
+    [
+        (1, "full", 2, 2, 2),
+        (2, "lite", 3, 3, 3),
+        (2, "camp", 2, 2, 2),
+        (2, "full", 2, 1, 2),
+        (1, "lite", 0, 2, 2),
+    ],
 )
-from carnet.legacy.product1 import TensorProduct as TensorProduct1
-from carnet.legacy.product2 import TensorProduct as TensorProduct2
+def test_atom_tp(Nz, mode, L1, L2, L3):
+    a, b = pair("TensorProduct", F, L1, L2, L3, Nz=Nz, path_mode=mode)
+    x, X = random_ict((E, Nz, F), L1, seed=1)
+    y, Y = random_ict((E, Nz, F), L2, seed=2)
+    torch.testing.assert_close(b(x, y), to_compact(a(X, Y), max(b.L3)))
 
 
-def _make_feature(NT0, NT1, NT2, NT3, B, F):
-    """Return a (B, F, T) feature tensor built from natural tensors."""
-    return torch.cat(
-        [NT0.view(-1), NT1.view(-1), NT2.view(-1), NT3.view(-1)], dim=-1
-    ).repeat(B, F, 1)
+# with full paths, weight 2 of 1 (x) 1 has a single path and, for Nz = 1, no
+# kernel, beside the per-species kernels of the other output weights
+@pytest.mark.parametrize("Nz, L1, L2, L3", [(2, 2, 2, 2), (1, 1, 1, 2)])
+def test_atom_tp_species(Nz, L1, L2, L3):
+    types = torch.tensor([0, 2, 1, 1, 0])
+    a, b = pair(
+        "TensorProduct",
+        F,
+        L1,
+        L2,
+        L3,
+        Nz=Nz,
+        path_mode="full",
+        num_atom_types=3,
+        path_weight_mode="species_full",
+    )
+    x, X = random_ict((E, Nz, F), L1, seed=1)
+    y, Y = random_ict((E, Nz, F), L2, seed=2)
+    torch.testing.assert_close(b(x, y, types), to_compact(a(X, Y, types), max(b.L3)))
 
 
-def test_TensorProduct(NT0, NT1, NT2, NT3):
-    """Test standard TensorProduct."""
-    B, F, L = 3, 2, 3
-    NT0, NT1, NT2, NT3 = NT0.view(-1), NT1.view(-1), NT2.view(-1), NT3.view(-1)
-    base = torch.cat([NT0, NT1, NT2, NT3], dim=-1)
-
-    # 1. Nz = 1: compare with reference implementations
-    x_old = base.repeat(B, F, 1)  # (B, F, T)
-    x = x_old.unsqueeze(-3)  # (B, 1, F, T)
-
-    tp = TensorProduct(F, L, L, L, Nz=1)
-    tp1 = TensorProduct1(F, L, L, L, for_atomic_moment=False)
-    tp2 = TensorProduct2(F, L, L, L, for_atomic_moment=False)
-
-    # Synchronize kernel weights
-    for k, k1, k2 in zip(tp.kernels, tp1.kernels, tp2.kernels):
-        if k is not None:
-            k1.weight.data.copy_(k.weight.data)
-            k2.weight.data.copy_(k.weight.data)
-
-    z = tp(x, x)
-    z1 = tp1(x_old, x_old)
-    z2 = tp2(x_old, x_old)
-
-    assert torch.allclose(z.squeeze(-3), z1, atol=1e-6)
-    assert torch.allclose(z.squeeze(-3), z2, atol=1e-6)
-
-    # 2. Nz = 2: sector logic (d = e XOR f)
-    tp_nd2 = TensorProduct(F, L, L, L, Nz=2)
-    x_even = x
-    x_odd = x * 0.5
-    y_even = x
-    y_odd = x * 0.3
-
-    # --- Odd sector must be zero when x_odd=0 and y_odd=0 (0x0=0, 1x1=0) ---
-    x_noodd = torch.cat([x_even, torch.zeros_like(x_odd)], dim=-3)
-    y_noodd = torch.cat([y_even, torch.zeros_like(y_odd)], dim=-3)
-    z_z2 = tp_nd2(x_noodd, y_noodd)
-    assert torch.allclose(z_z2[:, 1], torch.zeros_like(z_z2[:, 1]), atol=1e-6)
-
-    # --- Even sector must be zero when x_even=0 and y_odd=0 (0x0=0, 1x1=0) ---
-    x_noeven = torch.cat([torch.zeros_like(x_even), x_odd], dim=-3)
-    z2_z2 = tp_nd2(x_noeven, y_noodd)
-    assert torch.allclose(z2_z2[:, 0], torch.zeros_like(z2_z2[:, 0]), atol=1e-6)
-
-    # --- Generic input shape and non-zero check ---
-    x_full = torch.cat([x_even, x_odd], dim=-3)
-    y_full = torch.cat([y_even, y_odd], dim=-3)
-    z_full = tp_nd2(x_full, y_full)
-    assert z_full.shape == (B, 2, F, (3 ** (L + 1) - 1) // 2)
-    assert z_full.abs().max() > 0
+@pytest.mark.parametrize("Nz", [1, 2])
+@pytest.mark.parametrize("path_weight_mode", ["species_none", "species_full"])
+def test_atom_tp_unbatched(Nz, path_weight_mode):
+    tp = compact.TensorProduct(
+        F, 2, 2, 2, Nz=Nz, num_atom_types=3, path_weight_mode=path_weight_mode
+    )
+    scramble(tp)
+    x, _ = random_ict((Nz, F), 2, seed=1)
+    y, _ = random_ict((Nz, F), 2, seed=2)
+    atom_type = torch.tensor(2)
+    out = tp(x, y, atom_type)
+    assert out.shape == (Nz, F, width(2))
+    torch.testing.assert_close(out[None], tp(x[None], y[None], atom_type[None]))
 
 
-def test_TensorProductWeighted1(NT0, NT1, NT2, NT3):
-    """Test radially-weighted TensorProductWeighted1."""
-    B, F, L = 3, 2, 3
-    NT0, NT1, NT2, NT3 = NT0.view(-1), NT1.view(-1), NT2.view(-1), NT3.view(-1)
-    base = torch.cat([NT0, NT1, NT2, NT3], dim=-1)
-
-    # 1. Nz = 1: compare with reference implementations
-    x_old = base.repeat(B, F, 1)  # (B, F, T)
-    x = x_old.unsqueeze(-3)  # (B, 1, F, T)
-    y = base.repeat(B, 1)  # (B, T)
-
-    tp = TensorProductWeighted1(F, L, L, L)
-    tp1 = TensorProduct1(F, L, L, L, for_atomic_moment=True)
-    tp2 = TensorProduct2(F, L, L, L, for_atomic_moment=True)
-
-    for k, k1, k2 in zip(tp.kernels, tp1.kernels, tp2.kernels):
-        if k is not None:
-            k1.weight.data.copy_(k.weight.data)
-            k2.weight.data.copy_(k.weight.data)
-
-    num_paths = sum(len(v) for v in tp.paths.values())
-    R = torch.randn(B, num_paths, F)
-
-    z = tp(x, y, R)
-    z1 = tp1(x_old, y, R=R)
-    z2 = tp2(x_old, y, R=R)
-
-    assert torch.allclose(z.squeeze(-3), z1, atol=1e-6)
-    assert torch.allclose(z.squeeze(-3), z2, atol=1e-6)
-
-    # 2. x with Nz=2, y dense (d = e XOR 0 = e)
-    x_even = x
-    x_odd = x * 0.5
-    x_full = torch.cat([x_even, x_odd], dim=-3)
-    z_full = tp(x_full, y, R)
-
-    assert z_full.shape == (B, 2, F, (3 ** (L + 1) - 1) // 2)
-    # Output sector 0 should be the product of x_even and y
-    assert torch.allclose(z_full[:, 0:1], z, atol=1e-6)
-    # Output sector 1 should be the product of x_odd and y
-    z_odd_expected = tp(x_odd, y, R)
-    assert torch.allclose(z_full[:, 1:2], z_odd_expected, atol=1e-6)
+# each wrapper and its sector convention, every path mode, y wider than x, and a
+# scalar x, whose output weight 0 has a single path and no learned kernel
+@pytest.mark.parametrize(
+    "name, Nz_in, mode, L1, L2",
+    [
+        ("TensorProductWeighted1", 1, "full", 2, 3),
+        ("TensorProductWeighted1", 2, "lite", 2, 2),
+        ("TensorProductWeighted1", 1, "camp", 0, 2),
+        ("TensorProductWeighted2", 2, "full", 2, 3),
+        ("TensorProductWeighted2", 2, "camp", 3, 3),
+        ("TensorProductWeighted3", 1, "lite", 2, 2),
+        ("TensorProductWeighted3", 1, "full", 0, 2),
+    ],
+)
+def test_edge_tp(name, Nz_in, mode, L1, L2):
+    a, b = pair(name, F, L1, L2, None, path_mode=mode)
+    x, X = random_ict((E, Nz_in, F), L1, seed=3)
+    n = torch.nn.functional.normalize(torch.randn(E, 3), dim=-1)
+    P = sum(len(p) for p in a.paths.values())
+    R = torch.randn(E, P, F)
+    L3 = max(a.L3)
+    torch.testing.assert_close(
+        b(x, Harmonics(L2)(n), R), to_compact(a(X, Polyadics(L2)(n), R), L3)
+    )
 
 
-def test_TensorProductWeighted2(NT0, NT1, NT2, NT3):
-    """Test radially-weighted TensorProductWeighted2."""
-    B, F, L = 3, 2, 3
-    NT0, NT1, NT2, NT3 = NT0.view(-1), NT1.view(-1), NT2.view(-1), NT3.view(-1)
-    base = torch.cat([NT0, NT1, NT2, NT3], dim=-1)
+@pytest.mark.parametrize("Nz", [1, 2])
+def test_tp_derivatives(Nz):
+    # first and second derivatives in every input, as force training needs
+    tp = compact.TensorProduct(2, 2, 2, 2, Nz=Nz, path_mode="full")
+    scramble(tp)
+    x, _ = random_ict((2, Nz, 2), 2, seed=4)
+    y, _ = random_ict((2, Nz, 2), 2, seed=5)
+    x.requires_grad_(True)
+    y.requires_grad_(True)
+    assert torch.autograd.gradcheck(tp, (x, y))
+    assert torch.autograd.gradgradcheck(tp, (x, y))
 
-    x_old = base.repeat(B, F, 1)
-    x_even = x_old.unsqueeze(-3)
-    x_odd = (x_old * 0.5).unsqueeze(-3)
 
-    y = base.repeat(B, 1)  # (B, T)
+@pytest.mark.parametrize("name", ["TensorProductWeighted1", "TensorProductWeighted2"])
+def test_edge_tp_derivatives(name):
+    tp = getattr(compact, name)(2, 2, 2, None, path_mode="full")
+    scramble(tp)
+    Nz = 1 if name.endswith("1") else 2
+    x, _ = random_ict((2, Nz, 2), 2, seed=6)
+    n = torch.nn.functional.normalize(torch.randn(2, 3), dim=-1)
+    R = torch.randn(2, sum(len(p) for p in tp.paths.values()), 2)
+    H = Harmonics(2)
 
-    tp_nd2 = TensorProductWeighted2(F, L, L, L)
-    num_paths = sum(len(v) for v in tp_nd2.paths.values())
-    R = torch.randn(B, num_paths, F)
+    def f(x, n, R):
+        return tp(x, H(n), R)
 
-    # --- Output shape and non-zero check for generic input ---
-    x_full = torch.cat([x_even, x_odd], dim=-3)
-    z_full = tp_nd2(x_full, y, R)
-    assert z_full.shape == (B, 2, F, (3 ** (L + 1) - 1) // 2)
-    assert z_full.abs().max() > 0
-
-    # --- Sector logic: when x_odd = 0 and y has only rank-even content (so
-    # only l2-even paths contribute), output sector d = e XOR 0 = e.
-    # With x_odd = 0, output sector 1 must be zero.
-    # Construct y with only rank-even slices nonzero (rank-0, 2 here).
-    rank_even_mask = torch.zeros(y.shape[-1], dtype=y.dtype)
-    t = 0
-    for l in range(L + 1):
-        if l % 2 == 0:
-            rank_even_mask[t : t + 3**l] = 1.0
-        t += 3**l
-    y_even_only = y * rank_even_mask
-    x_noodd = torch.cat([x_even, torch.zeros_like(x_odd)], dim=-3)
-    z = tp_nd2(x_noodd, y_even_only, R)
-    assert torch.allclose(z[:, 1], torch.zeros_like(z[:, 1]), atol=1e-6)
+    args = tuple(t.requires_grad_(True) for t in (x, n, R))
+    assert torch.autograd.gradcheck(f, args)
+    assert torch.autograd.gradgradcheck(f, args)

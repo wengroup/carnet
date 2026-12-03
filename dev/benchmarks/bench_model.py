@@ -48,11 +48,11 @@ Exit status
 
 Usage::
 
-    python dev/compact/bench.py --model compact --L 2 --layers 2 \
+    python dev/benchmarks/bench_model.py --model compact --L 2 --layers 2 \
         --system si:1000 --steps energy,forces,train --device cuda --compile \
         --out results.jsonl
 
-    python dev/compact/bench.py --check --L 2 --layers 2 --system si:8
+    python dev/benchmarks/bench_model.py --check --L 2 --layers 2 --system si:8
 
 ``--check`` compares the compact model with CarNet's full-array model on the
 workload, with shared parameters, and prints the largest relative differences

@@ -631,7 +631,10 @@ def _empty_cache(device: torch.device) -> None:
 if __name__ == "__main__":
     # Use the training configuration, including its execution preset.
     config_file = (
-        Path(__file__).parent.parent / "scripts" / "configs" / "config_ip_magnetic.yaml"
+        Path(__file__).resolve().parents[2]
+        / "scripts"
+        / "configs"
+        / "config_ip_magnetic.yaml"
     )
 
     config = read_config(config_file)

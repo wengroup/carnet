@@ -6,9 +6,11 @@ import torch
 from carnet.legacy.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
 from carnet.model.ip import InteratomicPotential
 from carnet.module.reciprocal import ReciprocalEdges
+from tests.helpers import periodic, scramble
 
-from .helpers import periodic, scramble
 from .test_magnetic import squared_radial_input
+
+pytestmark = pytest.mark.usefixtures("float64_default")
 
 
 @pytest.mark.parametrize(

@@ -3,8 +3,9 @@ import torch
 
 from carnet.legacy.layout import to_compact, to_full
 from carnet.module.tensor_norm import NORMALIZATIONS, LayerNorm
+from tests.helpers import random_ict, rotate, rotation, scramble
 
-from .helpers import random_ict, rotate, rotation, scramble
+pytestmark = pytest.mark.usefixtures("float64_default")
 
 
 def test_layer_norm_full():
