@@ -58,7 +58,7 @@ def load_model(
 
     Args:
         lit_model_cls: the Lightning model class, e.g. `InteratomicPotentialLitModule`
-        model_cls: the pure model class, e.g. `InteratomicPotential`
+        model_cls: constructor for the PyTorch model. Use `build_potential` for IP checkpoints
         checkpoint: path to the checkpoint
         map_location: device to load the model to
         overrides: additional hyperparameters to override these saved in the checkpoint.
@@ -109,12 +109,15 @@ def load_model(
             overrides["other_hparams"]["model"] = model_hparams
 
     # Create model
-    from carnet.model.ip import InteratomicPotential as CompactPotential
+    from carnet.model.ip import PotentialBase, build_potential
 
+    is_potential = model_cls is build_potential or (
+        isinstance(model_cls, type) and issubclass(model_cls, PotentialBase)
+    )
     if execution_preset:
         from carnet.training.presets import execution_settings
 
-        if not issubclass(model_cls, CompactPotential):
+        if not is_potential:
             raise ValueError("Execution presets require compact storage")
         _, settings = execution_settings(
             execution_preset, model_hparams.get("z2_sym_mode", "none")
@@ -122,7 +125,7 @@ def load_model(
         model_hparams = model_hparams | settings
     previous_dtype = torch.get_default_dtype()
     try:
-        if issubclass(model_cls, CompactPotential):
+        if is_potential:
             torch.set_default_dtype(
                 dtype or d["state_dict"]["model.backbone.atom_embedding.weight"].dtype
             )
@@ -226,12 +229,12 @@ def update_checkpoint(
 
 
 if __name__ == "__main__":
-    # from carnet.model.ip import InteratomicPotential
+    # from carnet.model.ip import build_potential
     # from carnet.training.pl_ip import InteratomicPotentialLitModule
     #
     # lit_model = load_model(
     #     InteratomicPotentialLitModule,
-    #     InteratomicPotential,
+    #     build_potential,
     #     "/Users/mjwen/Packages/carnet/scripts/last_epoch.ckpt",
     # )
     #

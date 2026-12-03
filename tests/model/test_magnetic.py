@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from carnet.legacy.layout import to_compact
-from carnet.model.ip import Backbone
+from carnet.model.backbone import BackboneCollinear, BackboneMagnetic
 from tests.helpers import cluster, periodic, rotation, scramble
 
 pytestmark = pytest.mark.usefixtures("float64_default")
@@ -64,7 +64,10 @@ def magnetic(mode, strategies=None, **kwargs):
             magnetic_basis_weight_mode="species_scale",
         )
         a = full.BackboneCollinear(**config(**kwargs), **extra)
-    b = Backbone(**config(**kwargs), z2_sym_mode=mode, **extra, **(strategies or {}))
+    backbone_cls = BackboneCollinear if mode == "collinear" else BackboneMagnetic
+    b = backbone_cls(
+        **config(**kwargs), z2_sym_mode=mode, **extra, **(strategies or {})
+    )
     scramble(a, scale=0.4)
     b.load_state_dict(a.state_dict(), strict=True)
     return a, b
@@ -252,7 +255,7 @@ ZERO_MASK = {
 )
 def test_second_derivatives_in_moments(polyadics, moments):
     # differentiating magnetic forces, against differences of the first derivative
-    model = Backbone(
+    model = BackboneMagnetic(
         **config(num_layers=2),
         z2_sym_mode="time_reversal",
         m_cut=torch.tensor(5.0),

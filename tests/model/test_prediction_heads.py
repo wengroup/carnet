@@ -4,7 +4,7 @@ import pytest
 import torch
 from torch_geometric.data import Data
 
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import Potential
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from tests.helpers import cluster
 from tests.model.test_ip import config, models
@@ -86,8 +86,8 @@ def test_mixed_heads(mode, use_zbl):
 
 
 def test_explicit_single_head_preserves_default_state():
-    model = InteratomicPotential(r_cut=4.0, **config(1))
-    explicit = InteratomicPotential(r_cut=4.0, **config(1, num_prediction_heads=1))
+    model = Potential(r_cut=4.0, **config(1))
+    explicit = Potential(r_cut=4.0, **config(1, num_prediction_heads=1))
     explicit.load_state_dict(model.state_dict(), strict=True)
     pos, idx = cluster(3)
     args = (pos[idx[1]] - pos[idx[0]], idx, torch.tensor([0, 1, 2]), torch.tensor([3]))

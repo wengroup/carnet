@@ -5,7 +5,7 @@ import torch
 from tests.helpers import cluster
 
 from carnet.ext.lammps.mliap import LAMMPS_MLIAP_CarNet
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import build_potential
 
 pytestmark = pytest.mark.usefixtures("float64_default")
 
@@ -32,7 +32,7 @@ class ImageExchange:
 
 @pytest.mark.parametrize("mode", ["none", "parity"])
 def test_local_energies_and_pair_gradients(mode):
-    model = InteratomicPotential(
+    model = build_potential(
         F=4,
         feature_max_L=2,
         polyadics_max_L=2,
@@ -67,7 +67,7 @@ def test_local_energies_and_pair_gradients(mode):
 def test_isolated_atom_keeps_its_energy():
     from types import SimpleNamespace
 
-    model = InteratomicPotential(
+    model = build_potential(
         F=4,
         feature_max_L=2,
         polyadics_max_L=2,

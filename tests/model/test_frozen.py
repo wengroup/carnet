@@ -5,7 +5,7 @@ import pytest
 import torch
 
 from carnet.model.frozen import _publish, export_frozen, load_frozen
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import build_potential
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from tests.integration.test_acceptance import _config
 
@@ -112,7 +112,7 @@ def test_frozen_dtype_contract(tmp_path):
 
 
 def _model(config):
-    model = InteratomicPotential(**config).float()
+    model = build_potential(**config).float()
     module = InteratomicPotentialLitModule(
         model,
         loss_hparams=dict(

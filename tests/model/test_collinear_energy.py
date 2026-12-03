@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from carnet.legacy.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import PotentialCollinear, PotentialMagnetic
 from carnet.module.reciprocal import ReciprocalEdges
 from tests.helpers import periodic, scramble
 
@@ -60,7 +60,8 @@ def test_magnetic_energy_and_force_loss(backend, case):
             squared_radial_input(full.backbone)
     else:
         full = InteratomicPotentialCollinear(**config)
-    compact = InteratomicPotential(
+    model_cls = PotentialMagnetic if vector else PotentialCollinear
+    compact = model_cls(
         **config,
         z2_sym_mode="time_reversal" if vector else "collinear",
         indexed_sender_moment=vector and gpu and not tiled,
@@ -155,7 +156,7 @@ def test_zero_moment_one_body_curvature(compact):
         atomic_energy_shift_basis_degree=1,
     )
     model = (
-        InteratomicPotential(**config, z2_sym_mode="collinear")
+        PotentialCollinear(**config, z2_sym_mode="collinear")
         if compact
         else InteratomicPotentialCollinear(**config)
     )
@@ -178,7 +179,7 @@ def test_zero_moment_one_body_curvature(compact):
 
 
 def test_vector_zero_moment_one_body_cusp():
-    model = InteratomicPotential(
+    model = PotentialMagnetic(
         F=2,
         feature_max_L=1,
         polyadics_max_L=1,

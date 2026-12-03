@@ -4,8 +4,8 @@ from natto import act, get_extraction_operators
 from natto.intrinsic_symmetry import impose_symmetry
 from natto.ops import selection
 
+from carnet.model.backbone import Backbone, BackboneCollinear, BackboneMagnetic
 from carnet.model.heads import AtomicTensor, TensorMap
-from carnet.model.ip import Backbone
 from tests.helpers import cluster, random_ict, rotate, rotation, scramble
 
 pytestmark = pytest.mark.usefixtures("float64_default")
@@ -110,7 +110,13 @@ def complete_head(mode, tm, seed=0, polar_only=False):
             magmom_scale=torch.tensor(1.5),
             magnetic_basis_weight_mode="species_scale",
         )
-    backbone = Backbone(
+    backbone_cls = {
+        "none": Backbone,
+        "parity": Backbone,
+        "collinear": BackboneCollinear,
+        "time_reversal": BackboneMagnetic,
+    }[mode]
+    backbone = backbone_cls(
         F=3,
         feature_max_L=max(L, 1),
         polyadics_max_L=max(L, 1),

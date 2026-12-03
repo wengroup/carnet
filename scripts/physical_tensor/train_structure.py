@@ -236,7 +236,7 @@ def main(config: dict):
     train_loader, val_loader, test_loader = get_dataloaders(**config["data"])
 
     # Get model
-    restore_checkpoint = config.pop("restore_checkpoint")
+    checkpoint_path = config.pop("checkpoint_path")
 
     # Update configs
     config = update_model_configs(config, train_loader.dataset)
@@ -244,7 +244,7 @@ def main(config: dict):
     config["git_commit"] = get_git_commit()
 
     # Create new model
-    if restore_checkpoint is None:
+    if checkpoint_path is None:
         model = get_model(
             config["model"],  # do not pop to pass to other_hparams to track with WandB
             loss_hparams=config.pop("loss"),
@@ -256,13 +256,13 @@ def main(config: dict):
         )
     # Load from checkpoint
     else:
-        print(f"Loading model from checkpoint: {restore_checkpoint}")
+        print(f"Loading model from checkpoint: {checkpoint_path}")
 
         # Pass model hyperparameters to override the ones saved in the checkpoint.
         # This becomes useful when continuing training from a checkpoint but hoping to
         # change some hyperparameters, e.g. using a different loss weight or ema ratio.
         #
-        # Note, given that `ckpt_path=restore_checkpoint` is passed to trainer.fit()
+        # Note, given that `ckpt_path=checkpoint_path` is passed to trainer.fit()
         # below, anything related to Lightning Trainer, such as lr_scheduler and
         # optimizer, if changed here, will not be effective, as they will be restored
         # from the checkpoint.
@@ -278,7 +278,7 @@ def main(config: dict):
         model = load_model(
             StructureTensorLitModule,
             StructureTensorModel,
-            restore_checkpoint,
+            checkpoint_path,
             overrides=overrides,
         )
 
@@ -323,7 +323,7 @@ def main(config: dict):
         model,
         train_dataloaders=train_loader,
         val_dataloaders=val_loader,
-        ckpt_path=restore_checkpoint,
+        ckpt_path=checkpoint_path,
     )
 
     # Save the last epoch model

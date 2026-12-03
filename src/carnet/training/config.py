@@ -47,13 +47,14 @@ def process_config_common(config: dict, base_config: dict | None = None) -> dict
     ``resolve_model_config`` with the training dataset to finalize the model section.
 
     Args:
-        config: The full config dict (mutated in place and returned).
+        config: Input configuration. Resolved data settings are returned in a new section.
         base_config: The base config to update, for example the config of a pretrained
             model. If ``None``, no base config is used.
 
     Returns:
         The updated config.
     """
+    config = config | {"data": config["data"].copy()}
     if base_config is None:
         config = _resolve_data_from_scratch(config)
     else:
@@ -104,7 +105,7 @@ def resolve_model_from_scratch_common(
 
     # atomic_energy_shift: a null config value leaves the model unshifted; otherwise fit
     # from the dataset ("auto") or read per-element constants from a file.
-    shift_setting = model_config.pop("atomic_energy_shift", None)
+    shift_setting = model_config.get("atomic_energy_shift", None)
     if shift_setting is None:
         shift = fitted_energies = None
     else:
@@ -135,7 +136,7 @@ def resolve_model_from_scratch_common(
 
     # atomic_energy_scale: a null config value leaves the model unscaled; otherwise a
     # number or "auto" (RMS force, or std of shift residuals when there are no forces).
-    scale = model_config.pop("atomic_energy_scale", None)
+    scale = model_config.get("atomic_energy_scale", None)
     if scale is not None:
         scale = _resolve_atomic_energy_scale(
             scale,
@@ -145,7 +146,7 @@ def resolve_model_from_scratch_common(
         )
 
     # num_average_neigh: defaults to "auto" (computed from the dataset).
-    num_average_neigh = model_config.pop("num_average_neigh", "auto")
+    num_average_neigh = model_config.get("num_average_neigh", "auto")
     if num_average_neigh == "auto":
         num_average_neigh = dataset.get_num_average_neigh()
 
@@ -207,7 +208,7 @@ def resolve_model_with_base_common(
     # the overridden species and merge them onto the checkpoint shift, warning on change.
     k = "atomic_energy_shift"
     base_shift = base_model_config[k]
-    shift = model_config.pop(k, None)
+    shift = model_config.get(k, None)
     fitted_energies = None
 
     if shift is None:
@@ -243,7 +244,7 @@ def resolve_model_with_base_common(
     # and warn on change.
     k = "atomic_energy_scale"
     base_scale = base_model_config[k]
-    scale = model_config.pop(k, None)
+    scale = model_config.get(k, None)
 
     if scale is None:
         final_scale = base_scale
@@ -262,7 +263,7 @@ def resolve_model_with_base_common(
     # from the dataset.
     k = "num_average_neigh"
     base_num_average_neigh = base_model_config[k]
-    num_average_neigh = model_config.pop(k, None)
+    num_average_neigh = model_config.get(k, None)
 
     if num_average_neigh is None:
         final_num_average_neigh = base_num_average_neigh
@@ -663,20 +664,20 @@ def _get_training_filenames(data_config: dict) -> list[str]:
 
 
 def _apply_resolved_values(config: dict, resolved_values: dict) -> dict:
-    """Write resolved values into the ``model`` config and log each one.
+    """Return a new model section with the resolved values and log each one.
 
     Args:
-        config: The full config; its ``model`` section is updated in place.
+        config: Input configuration containing the requested model options.
         resolved_values: Resolved ``{name: value}`` pairs, in logging order.
 
     Returns:
         The updated config.
     """
-    config["model"].update(resolved_values)
+    model = config["model"] | resolved_values
     for name, value in resolved_values.items():
         print(f"Updated model configs - `{name}`: {value}")
 
-    return config
+    return config | {"model": model}
 
 
 def _resolve_atomic_energy_shift(

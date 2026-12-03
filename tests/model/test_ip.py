@@ -10,7 +10,8 @@ import torch
 from natto.ops import ExactBuffers
 
 from carnet.legacy.layout import to_compact
-from carnet.model.ip import Backbone, InteratomicPotential
+from carnet.model.backbone import Backbone
+from carnet.model.ip import build_potential
 from tests.helpers import cluster, energy_forces_stress, periodic, rotation, scramble
 
 pytestmark = pytest.mark.usefixtures("float64_default")
@@ -45,7 +46,7 @@ def config(L=2, mode="none", **kwargs):
 
 def models(r_cut=4.0, **kwargs):
     a = full.InteratomicPotential(r_cut=r_cut, **kwargs)
-    b = InteratomicPotential(r_cut=r_cut, **kwargs)
+    b = build_potential(r_cut=r_cut, **kwargs)
     scramble(a)
     b.load_state_dict(a.state_dict(), strict=True)
     return a, b
@@ -102,8 +103,8 @@ def test_ip(mode, L):
 @pytest.mark.parametrize("mode", ["packed", "folded"])
 def test_path_weight_modes(mode):
     cfg = config()
-    original = InteratomicPotential(r_cut=4.0, **cfg)
-    candidate = InteratomicPotential(r_cut=4.0, path_weight_mode=mode, **cfg)
+    original = build_potential(r_cut=4.0, **cfg)
+    candidate = build_potential(r_cut=4.0, path_weight_mode=mode, **cfg)
     scramble(original)
     candidate.load_state_dict(original.state_dict())
     system = (*periodic(5), torch.tensor([0, 1, 2, 0, 1]))
@@ -232,10 +233,10 @@ def test_fp32(mode):
 def test_double_after_fp32_construction(mode):
     # coefficients are regenerated on the cast, so the output is that of a model
     # built in float64 and no coefficient keeps its float32 rounding
-    a = InteratomicPotential(r_cut=4.0, **config(2, mode))
+    a = build_potential(r_cut=4.0, **config(2, mode))
     scramble(a)
     torch.set_default_dtype(torch.float32)
-    b = InteratomicPotential(r_cut=4.0, **config(2, mode))
+    b = build_potential(r_cut=4.0, **config(2, mode))
     b = b.float().double()
     b.load_state_dict(a.state_dict(), strict=True)
     torch.set_default_dtype(torch.float64)
@@ -259,7 +260,7 @@ def test_double_after_fp32_construction(mode):
 def test_finite_differences(mode):
     # energy against finite differences to second order in positions: forces and
     # the force Jacobian a force loss differentiates through
-    model = InteratomicPotential(r_cut=4.0, **config(2, mode, F=2, num_layers=2))
+    model = build_potential(r_cut=4.0, **config(2, mode, F=2, num_layers=2))
     scramble(model)
     pos, idx = cluster(4, seed=9, box=2.5)
     types = torch.tensor([0, 1, 2, 0])
@@ -292,9 +293,9 @@ def test_strategies(mode, paths, edge, atom):
     kwargs = config(
         2, mode, tp_path_mode=paths, hyper_moment_weight_mode="species_full"
     )
-    a = InteratomicPotential(r_cut=4.0, **kwargs)
+    a = build_potential(r_cut=4.0, **kwargs)
     scramble(a)
-    b = InteratomicPotential(
+    b = build_potential(
         r_cut=4.0,
         edge_strategy=edge,
         atom_strategy=atom,

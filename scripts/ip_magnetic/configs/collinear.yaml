@@ -1,6 +1,6 @@
 seed_everything: 35
 default_dtype: float32
-restore_checkpoint: null # path to checkpoint to restore from; if `null`, train from scratch
+checkpoint_path: null # path to checkpoint to restore from; if `null`, train from scratch
 
 # Select the device and tensor-product backend for compact training.
 # Use torch for a CPU trial, or rtx5090-triton or rtx5090-tilelang for one GPU.

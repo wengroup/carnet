@@ -2,7 +2,7 @@ seed_everything: 35
 default_dtype: float32
 
 # Checkpoint for the pretrained interatomic potential.
-restore_checkpoint: ./last_epoch.ckpt # required pretrained checkpoint
+checkpoint_path: ./last_epoch.ckpt # required pretrained checkpoint
 
 data:
   # Dataset must include:

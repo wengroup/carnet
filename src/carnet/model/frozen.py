@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import Potential
 
 _FORMAT = "carnet.model.frozen.v2"
 _LEGACY_FORMAT = "carnet.model.frozen.v1"
@@ -46,7 +46,7 @@ def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
         atom_strategy="dense",
         radial_silu="torch",
     )
-    model = InteratomicPotential(**config).float()
+    model = Potential(**config).float()
     model.load_state_dict(state)
     backbone = model.backbone
     basis = copy.deepcopy(backbone.radial_module).double()
@@ -140,7 +140,7 @@ def load_frozen(path, *, device="cpu"):
     config = payload["config"].copy()
     if torch.device(device).type == "cuda":
         config.update(backend="triton", edge_strategy="fused", atom_strategy="fused")
-    model = InteratomicPotential(**config)
+    model = Potential(**config)
     for layer in model.backbone.layers:
         moment = layer.atomic_moment
         table = torch.empty(payload["intervals"], 4, moment.num_paths * moment.F)

@@ -2,13 +2,19 @@ from pathlib import Path
 
 from lightning import seed_everything
 
-from carnet.model.ip import InteratomicPotential
 from carnet.training.finetune import (
+    build_warm_started_ip,
     freeze_parameters,
-    load_warm_started_model,
-    prepare_finetune_config,
 )
-from carnet.training.run import get_dataloaders, read_ip_cli_config, run_phase
+from carnet.training.run import (
+    build_trainer,
+    evaluate_best_checkpoint,
+    get_dataloaders,
+    load_checkpoint_settings,
+    model_settings_from_data,
+    read_ip_cli_config,
+    resolve_finetune_settings,
+)
 from carnet.utils import timer
 
 
@@ -23,42 +29,36 @@ def main(config: dict):
     """
     seed_everything(config["seed_everything"])
 
-    checkpoint = config.pop("restore_checkpoint", None)
-    if checkpoint is None:
-        raise ValueError("`restore_checkpoint` must be provided for finetuning.")
-    resolver, config_ckpt, settings = prepare_finetune_config(config, checkpoint)
+    checkpoint_path = config.get("checkpoint_path")
+    if not checkpoint_path:
+        raise ValueError("`checkpoint_path` must be provided for finetuning.")
+    checkpoint_settings = load_checkpoint_settings(checkpoint_path)
+    training_settings, backend_options = resolve_finetune_settings(
+        config, checkpoint_settings
+    )
 
-    # Load data
     with timer("data loading"):
-        train_loader, val_loader, test_loader = get_dataloaders(**config["data"])
+        train_loader, val_loader, test_loader = get_dataloaders(
+            **training_settings["data"]
+        )
 
-    # Update model config
-    config = resolver.resolve_model_config(
-        config, train_loader.dataset, base_config=config_ckpt
+    model_settings = model_settings_from_data(
+        training_settings, train_loader.dataset, checkpoint_settings=checkpoint_settings
     )
-
-    config["model"].update(settings)
-
-    # Warm-start from the checkpoint, overriding all hyperparameters from the config
-    freeze_config = config.get("freeze")
-    model = load_warm_started_model(
-        checkpoint, config, InteratomicPotential, reset_ema=True
+    model = build_warm_started_ip(
+        checkpoint_path, training_settings, model_settings | backend_options
     )
+    freeze_parameters(model, training_settings.get("freeze"))
 
-    # Freeze the selected pretrained parameters (must come before `run_phase`, which
-    # builds the optimizer over the trainable parameters only)
-    freeze_parameters(model, freeze_config)
+    # Fine-tuning starts a new optimizer and scheduler from the warm-started weights.
+    trainer = build_trainer(training_settings["trainer"])
+    with timer("model training"):
+        trainer.fit(model, train_dataloaders=train_loader, val_dataloaders=val_loader)
 
-    # Train, then test/validate the best model. ckpt_path is None: finetuning starts a
-    # fresh phase rather than resuming the pretrained optimizer/scheduler state.
-    return run_phase(
-        model,
-        train_loader,
-        val_loader,
-        test_loader,
-        config["trainer"],
-        ckpt_path=None,
-    )
+    trainer.save_checkpoint("./last_epoch.ckpt")
+    evaluate_best_checkpoint(trainer, test_loader, val_loader)
+
+    return trainer
 
 
 if __name__ == "__main__":

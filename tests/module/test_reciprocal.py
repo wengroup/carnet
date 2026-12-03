@@ -5,7 +5,7 @@ from functools import partial
 import pytest
 import torch
 
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import build_potential
 from carnet.module.reciprocal import ReciprocalEdges
 from tests.helpers import energy_forces_stress, periodic
 from tests.model.test_ip import config
@@ -44,8 +44,8 @@ def test_reciprocal_periodic_energy_and_derivatives(backend, symmetry):
         path_weight_mode="original" if symmetry == "parity" else "folded",
     )
     torch.manual_seed(83)
-    model = InteratomicPotential(r_cut=4.0, **kwargs).to(device, dtype)
-    directed = InteratomicPotential(r_cut=4.0, radial_sharing="directed", **kwargs).to(
+    model = build_potential(r_cut=4.0, **kwargs).to(device, dtype)
+    directed = build_potential(r_cut=4.0, radial_sharing="directed", **kwargs).to(
         device, dtype
     )
     directed.load_state_dict(model.state_dict())
@@ -130,7 +130,7 @@ def test_batched_reciprocal_training(tmp_path, monkeypatch):
     batch = next(iter(paired))
     assert batch.reciprocal.reverse_edge.numel() == 2
     reference = next(iter(directed))
-    model = InteratomicPotential(**model_config)
+    model = build_potential(**model_config)
     module = InteratomicPotentialLitModule(
         model,
         loss_hparams=dict(

@@ -21,7 +21,7 @@ except ImportError:
             pass
 
 
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import PotentialBase
 
 
 class CarNetLammpsConfig:
@@ -75,13 +75,13 @@ class LAMMPS_MLIAP_CarNet(MLIAPUnified):
     """
 
     def __init__(
-        self, model: InteratomicPotential, dtype: str | None = None, device: str = "cpu"
+        self, model: PotentialBase, dtype: str | None = None, device: str = "cpu"
     ):
         """
         Initialize the CarNet ML-IAP interface.
 
         Args:
-            model: An instance of InteratomicPotential (prepared by load_model_for_lammps).
+            model: A nonmagnetic potential (prepared by load_model_for_lammps).
             device: Device to run the model on (e.g., 'cpu', 'cuda').
         """
         super().__init__()

@@ -140,7 +140,9 @@ reference, explicitly set `atom_strategy="dense"` as well as `edge_strategy="den
 For a fused GPU model, explicitly set both strategies and the backend:
 
 ```python
-model = InteratomicPotential(
+from carnet.model.ip import build_potential
+
+model = build_potential(
     **config,
     edge_strategy="fused",
     atom_strategy="fused",

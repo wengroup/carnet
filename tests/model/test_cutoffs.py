@@ -4,7 +4,7 @@ import pytest
 import torch
 
 from carnet.legacy.ip import InteratomicPotential as FullIP
-from carnet.model.ip import InteratomicPotential as CompactIP
+from carnet.model.ip import Potential as CompactIP
 from carnet.model.zbl import ZBLEnergy
 from tests.helpers import scramble
 

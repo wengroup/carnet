@@ -28,94 +28,42 @@ import re
 import torch
 from torch import nn
 
+from carnet.model.ip import build_potential
+
 from .pl_ip import InteratomicPotentialLitModule
 from .run import (
-    ip_config_resolver,
-    training_preset_settings,
+    lightning_settings,
 )
 from .utils import load_model
 
 
-def prepare_finetune_config(config: dict, checkpoint: str):
-    """Resolve graph and execution settings from the pretrained checkpoint.
-
-    Args:
-        config: Fine-tuning configuration, updated in place.
-        checkpoint: Pretrained compact checkpoint path.
-
-    Returns:
-        The physics resolver, pretrained configuration, and execution overrides.
-    """
-    torch.set_default_dtype(getattr(torch, config.get("default_dtype", "float32")))
-    config_ckpt = torch.load(checkpoint, map_location="cpu", weights_only=True)[
-        "hyper_parameters"
-    ]["other_hparams"]
-    if config_ckpt.get("model_storage") != "compact":
-        raise ValueError(
-            "Fine-tuning requires a compact interatomic-potential checkpoint"
-        )
-    saved_model = config_ckpt["model"]
-    mode = saved_model.get("z2_sym_mode", "none")
-    resolver = ip_config_resolver(mode)
-    settings = {}
-    if preset := config.get("execution_preset"):
-        settings = training_preset_settings(preset, mode, config["trainer"])
-    config["model_storage"] = "compact"
-    sharing = (config["model"] | settings).get(
-        "radial_sharing", saved_model.get("radial_sharing", "reciprocal")
-    )
-    config["data"].setdefault("reciprocal", None if sharing == "reciprocal" else False)
-    resolver.process_config(config, base_config=config_ckpt)
-
-    return resolver, config_ckpt, settings
-
-
-def load_warm_started_model(
-    checkpoint: str, config: dict, model_class, reset_ema: bool
+def build_warm_started_ip(
+    checkpoint_path: str, training_settings: dict, model_settings: dict
 ):
-    """Warm-start a model from a checkpoint with all hparams overridden by ``config``.
-
-    Used to start a fresh phase (fine-tuning) from a checkpoint: the model weights (EMA
-    params) are loaded from the checkpoint, while the loss/metrics/ema/optimizer/
-    lr_scheduler sections and the recorded config come from ``config``.
-
-    Setting ``freeze.element_bias`` to ``false`` additionally gives the readout
-    per-element energy biases when the pretrained model has none (see
-    :func:`add_element_bias`); ``null`` or ``true`` leave the architecture alone. The
-    parameters themselves are frozen separately, by :func:`freeze_parameters`.
+    """Start a new IP training phase from the checkpoint's EMA weights.
 
     Args:
-        checkpoint: Path to the checkpoint to warm-start from.
-        config: The resolved config whose sections override the checkpoint's hparams; the
-            hparam sections are popped from it (the remainder becomes ``other_hparams``).
-        model_class: The pure model class to construct (e.g.
-            ``InteratomicPotentialMagnetic``); must match the checkpoint's architecture.
-        reset_ema: Whether to reset the EMA step counter (see :func:`load_model`).
+        checkpoint_path: Path to the pretrained model.
+        training_settings: Resolved fine-tuning settings for the new optimizer, loss and EMA.
+        model_settings: Dataset-derived model overrides and execution options.
 
     Returns:
-        The loaded LightningModule, with per-element biases added if asked for.
+        A Lightning module with the requested prediction heads and a fresh EMA.
     """
-    freeze_element_bias = (config.get("freeze") or {}).get("element_bias")
-    num_prediction_heads = (config.get("model") or {}).pop("num_prediction_heads", None)
-    names = {
-        "loss": "loss_hparams",
-        "metrics": "metrics_hparams",
-        "ema": "ema_hparams",
-        "optimizer": "optimizer_hparams",
-        "lr_scheduler": "lr_scheduler_hparams",
-    }
-    overrides = {v: config.pop(k) for k, v in names.items()}
-    overrides["other_hparams"] = config
+    freeze_element_bias = (training_settings.get("freeze") or {}).get("element_bias")
+    model_options = model_settings.copy()
+    num_prediction_heads = model_options.pop("num_prediction_heads", None)
+    overrides = lightning_settings(training_settings, model_options)
 
     model = load_model(
         InteratomicPotentialLitModule,
-        model_class,
-        checkpoint,
+        build_potential,
+        checkpoint_path,
         map_location="cpu",
         overrides=overrides,
         params_load_mode="ema",
-        reset_ema=reset_ema,
-        dtype=getattr(torch, config.get("default_dtype", "float32")),
+        reset_ema=True,
+        dtype=getattr(torch, training_settings.get("default_dtype", "float32")),
     )
     if freeze_element_bias is False:
         add_element_bias(model)
@@ -191,7 +139,7 @@ def add_element_bias(model) -> bool:
 
     The new bias is zero-initialized, so the model predicts exactly what the pretrained
     model did until training updates it. It is therefore only worth adding when it will
-    train: :func:`load_warm_started_model` calls this only for
+    train: :func:`build_warm_started_ip` calls this only for
     ``freeze.element_bias: false``, since a frozen zero bias would contribute nothing.
 
     Args:
@@ -239,7 +187,7 @@ def freeze_parameters(model, freeze_config: dict | None) -> list[str]:
     - ``element_bias``: freeze each head's per-element bias independently of the
       other readout parameters. Ignored when the model has no such bias. Note ``false`` does more than
       leave it trainable: during fine-tuning it also creates the bias if the pretrained
-      model lacks one (see :func:`load_warm_started_model`), whereas ``null`` does not.
+      model lacks one (see :func:`build_warm_started_ip`), whereas ``null`` does not.
     - ``patterns``: extra regular expressions, matched with ``re.search`` against the
       parameter names, for anything the shorthands do not cover (e.g.
       ``backbone\\.layers\\.\\d+\\.atomic_moment\\..*radial_mlp`` for the radial MLPs

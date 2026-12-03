@@ -305,7 +305,7 @@ class DatasetIP(BaseDataset):
                 ``magnetic_forces`` vectors to produce scalars. Use this when the
                 data contains 3-vector magnetic moments for a collinear magnetic
                 system (where all moments are aligned along one axis) and you want
-                to train with :class:`~carnet.model.ip.InteratomicPotential`.
+                to train with :class:`~carnet.model.ip.PotentialCollinear`.
             species_map: Attach model-specific compact types after loading the graphs.
             reciprocal: True requires reciprocal maps and False disables them.
                 None builds maps for JSON and uses any maps saved in processed data.

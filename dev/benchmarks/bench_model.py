@@ -113,23 +113,28 @@ def model_config(L: int, layers: int, F: int = 128, z2_sym_mode: str = "none") -
     )
 
 
-def model_class(kind: str) -> type:
-    if kind == "compact":
-        from carnet.model.ip import InteratomicPotential
-    elif kind == "full":
-        from carnet.legacy.ip import InteratomicPotential
-    else:
-        raise ValueError(f"model must be 'compact' or 'full', got {kind!r}")
-    return InteratomicPotential
-
-
 def build_model(kind: str, config: dict) -> torch.nn.Module:
-    return model_class(kind)(**config)
+    if kind == "compact":
+        from carnet.model.ip import build_potential
+
+        return build_potential(**config)
+    if kind == "full":
+        from carnet.legacy.ip import InteratomicPotential
+
+        return InteratomicPotential(**config)
+
+    raise ValueError(f"model must be 'compact' or 'full', got {kind!r}")
 
 
 def resolved_config(kind: str, config: dict) -> dict:
     """The configuration with every default of the model filled in."""
-    parameters = inspect.signature(model_class(kind)).parameters.values()
+    if kind == "compact":
+        from carnet.model.ip import PotentialBase as constructor
+    elif kind == "full":
+        from carnet.legacy.ip import InteratomicPotential as constructor
+    else:
+        raise ValueError(f"model must be 'compact' or 'full', got {kind!r}")
+    parameters = inspect.signature(constructor).parameters.values()
     defaults = {
         p.name: p.default
         for p in parameters
@@ -542,7 +547,7 @@ def benchmark(args, emit) -> None:
             atoms=int(system["num_atoms"].sum()), edges=int(system["edge_idx"].shape[1])
         )
         if args.model == "compact":
-            from carnet.model.ip import default_path_weight_mode
+            from carnet.module.layer import default_path_weight_mode
 
             base["path_weight_mode"] = config[
                 "path_weight_mode"
@@ -716,7 +721,7 @@ def strategy_check(model, config: dict, system: dict) -> float | None:
         ReferenceOutOfMemory: If the dense reference runs out of memory; an out of
             memory of the candidate propagates as ``torch.OutOfMemoryError``.
     """
-    from carnet.model.ip import default_path_weight_mode
+    from carnet.module.layer import default_path_weight_mode
 
     if (
         config["edge_strategy"] == "dense"

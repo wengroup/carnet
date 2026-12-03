@@ -7,8 +7,8 @@ from carnet.model.readout import StructureScalar
 from carnet.training.finetune import (
     add_element_bias,
     add_prediction_heads,
+    build_warm_started_ip,
     freeze_parameters,
-    load_warm_started_model,
 )
 
 
@@ -134,7 +134,7 @@ def test_warm_start_does_not_add_element_bias_unless_explicitly_unfrozen(
         "lr_scheduler": {},
     }
 
-    loaded = load_warm_started_model("checkpoint.ckpt", config, nn.Module, True)
+    loaded = build_warm_started_ip("checkpoint.ckpt", config, {})
 
     assert loaded.model.readout.element_bias is None
     assert loaded.hparams["other_hparams"]["model"]["element_bias"] is False
@@ -154,7 +154,7 @@ def test_warm_start_adds_element_bias_when_explicitly_unfrozen(monkeypatch):
         "lr_scheduler": {},
     }
 
-    loaded = load_warm_started_model("checkpoint.ckpt", config, nn.Module, True)
+    loaded = build_warm_started_ip("checkpoint.ckpt", config, {})
 
     assert loaded.model.readout.element_bias is not None
     assert loaded.hparams["other_hparams"]["model"]["element_bias"] is True

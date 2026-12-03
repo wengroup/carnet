@@ -13,7 +13,7 @@ from carnet.model.force_stress import (
     compute_forces,
     compute_forces_stress_single_config,
 )
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import build_potential
 from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.utils import load_model
@@ -57,7 +57,7 @@ class CarnetCalculator(Calculator):
 
         lit_model = load_model(
             InteratomicPotentialLitModule,
-            InteratomicPotential,
+            build_potential,
             model_path,
             map_location=device,
             execution_preset=execution_preset,

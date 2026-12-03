@@ -2,6 +2,7 @@
 
 import argparse
 import os
+from copy import deepcopy
 from pathlib import Path
 from pprint import pprint
 
@@ -18,7 +19,7 @@ from carnet.data.sampler import (
     ReplaySampler,
 )
 from carnet.data.species import SpeciesMap
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import build_potential
 from carnet.utils import timer
 
 from . import config_ip, config_ip_collinear, config_ip_magnetic
@@ -48,68 +49,134 @@ def read_ip_cli_config(default_config: Path, description: str) -> dict:
     return config
 
 
-def prepare_ip_run(config: dict):
-    """Resolve IP symmetry and execution settings before building graphs.
+_TRAINING_SECTIONS = ("loss", "metrics", "ema", "optimizer", "lr_scheduler")
+
+
+def load_checkpoint_settings(checkpoint_path: str) -> dict:
+    """Read the saved Lightning configuration on CPU.
 
     Args:
-        config: Training configuration, updated in place.
+        checkpoint_path: Path to a training checkpoint.
 
     Returns:
-        The symmetry-specific resolver and the saved Lightning hyperparameters
-        when resuming, or None for a fresh model.
-
-    Raises:
-        ValueError: If the requested symmetry differs from the checkpoint.
+        Saved settings in the same section layout as a training YAML.
     """
-    mode = config["model"].get("z2_sym_mode", "none")
-    preset = config.get("execution_preset")
-    saved = None
-    if checkpoint := config.get("restore_checkpoint"):
-        saved = torch.load(checkpoint, map_location="cpu", weights_only=True)[
-            "hyper_parameters"
-        ]
-        previous = saved["other_hparams"]
-        saved_mode = previous["model"].get("z2_sym_mode", "none")
+    saved = torch.load(checkpoint_path, map_location="cpu", weights_only=True)[
+        "hyper_parameters"
+    ]
+
+    return saved["other_hparams"] | {
+        key: saved[f"{key}_hparams"] for key in _TRAINING_SECTIONS
+    }
+
+
+def resolve_training_settings(
+    config: dict, *, checkpoint_settings: dict | None = None
+) -> dict:
+    """Resolve graph, trainer and execution settings before loading the data.
+
+    Args:
+        config: User-supplied training YAML. Resolution works on a private copy.
+        checkpoint_settings: Saved run settings when continuing an existing training run.
+
+    Returns:
+        Run settings with the species mapping, cutoff and requested backend resolved.
+        On resume the model and training sections come from the saved run.
+    """
+    training_settings = deepcopy(config)
+    mode = training_settings["model"].get("z2_sym_mode", "none")
+    preset = training_settings.get("execution_preset")
+    if checkpoint_settings is not None:
+        training_settings.update(
+            {key: deepcopy(checkpoint_settings[key]) for key in _TRAINING_SECTIONS}
+        )
+        saved_mode = checkpoint_settings["model"].get("z2_sym_mode", "none")
         if mode != saved_mode:
             raise ValueError(
                 f"Requested z2_sym_mode {mode!r}, checkpoint uses {saved_mode!r}"
             )
-        config["model"] = previous["model"].copy()
+        training_settings["model"] = deepcopy(checkpoint_settings["model"])
         # Resume graphs must use the checkpoint's compact rows and neighbor cutoff.
         for key, value in (
-            ("atomic_number", config["model"]["atomic_numbers"]),
-            ("r_cut", config["model"]["r_cut"]),
+            ("atomic_number", training_settings["model"]["atomic_numbers"]),
+            ("r_cut", training_settings["model"]["r_cut"]),
         ):
-            requested = config["data"].get(key)
+            requested = training_settings["data"].get(key)
             if key == "atomic_number" and requested is not None:
                 requested = sorted(requested)
             if requested is not None and requested != value:
                 raise ValueError(
                     f"Cannot resume with data.{key}={requested}; checkpoint uses {value}."
                 )
-            config["data"][key] = value
+            training_settings["data"][key] = value
         if not preset:
             # Keep the resolved settings even if the bundled preset has changed.
-            config["execution_preset"] = previous.get("execution_preset")
+            training_settings["execution_preset"] = checkpoint_settings.get(
+                "execution_preset"
+            )
             for key in ("accelerator", "devices"):
-                if key in previous["trainer"]:
-                    config["trainer"][key] = previous["trainer"][key]
+                if key in checkpoint_settings["trainer"]:
+                    training_settings["trainer"][key] = checkpoint_settings["trainer"][
+                        key
+                    ]
 
     if preset:
-        config["model"].update(
-            training_preset_settings(preset, mode, config["trainer"])
+        training_settings["model"].update(
+            _apply_training_preset(preset, mode, training_settings["trainer"])
         )
-    torch.set_default_dtype(getattr(torch, config.get("default_dtype", "float32")))
-    config["model_storage"] = "compact"
-    sharing = config["model"].get("radial_sharing", "reciprocal")
-    config["data"].setdefault("reciprocal", None if sharing == "reciprocal" else False)
-    resolver = ip_config_resolver(mode)
-    resolver.process_config(config)
+    torch.set_default_dtype(
+        getattr(torch, training_settings.get("default_dtype", "float32"))
+    )
+    training_settings["model_storage"] = "compact"
+    sharing = training_settings["model"].get("radial_sharing", "reciprocal")
+    training_settings["data"].setdefault(
+        "reciprocal", None if sharing == "reciprocal" else False
+    )
 
-    return resolver, saved
+    return _config_for_mode(mode).process_config(training_settings)
 
 
-def training_preset_settings(preset: str, mode: str, trainer: dict) -> dict:
+def resolve_finetune_settings(
+    config: dict, checkpoint_settings: dict
+) -> tuple[dict, dict]:
+    """Prepare fine-tuning data and trainer settings on a private copy of the YAML.
+
+    Args:
+        config: User-supplied fine-tuning settings.
+        checkpoint_settings: Run settings recorded with the pretrained weights.
+
+    Returns:
+        Resolved training settings and the backend options to apply to the resolved model.
+    """
+    training_settings = deepcopy(config)
+    torch.set_default_dtype(
+        getattr(torch, training_settings.get("default_dtype", "float32"))
+    )
+    if checkpoint_settings.get("model_storage") != "compact":
+        raise ValueError(
+            "Fine-tuning requires a compact interatomic-potential checkpoint"
+        )
+    saved_model = checkpoint_settings["model"]
+    mode = saved_model.get("z2_sym_mode", "none")
+    backend_options = {}
+    if preset := training_settings.get("execution_preset"):
+        backend_options = _apply_training_preset(
+            preset, mode, training_settings["trainer"]
+        )
+    training_settings["model_storage"] = "compact"
+    sharing = (training_settings["model"] | backend_options).get(
+        "radial_sharing", saved_model.get("radial_sharing", "reciprocal")
+    )
+    training_settings["data"].setdefault(
+        "reciprocal", None if sharing == "reciprocal" else False
+    )
+
+    return _config_for_mode(mode).process_config(
+        training_settings, base_config=checkpoint_settings
+    ), backend_options
+
+
+def _apply_training_preset(preset: str, mode: str, trainer: dict) -> dict:
     """Apply a preset's device to the trainer and return its model settings.
 
     Args:
@@ -126,7 +193,7 @@ def training_preset_settings(preset: str, mode: str, trainer: dict) -> dict:
     return settings
 
 
-def ip_config_resolver(mode: str):
+def _config_for_mode(mode: str):
     """Select the dataset and model configuration rules for an IP symmetry mode.
 
     Args:
@@ -145,32 +212,6 @@ def ip_config_resolver(mode: str):
     if mode == "time_reversal":
         return config_ip_magnetic
     raise ValueError(f"Unknown interatomic-potential symmetry mode {mode!r}")
-
-
-def build_ip(config, dataset, resolver, saved):
-    """Build the IP training module from the dataset or checkpoint settings.
-
-    Args:
-        config: Configuration prepared by prepare_ip_run.
-        dataset: Training dataset for resolving fresh model parameters.
-        resolver: Configuration module for the selected symmetry.
-        saved: Checkpoint hyperparameters, or None for a fresh model.
-
-    Returns:
-        The Lightning module. Trainer.fit restores training state on resume.
-    """
-    if saved is None:
-        resolver.resolve_model_config(config, dataset)
-        kwargs = {
-            key + "_hparams": config.pop(key)
-            for key in ("loss", "metrics", "ema", "optimizer", "lr_scheduler")
-        }
-    else:
-        kwargs = {key: value for key, value in saved.items() if key != "other_hparams"}
-
-    return get_model(
-        InteratomicPotential, config["model"], other_hparams=config, **kwargs
-    )
 
 
 def get_dataset(
@@ -403,97 +444,97 @@ def _with_prediction_head(dataset, prediction_head: int | None):
     return PredictionHeadDataset(dataset, prediction_head)
 
 
-def get_model(
-    model_class,
-    model_hparams: dict,
-    loss_hparams=None,
-    metrics_hparams=None,
-    ema_hparams=None,
-    optimizer_hparams=None,
-    lr_scheduler_hparams=None,
-    other_hparams: dict = None,
-):
-    m = model_class(**model_hparams)
-
-    # TODO, enable jit
-    # m = torch.jit.script(m)
-
-    # torch.compile cannot work up to pytorch v2.4.0, because we need double gradients
-    # to compute forces. Below is the error:
-    # torch.compile with autograd does not support double backwards
-    # Check the issue: https://github.com/pytorch/pytorch/issues/91469
-    #
-    # m = torch.compile(m)
-    # TODO, It should work for tensor predictions
-
-    model = InteratomicPotentialLitModule(
-        m,
-        loss_hparams=loss_hparams,
-        metrics_hparams=metrics_hparams,
-        ema_hparams=ema_hparams,
-        optimizer_hparams=optimizer_hparams,
-        lr_scheduler_hparams=lr_scheduler_hparams,
-        other_hparams=other_hparams,
-    )
-
-    return model
-
-
-def run_phase(
-    model,
-    train_loader,
-    val_loader,
-    test_loader,
-    trainer_config: dict,
-    ckpt_path: str | None = None,
-) -> Trainer:
-    """Run one training phase: build a Trainer, fit, then test/validate the best model.
+def model_settings_from_data(
+    training_settings: dict,
+    dataset: DatasetIP,
+    *,
+    checkpoint_settings: dict | None = None,
+) -> dict:
+    """Resolve the model constructor settings using the training dataset.
 
     Args:
-        model: The LightningModule to train.
-        train_loader: Training dataloader.
-        val_loader: Validation dataloader.
-        test_loader: Test dataloader.
-        trainer_config: The ``trainer`` config section. ``callbacks`` and ``logger`` are
-            popped and instantiated; the rest is passed to ``Trainer``. Mutated in place.
-        ckpt_path: Passed to ``trainer.fit`` to optionally resume optimizer/scheduler
-            state. Use ``None`` to start a fresh phase (e.g. fine-tuning).
+        training_settings: Prepared run with the requested model options.
+        dataset: Training structures used for shifts, scales and neighbor statistics.
+        checkpoint_settings: Saved run providing defaults for fine-tuning.
 
     Returns:
-        The fitted ``Trainer`` (e.g. for reading ``trainer.checkpoint_callback``).
+        Resolved model options. The input settings are preserved.
     """
-    try:
-        callbacks = instantiate_class(trainer_config.pop("callbacks"))
-    except KeyError:
-        callbacks = None
+    mode = (
+        checkpoint_settings if checkpoint_settings is not None else training_settings
+    )["model"].get("z2_sym_mode", "none")
+    resolved = _config_for_mode(mode).resolve_model_config(
+        training_settings, dataset, base_config=checkpoint_settings
+    )
 
-    try:
-        logger = instantiate_class(trainer_config.pop("logger"))
+    return resolved["model"]
 
-        ## For DEBUG only, should be commented out
-        ## log gradients, parameter histogram and model topology
-        ## For test run with small max_epoch, you might need to set `log_freq` to a
-        ## smaller value (default is 100) so that this is executed at least once.
-        # logger.watch(model, log="all", log_graph=False, log_freq=1)
-    except KeyError:
-        logger = None
 
-    trainer = Trainer(callbacks=callbacks, logger=logger, **trainer_config)
+def lightning_settings(training_settings: dict, model_settings: dict) -> dict:
+    """Translate named run sections into the Lightning checkpoint layout.
 
-    # Train model
-    with timer("model training"):
-        trainer.fit(
-            model,
-            train_dataloaders=train_loader,
-            val_dataloaders=val_loader,
-            ckpt_path=ckpt_path,
-        )
+    Args:
+        training_settings: Resolved run with loss, metrics, EMA, optimizer and scheduler sections.
+        model_settings: Model constructor settings to record in the checkpoint.
 
-    # Save the last epoch model
-    # The behavior of `save_last` in ModelCheckpoint callback is buggy; save manually
-    trainer.save_checkpoint("./last_epoch.ckpt")
+    Returns:
+        Keyword arguments for the IP Lightning module or a warm-start override.
+    """
+    metadata = {
+        key: value
+        for key, value in training_settings.items()
+        if key not in _TRAINING_SECTIONS
+    }
+    metadata["model"] = model_settings
 
-    # Test results on the best model determined by the validation set
+    return {"other_hparams": metadata} | {
+        f"{key}_hparams": training_settings[key] for key in _TRAINING_SECTIONS
+    }
+
+
+def build_ip(training_settings: dict, model_settings: dict):
+    """Build a potential using the selected model and training settings.
+
+    Args:
+        training_settings: Resolved settings for the training run.
+        model_settings: Model constructor arguments fitted or restored for this run.
+
+    Returns:
+        The IP Lightning module.
+    """
+    potential = build_potential(**model_settings)
+
+    return InteratomicPotentialLitModule(
+        potential, **lightning_settings(training_settings, model_settings)
+    )
+
+
+def build_trainer(trainer_config: dict) -> Trainer:
+    """Build a Lightning trainer with its configured callbacks and logger.
+
+    Args:
+        trainer_config: Options from the trainer section of the physics YAML.
+
+    Returns:
+        The trainer for fitting and checkpoint evaluation.
+    """
+    options = trainer_config.copy()
+    callbacks = (
+        instantiate_class(options.pop("callbacks")) if "callbacks" in options else None
+    )
+    logger = instantiate_class(options.pop("logger")) if "logger" in options else None
+
+    return Trainer(callbacks=callbacks, logger=logger, **options)
+
+
+def evaluate_best_checkpoint(trainer: Trainer, test_loader, val_loader):
+    """Report test and validation results for the best checkpoint.
+
+    Args:
+        trainer: Fitted trainer with a checkpoint callback.
+        test_loader: Test dataloader.
+        val_loader: Validation dataloader.
+    """
     with timer("testing the best model"):
         out = trainer.test(ckpt_path="best", dataloaders=test_loader)
     print("Best model test results:", out)
@@ -503,5 +544,3 @@ def run_phase(
     with timer("validating the best model"):
         out = trainer.validate(ckpt_path="best", dataloaders=val_loader)
     print("Best model val results:", out)
-
-    return trainer

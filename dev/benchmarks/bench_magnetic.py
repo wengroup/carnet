@@ -11,7 +11,7 @@ from ase.neighborlist import neighbor_list
 from bench_model import time_step
 
 from carnet.legacy.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import build_potential
 
 
 def main():
@@ -63,7 +63,7 @@ def main():
                 evaluate = basis.forward
                 basis.forward = lambda r, idx=None: evaluate(r.square(), idx)
         else:
-            model = InteratomicPotential(
+            model = build_potential(
                 **config,
                 z2_sym_mode=args.mode,
                 backend=backend,

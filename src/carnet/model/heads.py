@@ -150,7 +150,7 @@ class AtomicTensor(nn.Module):
         num_layers: Number of feature tensors passed in.
         in_features: Channels F.
         output_signature: ``{l: n_l}``.
-        z2_sym_mode: The mode of the backbone, as in :class:`carnet.model.ip.Backbone`.
+        z2_sym_mode: The mode of the backbone, as in :class:`carnet.model.backbone.BackboneBase`.
         inversion: Character of the target under inversion, ``even`` or ``odd``.
         time_reversal: Character of the target under time reversal, ``even`` or
             ``odd``.
@@ -158,7 +158,7 @@ class AtomicTensor(nn.Module):
             of weight l has inversion character (-1)^l, or (-1)^(l + t) in sector t
             of the ``time_reversal`` mode, whose moment harmonics are labeled polar.
         layer_max_L: Maximum weight of the features of each layer, as in
-            :attr:`carnet.model.ip.Backbone.layer_max_L`. By default every layer
+            :attr:`carnet.model.backbone.BackboneBase.layer_max_L`. By default every layer
             holds every output weight.
         hidden_features: Hidden layers of the MLP of even scalars, as in
             :class:`carnet.model.readout.AtomicTensor`.

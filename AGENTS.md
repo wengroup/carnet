@@ -60,7 +60,7 @@ At `L = 2`, the scalar, vector, and rank-2 blocks occupy `0:1`, `1:4`, and `4:9`
 
 ### Z2 symmetry modes
 
-All four modes use `carnet.model.ip.InteratomicPotential`, `Backbone`, and `Layer`. The model configuration selects the mode with `z2_sym_mode`. The table gives the sector count before optional final-layer pruning.
+`carnet.model.ip.build_potential` selects a concrete model using `z2_sym_mode`. Both nonmagnetic modes use `Potential`, `Backbone`, and `Layer`. The vector-magnetic classes have the suffix `Magnetic`, and the signed-scalar classes have the suffix `Collinear`. The table gives the sector count before optional final-layer pruning.
 
 | `z2_sym_mode` | Sectors | Physical input and symmetry |
 |---|---|---|
@@ -71,13 +71,13 @@ All four modes use `carnet.model.ip.InteratomicPotential`, `Backbone`, and `Laye
 
 ### Model building blocks
 
-- `src/carnet/model/ip.py` defines the shared backbone and interaction layer. Each layer uses an atomic moment for neighbor messages and a hypermoment for correlations between features on the same atom. The magnetic message implementations live in `src/carnet/module/magnetic.py`.
+- `src/carnet/model/backbone.py` holds the three backbones and their common spatial geometry and layer loop. `src/carnet/module/layer.py` holds the interaction layers. Each layer uses an atomic moment for neighbor messages and a hypermoment for correlations between features on the same atom. The magnetic message implementations live in `src/carnet/module/magnetic.py`.
 - `src/carnet/module/harmonics.py` computes compact edge harmonics. `src/carnet/module/product.py` implements compact tensor products. The full-storage reference contractions and their coefficient tables live in `src/carnet/legacy/core/`.
 - `src/carnet/module/linear.py` supplies rank-aware channel maps, including shared and species-conditioned weights. Radial basis functions live in `src/carnet/module/radial.py`.
 
 ### Model entry points
 
-- `carnet.model.ip.InteratomicPotential` combines scalar backbone features with a `StructureScalar` energy readout and optional ZBL repulsion.
+- `Potential`, `PotentialMagnetic`, and `PotentialCollinear` each expose their own forward path. Their shared `PotentialBase` combines local scalar readout energies with optional ZBL repulsion across the full domain.
 - `AtomicTensorModel` and `StructureTensorModel` in `carnet.model.tensor_model` use the compact backbone for atomic and structure-level tensor predictions.
 
 ### Data pipeline (`src/carnet/data/`)
@@ -94,8 +94,8 @@ All four IP modes use `InteratomicPotentialLitModule` in `pl_ip.py` for Lightnin
 
 ### External interfaces (`src/carnet/ext/`)
 
-- **ASE calculator** (`ext/ase/calculator.py`): wraps `InteratomicPotential` as an ASE `Calculator` for MD/relaxation.
-- **LAMMPS MLIAP** (`ext/lammps/mliap.py`): exports the model for use with LAMMPS via the ML-IAP package. Ghost-atom handling is done inside each `Layer.forward` via `handle_lammps` / `truncate_ghosts`.
+- **ASE calculator** (`ext/ase/calculator.py`): wraps the nonmagnetic `Potential` as an ASE `Calculator` for MD/relaxation.
+- **LAMMPS MLIAP** (`ext/lammps/mliap.py`): exports the model for use with LAMMPS via the ML-IAP package. The shared backbone loop exchanges ghost features and keeps local outputs after each layer.
 
 ### Legacy (`src/carnet/legacy/`)
 

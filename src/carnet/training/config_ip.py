@@ -22,7 +22,7 @@ def resolve_model_config(
     (``base_config=None``), or reconciled against the checkpoint when fine-tuning.
 
     Args:
-        config: The full config dict; its ``model`` section is finalized in place.
+        config: Input configuration with the requested model options.
         dataset: The training dataset, used to derive dataset-dependent model values.
         base_config: The base config to update, for example the config of a pretrained
             model. If ``None``, no base config is used.

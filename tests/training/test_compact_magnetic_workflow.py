@@ -14,7 +14,12 @@ from scripts.ip_magnetic import finetune as finetune_magnetic
 from scripts.ip_magnetic import train as train_magnetic
 
 from carnet.ext.ase.calculator import CarnetCalculator
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import (
+    Potential,
+    PotentialCollinear,
+    PotentialMagnetic,
+    build_potential,
+)
 from carnet.training.config import read_config
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.predict import predict
@@ -126,6 +131,7 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         warm_start = copy.deepcopy(config)
         train_script = train_magnetic if magnetic_mode else train_ip
         trainer = train_script.main(config)
+        assert config == warm_start
         step = next(cb for cb in trainer.callbacks if isinstance(cb, CheckStep))
         checkpoint = tmp_path / "last_epoch.ckpt"
         if backend == "torch":
@@ -133,7 +139,7 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
             workdir.mkdir()
             with monkeypatch.context() as scoped:
                 scoped.chdir(workdir)
-                warm_start["restore_checkpoint"] = str(checkpoint)
+                warm_start["checkpoint_path"] = str(checkpoint)
                 warm_start["model"] = {}
                 warm_start["data"].pop("atomic_number", None)
                 if mode == "none":
@@ -144,10 +150,12 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
                     warm_start["execution_preset"] = "rtx5090-triton"
                     target_backend = "triton"
                 finetune_script = finetune_magnetic if magnetic_mode else finetune_ip
+                requested = copy.deepcopy(warm_start)
                 tuned = finetune_script.main(warm_start)
+                assert warm_start == requested
                 reloaded = load_model(
                     InteratomicPotentialLitModule,
-                    InteratomicPotential,
+                    build_potential,
                     workdir / "last_epoch.ckpt",
                     map_location="cpu",
                 )
@@ -172,11 +180,19 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
                             assert head.element_bias is not None
             assert tuned.global_step == 1
             assert tuned.lightning_module.model.backbone.z2_sym_mode == mode
-            assert isinstance(tuned.lightning_module.model, InteratomicPotential)
+            assert (
+                type(tuned.lightning_module.model)
+                is {
+                    "none": Potential,
+                    "parity": Potential,
+                    "collinear": PotentialCollinear,
+                    "time_reversal": PotentialMagnetic,
+                }[mode]
+            )
         restored = (
             load_model(
                 InteratomicPotentialLitModule,
-                InteratomicPotential,
+                build_potential,
                 checkpoint,
                 map_location=device,
             )

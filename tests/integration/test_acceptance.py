@@ -24,7 +24,7 @@ from carnet.ext.ase.calculator import CarnetCalculator
 from carnet.legacy.ip import InteratomicPotential as FullIP
 from carnet.model.force_stress import apply_strain, compute_forces_stress
 from carnet.model.frozen import export_frozen, load_frozen
-from carnet.model.ip import InteratomicPotential as CompactIP
+from carnet.model.ip import build_potential
 from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.utils import load_model
@@ -56,8 +56,10 @@ def test_gpu_acceptance(backend, layers, strategy, mode, record_property):
         iter(DataLoader([_data(repeat=3, displacement=0.2)], batch_size=1))
     ).cuda()
     full = FullIP(**config).cuda()
-    dense = CompactIP(**config, edge_strategy="dense", atom_strategy="dense").cuda()
-    fused = CompactIP(
+    dense = build_potential(
+        **config, edge_strategy="dense", atom_strategy="dense"
+    ).cuda()
+    fused = build_potential(
         **config, edge_strategy=strategy, atom_strategy="fused", backend=backend
     ).cuda()
     for model in (dense, fused):
@@ -72,7 +74,9 @@ def test_gpu_acceptance(backend, layers, strategy, mode, record_property):
         if isinstance(value, torch.Tensor) and value.is_floating_point():
             oracle_data[key] = value.double()
     oracle = _outputs(oracle_model, oracle_data)
-    dense64 = CompactIP(**config, edge_strategy="dense", atom_strategy="dense").cuda()
+    dense64 = build_potential(
+        **config, edge_strategy="dense", atom_strategy="dense"
+    ).cuda()
     torch.set_default_dtype(torch.float32)
     dense64.load_state_dict(full.state_dict(), strict=True)
     exact = _outputs(dense64, oracle_data)
@@ -128,7 +132,7 @@ def test_training_checkpoint_ase(tmp_path, backend, strategy):
     config = _config()
     if backend != "dense":
         config.update(edge_strategy=strategy, atom_strategy="fused", backend=backend)
-    model = CompactIP(**config)
+    model = build_potential(**config)
     initial = {
         name: parameter.detach().clone() for name, parameter in model.named_parameters()
     }
@@ -170,7 +174,7 @@ def test_training_checkpoint_ase(tmp_path, backend, strategy):
     checkpoint = tmp_path / "compact.ckpt"
     trainer.save_checkpoint(checkpoint)
     restored = load_model(
-        InteratomicPotentialLitModule, CompactIP, checkpoint, map_location=device
+        InteratomicPotentialLitModule, build_potential, checkpoint, map_location=device
     )
     restored.eval()
     batch = next(iter(loader)).to(device)

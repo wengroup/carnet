@@ -202,7 +202,7 @@ def main(config: dict):
     train_loader, val_loader, test_loader = get_dataloaders(**config["data"])
 
     # Get model
-    restore_checkpoint = config.pop("restore_checkpoint")
+    checkpoint_path = config.pop("checkpoint_path")
 
     # Update configs
     config = update_model_configs(config, train_loader.dataset)
@@ -210,12 +210,12 @@ def main(config: dict):
     config["git_commit"] = get_git_commit()
 
     # Create new model
-    if restore_checkpoint is None:
+    if checkpoint_path is None:
         model = StructureTensorModel(**config["model"])
 
     # Load from checkpoint
     else:
-        print(f"Loading model from checkpoint: {restore_checkpoint}")
+        print(f"Loading model from checkpoint: {checkpoint_path}")
         raise NotImplementedError
 
     trainer = TensorPyTorchTrainer(

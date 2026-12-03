@@ -47,7 +47,7 @@ class InteratomicPotentialLitModule(LightningModule):
     ):
         """
         Args:
-            model: PyTorch model (InteratomicPotential or InteratomicPotentialMagnetic).
+            model: PyTorch model from the compact potential family.
             other_hparams: Run configuration saved with the checkpoint. The data section
                 supplies the supported species and graph cutoff for ZBL validation.
         """

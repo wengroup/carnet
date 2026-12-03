@@ -2,7 +2,7 @@
 
 from torch import Tensor, nn
 
-from carnet.model.ip import Backbone
+from carnet.model.backbone import Backbone
 
 from ._cutoff import as_cutoff_tensor
 from .readout import StructureScalar

@@ -48,7 +48,9 @@ from carnet.training.run import (
     build_ip,
     collate_graphs,
     get_dataset,
-    prepare_ip_run,
+    load_checkpoint_settings,
+    model_settings_from_data,
+    resolve_training_settings,
 )
 
 # CPU mock mode uses one synthetic byte per edge/node so the limit is easy to read:
@@ -105,7 +107,7 @@ def probe_from_config(
 
     Mirrors the construction in ``scripts/ip/train.py`` -- ``process_config``,
     ``get_dataset`` (the training set only), ``resolve_model_config``,
-    ``get_model`` -- so the probed model, data, and loss terms match a real run.
+    ``build_ip`` -- so the probed model, data, and loss terms match a real run.
     Only the training set is built (no val/test datasets or dataloaders), and its
     configured batching keys are ignored; only the budget is swept.
 
@@ -129,8 +131,14 @@ def probe_from_config(
     Returns:
         The recommended ``max_num`` from :func:`find_max_num`.
     """
-    resolver, saved = prepare_ip_run(config)
-    accelerator = config["trainer"].get("accelerator", "auto")
+    checkpoint_path = config.get("checkpoint_path")
+    checkpoint_settings = (
+        load_checkpoint_settings(checkpoint_path) if checkpoint_path else None
+    )
+    training_settings = resolve_training_settings(
+        config, checkpoint_settings=checkpoint_settings
+    )
+    accelerator = training_settings["trainer"].get("accelerator", "auto")
     if accelerator == "auto":
         accelerator = "gpu" if torch.cuda.is_available() else "cpu"
     device = "cuda" if accelerator == "gpu" else accelerator
@@ -138,7 +146,7 @@ def probe_from_config(
     # Build only the training set -- the probe sweeps batching on it alone, so
     # there is no need for val/test datasets or dataloaders. The `.get(...)`
     # defaults mirror `get_dataloaders`.
-    data = config["data"]
+    data = training_settings["data"]
     dataset = get_dataset(
         filename=data["trainset_filename"],
         target_names=data.get("target_names", ("energy", "forces")),
@@ -149,7 +157,12 @@ def probe_from_config(
         reciprocal=data["reciprocal"],
     )
 
-    model = build_ip(config, dataset, resolver, saved)
+    model_settings = (
+        training_settings["model"]
+        if checkpoint_path
+        else model_settings_from_data(training_settings, dataset)
+    )
+    model = build_ip(training_settings, model_settings)
 
     return find_max_num(
         model,

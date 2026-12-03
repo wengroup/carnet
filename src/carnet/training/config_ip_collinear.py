@@ -33,7 +33,7 @@ def process_config(config: dict, base_config: dict | None = None) -> dict:
     targets.
 
     Args:
-        config: The full config dict (mutated in place and returned).
+        config: Input configuration from which to resolve the data settings.
         base_config: The base config to update, for example the config of a pretrained
             model. If ``None``, no base config is used.
 
@@ -62,7 +62,7 @@ def resolve_model_config(
     from the dataset only on request.
 
     Args:
-        config: The full config dict; its ``model`` section is finalized in place.
+        config: Input configuration with the requested model options.
         dataset: The training dataset, used to derive dataset-dependent model values.
         base_config: The base config to update, for example the config of a pretrained
             model. If ``None``, no base config is used.
@@ -70,6 +70,7 @@ def resolve_model_config(
     Returns:
         The updated config dict.
     """
+    config = config | {"model": config["model"].copy()}
     if base_config is None:
         atomic_numbers = config["data"]["atomic_number"]
         m_cut = _resolve_m_cut(config["model"]["m_cut"], dataset, atomic_numbers)

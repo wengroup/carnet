@@ -5,7 +5,7 @@ import torch
 import tqdm
 from torch import Tensor
 
-from carnet.model.ip import InteratomicPotential
+from carnet.model.ip import build_potential
 from carnet.training.pl_ip import InteratomicPotentialLitModule
 from carnet.training.run import build_dataloader, get_dataset
 from carnet.training.utils import load_model
@@ -74,7 +74,7 @@ def predict(
         map_location, _ = execution_settings(execution_preset, "none")
     model = load_model(
         InteratomicPotentialLitModule,
-        InteratomicPotential,
+        build_potential,
         checkpoint,
         map_location,
         execution_preset=execution_preset,
