@@ -18,11 +18,11 @@ data:
   trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
   valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
   testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
+  # The model reads magmom automatically as an input.
   target_names:
     - energy
     - forces
     - stress
-    - magmom
     - magnetic_forces
 
   # null reuses the pretrained cutoff; provide a number to override it
@@ -53,7 +53,7 @@ data:
 # reuses the checkpoint value.
 model:
   # Set to 2 to clone head 0 for the replay dataset's DFT convention.
-  # Omit it to retain the checkpoint's number of heads (one for legacy checkpoints).
+  # Omit it to retain the checkpoint's number of heads.
   # num_prediction_heads: 2
   m_cut: null
   magmom_scale: null

@@ -5,9 +5,12 @@ model:
   atom_strategy: fused
   radial_sharing: reciprocal
   path_weight_mode: original
-  tiled_first_layer: false
-  indexed_sender_moment: false
-  moment_tp_strategy: dense
   radial_silu: torch
-  collinear_mixing: null
   prune_final_sector: false
+modes:
+  collinear:
+    collinear_mixing: null
+  time_reversal:
+    indexed_sender_moment: false
+    tiled_first_layer: false
+    moment_tp_strategy: dense

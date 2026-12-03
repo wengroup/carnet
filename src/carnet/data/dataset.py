@@ -217,7 +217,7 @@ class BaseDataset(InMemoryDataset):
             "r_cut": float(self.r_cut),
             "targets": self.target_names,
             "columns": self.column_names,
-            "collinear": getattr(self, "collinear", False),
+            "collinear": getattr(self, "z2_sym_mode", "none") == "collinear",
             "dtype": str(torch.get_default_dtype()),
         }
 
@@ -293,7 +293,7 @@ class DatasetIP(BaseDataset):
         pre_transform=None,
         pre_filter=None,
         log: bool = True,
-        collinear: bool = False,
+        z2_sym_mode: str = "none",
         column_names: Mapping[str, str] | None = None,
         save_processed: bool = False,
         reciprocal: bool | None = True,
@@ -301,17 +301,19 @@ class DatasetIP(BaseDataset):
     ):
         """
         Args:
-            collinear: If True, extract the x-component of per-atom ``magmom`` and
-                ``magnetic_forces`` vectors to produce scalars. Use this when the
-                data contains 3-vector magnetic moments for a collinear magnetic
-                system (where all moments are aligned along one axis) and you want
-                to train with :class:`~carnet.model.ip.PotentialCollinear`.
+            z2_sym_mode: Model symmetry. Magnetic models also load per-atom moments.
+                Collinear models use the signed x component of the stored vectors.
             species_map: Attach model-specific compact types after loading the graphs.
             reciprocal: True requires reciprocal maps and False disables them.
                 None builds maps for JSON and uses any maps saved in processed data.
             For all other args, see :class:`BaseDataset`.
         """
-        self.collinear = collinear
+        self.z2_sym_mode = z2_sym_mode
+        if (
+            z2_sym_mode in ("time_reversal", "collinear")
+            and "magmom" not in target_names
+        ):
+            target_names = [*target_names, "magmom"]
         if reciprocal is not False and Path(filename).suffix.lower() == ".json":
             pre_transform = (
                 add_reciprocal_indices
@@ -371,11 +373,10 @@ class DatasetIP(BaseDataset):
 
             # For collinear magnetic systems, magnetic moments and forces are stored
             # as 3-vectors but only the x-component (the collinear axis) is used.
-            if self.collinear:
-                if "magmom" in y:
-                    y["magmom"] = y["magmom"][:, 0].reshape(-1)
-                if "magnetic_forces" in y:
-                    y["magnetic_forces"] = y["magnetic_forces"][:, 0].reshape(-1)
+            if self.z2_sym_mode == "collinear":
+                for name in ("magmom", "magnetic_forces"):
+                    if name in y and y[name].ndim == 2:
+                        y[name] = y[name][:, 0]
 
             cell = _optional_geometry_value(row.get(self.column_names["cell"]))
             pbc = _optional_geometry_value(row.get(self.column_names["pbc"]))
@@ -398,7 +399,7 @@ class DatasetIP(BaseDataset):
                     )
                 y["has_stress_label"] = has_stress_label
 
-            for name in ("energy", "forces", "stress"):
+            for name in ("energy", "forces", "stress", "magmom", "magnetic_forces"):
                 if name in y:
                     y[name] = torch.as_tensor(y[name], dtype=torch.get_default_dtype())
 

@@ -40,6 +40,7 @@ class _WarmStartedModel(nn.Module):
 class _FineTuneModel(nn.Module):
     def __init__(self):
         super().__init__()
+        self.prediction_heads = nn.ModuleList()
         self.backbone = nn.Module()
         self.backbone.atom_embedding = nn.Linear(1, 1)
         self.backbone.layers = nn.ModuleList([nn.Linear(1, 1)])

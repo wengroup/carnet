@@ -62,6 +62,10 @@ class InteratomicPotentialLitModule(LightningModule):
             )
 
         self.model = model
+        self.requires_moments = model.backbone.z2_sym_mode in (
+            "time_reversal",
+            "collinear",
+        )
         self.loss_hparams = loss_hparams
         self.metrics_hparams = metrics_hparams
         self.optimizer_hparams = optimizer_hparams
@@ -76,6 +80,9 @@ class InteratomicPotentialLitModule(LightningModule):
         self.need_magnetic_forces = (
             self.loss_hparams.get("magnetic_forces_ratio", 0.0) > 1e-6
         )
+
+        if self.need_magnetic_forces and not self.requires_moments:
+            raise ValueError("A magnetic-force loss requires a magnetic potential.")
 
         # A separate loss callable per property so energy, forces, stress, and magnetic
         # forces can each use their own loss. mse / mae are identical for every property;
@@ -216,15 +223,10 @@ class InteratomicPotentialLitModule(LightningModule):
         if hasattr(batch, "prediction_head"):
             call_kwargs["prediction_head"] = batch.prediction_head
 
-        # Magmom on atoms
-        magmom = batch.y.get("magmom") if batch.y is not None else None
-
-        # requires_grad to enable magnetic-force computation
-        if self.need_magnetic_forces:
-            magmom.requires_grad_(True)
-
-        # Needed by magnetic models, not all
-        if magmom is not None:
+        if self.requires_moments:
+            magmom = batch.y["magmom"]
+            if self.need_magnetic_forces:
+                magmom.requires_grad_(True)
             call_kwargs["magmom"] = magmom
 
         e_pred, _ = func(**call_kwargs)

@@ -7,13 +7,16 @@ from carnet.data.species import SpeciesMap
 from carnet.model._cutoff import as_cutoff_tensor
 from carnet.model.backbone import Backbone, BackboneCollinear, BackboneMagnetic
 from carnet.model.prediction_head import PredictionHeadsMixin
-from carnet.model.readout import StructureScalar
+from carnet.model.readout import StructureScalar, StructureScalarMagnetic
 from carnet.model.zbl import ZBLEnergy
 from carnet.module.reciprocal import ReciprocalEdges
 
 
 class PotentialBase(PredictionHeadsMixin, nn.Module):
     """Common species mapping, prediction heads, and energy assembly for potentials."""
+
+    default_polar_only = False
+    readout_class = StructureScalar
 
     def __init__(
         self,
@@ -55,18 +58,8 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
         radial_silu: str = "torch",
         num_prediction_heads: int = 1,
         *,
-        m_cut: Tensor | None = None,
-        magmom_scale: Tensor | None = None,
-        m_radial_basis_degree: int | None = None,
-        m_radial_mlp_hidden_layers: list[int] | int = 2,
-        magmom_polyadics_mode: str = "by_dataset",
-        indexed_sender_moment: bool = False,
-        tiled_first_layer: bool = False,
-        moment_tp_strategy: str = "dense",
-        collinear_mixing: str | None = None,
-        magnetic_basis_weight_mode: str = "species_none",
-        atomic_energy_shift_basis_degree: int = 0,
         prune_final_sector: bool = False,
+        **family_settings,
     ):
         super().__init__()
         self.species_map = SpeciesMap(atomic_numbers)
@@ -75,13 +68,7 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
         atomic_energy_shift = self.species_map.compact_table(atomic_energy_shift)
         if z2_sym_mode is None:
             z2_sym_mode = self.backbone_class.modes[0]
-        if self.magnetic_readout:
-            m_cut = self.species_map.compact_table(
-                as_cutoff_tensor(4.0 if m_cut is None else m_cut, "m_cut")
-            )
-            magmom_scale = self.species_map.compact_table(magmom_scale)
-            if magmom_scale is not None:
-                magmom_scale = magmom_scale.to(dtype=torch.get_default_dtype())
+        backbone_options, readout_options = self._component_options(**family_settings)
         self.backbone = self.backbone_class(
             prune_final_sector=prune_final_sector,
             F=F,
@@ -99,21 +86,11 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
             radial_basis_type=radial_basis_type,
             radial_mlp_hidden_layers=radial_mlp_hidden_layers,
             tp_path_mode=tp_path_mode,
-            tp_path_polar_only=self.magnetic_readout
+            tp_path_polar_only=self.default_polar_only
             if tp_path_polar_only is None
             else tp_path_polar_only,
             level=level,
             z2_sym_mode=z2_sym_mode,
-            m_cut=m_cut,
-            magmom_scale=magmom_scale,
-            m_radial_basis_degree=m_radial_basis_degree,
-            m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
-            magmom_polyadics_mode=magmom_polyadics_mode,
-            tiled_first_layer=tiled_first_layer,
-            indexed_sender_moment=indexed_sender_moment,
-            moment_tp_strategy=moment_tp_strategy,
-            collinear_mixing=collinear_mixing,
-            magnetic_basis_weight_mode=magnetic_basis_weight_mode,
             use_linear_channel_input=use_linear_channel_input,
             use_linear_channel_hyper=use_linear_channel_hyper,
             use_linear_channel_residual=use_linear_channel_residual,
@@ -127,8 +104,9 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
             radial_silu=radial_silu,
             radial_sharing=radial_sharing,
             backend=backend,
+            **backbone_options,
         )
-        self.readout = StructureScalar(
+        self.readout = self.readout_class(
             num_layers=num_layers,
             in_features=F,
             hidden_features=output_mlp_hidden_layers,
@@ -136,16 +114,16 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
             atomic_shift=atomic_energy_shift,
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
-            atomic_energy_shift_mode="magnetic" if self.magnetic_readout else None,
-            m_cut=m_cut,
-            m_one_body_degree=atomic_energy_shift_basis_degree,
-            m_one_body_squared=self.squared_moment,
+            **readout_options,
         )
         self._initialize_prediction_heads(num_prediction_heads)
         if use_zbl:
             self.zbl = ZBLEnergy(trainable=zbl_trainable)
         else:
             self.register_buffer("zbl", None)
+
+    def _component_options(self):
+        return {}, {}
 
     def _energy(
         self,
@@ -157,7 +135,7 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
         batch,
         prediction_head,
         lammps_data,
-        moment=None,
+        **readout_inputs,
     ):
         """Read local atomic energies and add pair repulsion across the full domain."""
         all_types = atom_type
@@ -166,15 +144,16 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
             nlocal = lammps_data.nlocal
             domain = (nlocal, len(atom_type) - nlocal)
             atom_type = atom_type[:nlocal]
-            if moment is not None:
-                moment = moment[:nlocal]
+            readout_inputs = {
+                key: value[:nlocal] for key, value in readout_inputs.items()
+            }
         energy, e_atom = self._apply_prediction_head(
             feats,
             atom_type,
             num_atoms,
             batch,
             prediction_head,
-            magmom_magnitude=moment,
+            **readout_inputs,
         )
         if self.zbl is not None:
             zbl_conf, zbl_atom = self.zbl.get_energy(
@@ -196,8 +175,89 @@ class Potential(PotentialBase):
     """Nonmagnetic potential with optional spatial parity sectors."""
 
     backbone_class = Backbone
-    magnetic_readout = False
-    squared_moment = False
+
+    def __init__(
+        self,
+        F: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
+        atomic_numbers: list[int],
+        r_cut: float,
+        num_layers: int,
+        num_average_neigh: float,
+        atomic_moment_max_L: int | None = None,
+        hyper_moment_max_L: int | None = None,
+        max_degree: int = 3,
+        radial_basis_degree: int = 8,
+        radial_basis_type: str = "chebyshev",
+        radial_mlp_hidden_layers: list[int] | int = 2,
+        tp_path_mode: str = "full",
+        tp_path_polar_only: bool | None = None,
+        level: int = None,
+        use_linear_channel_input: bool = False,
+        use_linear_channel_hyper: bool = False,
+        use_linear_channel_residual: bool = True,
+        atomic_moment_weight_mode: str = "species_none",
+        residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
+        residual: bool = True,
+        output_mlp_hidden_layers: list[int] | int = 2,
+        atomic_energy_shift: dict[int, float | list[float]] | Tensor | None = None,
+        atomic_energy_scale: Tensor = None,
+        element_bias: bool = True,
+        use_zbl: bool = False,
+        zbl_trainable: bool = True,
+        z2_sym_mode: str | None = None,
+        edge_strategy: str | list[str] = "dense",
+        atom_strategy: str | list[str] = "fused",
+        backend: str = "torch",
+        path_weight_mode: str | None = None,
+        radial_sharing: str = "reciprocal",
+        radial_silu: str = "torch",
+        num_prediction_heads: int = 1,
+        *,
+        prune_final_sector: bool = False,
+    ):
+        super().__init__(
+            F=F,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
+            atomic_numbers=atomic_numbers,
+            r_cut=r_cut,
+            num_layers=num_layers,
+            num_average_neigh=num_average_neigh,
+            atomic_moment_max_L=atomic_moment_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
+            max_degree=max_degree,
+            radial_basis_degree=radial_basis_degree,
+            radial_basis_type=radial_basis_type,
+            radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+            tp_path_mode=tp_path_mode,
+            tp_path_polar_only=tp_path_polar_only,
+            level=level,
+            use_linear_channel_input=use_linear_channel_input,
+            use_linear_channel_hyper=use_linear_channel_hyper,
+            use_linear_channel_residual=use_linear_channel_residual,
+            atomic_moment_weight_mode=atomic_moment_weight_mode,
+            residual_weight_mode=residual_weight_mode,
+            hyper_moment_weight_mode=hyper_moment_weight_mode,
+            residual=residual,
+            output_mlp_hidden_layers=output_mlp_hidden_layers,
+            atomic_energy_shift=atomic_energy_shift,
+            atomic_energy_scale=atomic_energy_scale,
+            element_bias=element_bias,
+            use_zbl=use_zbl,
+            zbl_trainable=zbl_trainable,
+            z2_sym_mode=z2_sym_mode,
+            edge_strategy=edge_strategy,
+            atom_strategy=atom_strategy,
+            backend=backend,
+            path_weight_mode=path_weight_mode,
+            radial_sharing=radial_sharing,
+            radial_silu=radial_silu,
+            num_prediction_heads=num_prediction_heads,
+            prune_final_sector=prune_final_sector,
+        )
 
     def forward(
         self,
@@ -209,7 +269,6 @@ class Potential(PotentialBase):
         reciprocal: ReciprocalEdges | None = None,
         prediction_head: Tensor | int | None = None,
         *,
-        magmom: Tensor | None = None,
         lammps_data=None,
     ) -> tuple[Tensor, Tensor]:
         """Compute energies using the selected readout for each structure.
@@ -222,15 +281,12 @@ class Potential(PotentialBase):
             batch: Structure index per atom, inferred from counts if omitted.
             reciprocal: Optional reverse-edge map for shared radial evaluation.
             lammps_data: Optional ML-IAP domain. Counts and batch cover owned atoms.
-            magmom: Leave unset for a nonmagnetic potential.
             prediction_head: One head index per structure, or a scalar selecting
                 the same head for all structures. ``None`` selects head 0.
 
         Returns:
             Energy per configuration (n_configs,) and per atom (n_atoms,).
         """
-        if magmom is not None:
-            raise ValueError("magmom requires a magnetic energy model")
 
         feats = self.backbone(
             edge_vector,
@@ -258,8 +314,11 @@ class PotentialMagnetic(PotentialBase):
     """Magnetic potential for one vector moment per atom."""
 
     backbone_class = BackboneMagnetic
-    magnetic_readout = True
-    squared_moment = False
+    default_polar_only = True
+    readout_class = StructureScalarMagnetic
+
+    def _component_options(self, **settings):
+        return _magnetic_options(self.species_map, squared=False, **settings)
 
     def forward(
         self,
@@ -314,7 +373,7 @@ class PotentialMagnetic(PotentialBase):
             batch,
             prediction_head,
             lammps_data,
-            moment=magmom.norm(dim=-1),
+            magmom_magnitude=magmom.norm(dim=-1),
         )
 
 
@@ -322,8 +381,11 @@ class PotentialCollinear(PotentialBase):
     """Collinear magnetic potential for one signed moment per atom."""
 
     backbone_class = BackboneCollinear
-    magnetic_readout = True
-    squared_moment = True
+    default_polar_only = True
+    readout_class = StructureScalarMagnetic
+
+    def _component_options(self, **settings):
+        return _magnetic_options(self.species_map, squared=True, **settings)
 
     def forward(
         self,
@@ -380,7 +442,7 @@ class PotentialCollinear(PotentialBase):
             batch,
             prediction_head,
             lammps_data,
-            moment=magmom,
+            magmom_magnitude=magmom,
         )
 
 
@@ -402,3 +464,27 @@ def build_potential(**model_settings) -> PotentialBase:
         return PotentialCollinear(**model_settings)
 
     raise ValueError(f"Unsupported compact energy model mode: {mode!r}")
+
+
+def _magnetic_options(
+    species_map,
+    *,
+    squared,
+    m_cut=None,
+    magmom_scale=None,
+    atomic_energy_shift_basis_degree=0,
+    **backbone_options,
+):
+    cutoff = species_map.compact_table(
+        as_cutoff_tensor(4.0 if m_cut is None else m_cut, "m_cut")
+    )
+    scale = species_map.compact_table(magmom_scale)
+    if scale is not None:
+        scale = scale.to(dtype=torch.get_default_dtype())
+    readout_options = dict(
+        m_cut=cutoff,
+        m_one_body_squared=squared,
+        m_one_body_degree=atomic_energy_shift_basis_degree,
+    )
+
+    return dict(backbone_options, m_cut=cutoff, magmom_scale=scale), readout_options

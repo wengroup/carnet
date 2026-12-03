@@ -9,7 +9,7 @@ from carnet.data.species import SpeciesMap
 from carnet.legacy.backbone import Backbone, BackboneCollinear, BackboneMagnetic
 from carnet.model._cutoff import as_cutoff_tensor
 from carnet.model.prediction_head import PredictionHeadsMixin
-from carnet.model.readout import StructureScalar
+from carnet.model.readout import StructureScalar, StructureScalarMagnetic
 from carnet.model.zbl import ZBLEnergy
 
 
@@ -320,7 +320,7 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
             residual=residual,
         )
 
-        self.readout = StructureScalar(
+        self.readout = StructureScalarMagnetic(
             num_layers=num_layers,
             in_features=F,
             hidden_features=output_mlp_hidden_layers,
@@ -328,7 +328,6 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
             atomic_shift=atomic_energy_shift,
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
-            atomic_energy_shift_mode="magnetic",
             m_cut=m_cut,
             m_one_body_degree=atomic_energy_shift_basis_degree,
         )
@@ -543,7 +542,7 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
             residual=residual,
         )
 
-        self.readout = StructureScalar(
+        self.readout = StructureScalarMagnetic(
             num_layers=num_layers,
             in_features=F,
             hidden_features=output_mlp_hidden_layers,
@@ -551,7 +550,6 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
             atomic_shift=atomic_energy_shift,
             atomic_scale=atomic_energy_scale,
             element_bias=element_bias,
-            atomic_energy_shift_mode="magnetic",
             m_cut=m_cut,
             m_one_body_degree=atomic_energy_shift_basis_degree,
             m_one_body_squared=True,

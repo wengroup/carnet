@@ -442,10 +442,10 @@ class LayerBase(nn.Module):
         atom_feats: Tensor,
         radial_basis: Tensor,
         harmonics: Tensor,
-        magnetic: dict[str, Tensor] | None = None,
         reciprocal: ReciprocalEdges | None = None,
         *,
         even_only: bool = False,
+        **moment_inputs,
     ) -> Tensor:
         """
         Args:
@@ -454,10 +454,7 @@ class LayerBase(nn.Module):
             atom_feats: (Na, Nz, F, W_in).
             radial_basis: (E, radial_output_dim).
             harmonics: (E, W_h).
-            magnetic: Per-atom magnetic inputs of the magnetic modes:
-                ``magmom_harmonics`` (Na, W_h) and ``magmom_radial`` for
-                ``time_reversal``; ``magmom_radial`` and ``magmom_scaled``
-                (Na,) for ``collinear``.
+            **moment_inputs: Additional per-atom inputs used by the selected interaction.
 
         Returns:
             (Na, Nz, F, W_out).
@@ -465,8 +462,8 @@ class LayerBase(nn.Module):
         x = atom_feats
         if self.linear_channel_input is not None:
             x = self.linear_channel_input(x)
-        am = self._compute_atomic_moment(
-            edge_idx, x, radial_basis, harmonics, magnetic, reciprocal
+        am = self.atomic_moment(
+            edge_idx, x, radial_basis, harmonics, reciprocal=reciprocal, **moment_inputs
         )
         am = self.linear_channel_atomic(am, atom_type)
         hm = self.hyper_moment(am, atom_type, even_only=even_only)
@@ -492,11 +489,95 @@ class Layer(LayerBase):
 
     modes = ("none", "parity")
 
-    def _build_atomic_moment(self, common, layer_index=0, **options):
-        return AtomicMoment(Nz=NZ[self.z2_sym_mode], **common, **options)
+    def __init__(
+        self,
+        F: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
+        atomic_moment_max_L: int | None,
+        num_atom_types: int,
+        num_average_neigh: float,
+        radial_output_dim: int,
+        radial_mlp_hidden_layers: int | list[int] = 2,
+        out_max_L: int | None = None,
+        hyper_moment_max_L: int | None = None,
+        max_degree: int = 3,
+        tp_path_mode: str = "lite",
+        tp_path_polar_only: bool = False,
+        level: int = None,
+        use_linear_channel_input: bool = False,
+        use_linear_channel_hyper: bool = False,
+        use_linear_channel_residual: bool = True,
+        atomic_moment_weight_mode: str = "species_none",
+        residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
+        residual: bool = True,
+        z2_sym_mode: str | None = None,
+        edge_strategy: str = "dense",
+        atom_strategy: str = "fused",
+        backend: str = "torch",
+        path_weight_mode: str | None = None,
+        radial_silu: str = "torch",
+    ):
+        super().__init__(
+            F=F,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
+            atomic_moment_max_L=atomic_moment_max_L,
+            num_atom_types=num_atom_types,
+            num_average_neigh=num_average_neigh,
+            radial_output_dim=radial_output_dim,
+            radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+            out_max_L=out_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
+            max_degree=max_degree,
+            tp_path_mode=tp_path_mode,
+            tp_path_polar_only=tp_path_polar_only,
+            level=level,
+            use_linear_channel_input=use_linear_channel_input,
+            use_linear_channel_hyper=use_linear_channel_hyper,
+            use_linear_channel_residual=use_linear_channel_residual,
+            atomic_moment_weight_mode=atomic_moment_weight_mode,
+            residual_weight_mode=residual_weight_mode,
+            hyper_moment_weight_mode=hyper_moment_weight_mode,
+            residual=residual,
+            z2_sym_mode=z2_sym_mode,
+            edge_strategy=edge_strategy,
+            atom_strategy=atom_strategy,
+            backend=backend,
+            path_weight_mode=path_weight_mode,
+            radial_silu=radial_silu,
+        )
 
-    def _compute_atomic_moment(self, edges, x, radial, harmonics, magnetic, reciprocal):
-        return self.atomic_moment(edges, x, radial, harmonics, reciprocal=reciprocal)
+    def _build_atomic_moment(self, common, *, path_weight_mode, radial_silu):
+        return AtomicMoment(
+            Nz=NZ[self.z2_sym_mode],
+            path_weight_mode=path_weight_mode,
+            radial_silu=radial_silu,
+            **common,
+        )
+
+    def forward(
+        self,
+        edge_idx: Tensor,
+        atom_type: Tensor,
+        atom_feats: Tensor,
+        radial_basis: Tensor,
+        harmonics: Tensor,
+        reciprocal: ReciprocalEdges | None = None,
+        *,
+        even_only: bool = False,
+    ) -> Tensor:
+        """Update spatial features using edge geometry and neighboring atom features."""
+        return super().forward(
+            edge_idx,
+            atom_type,
+            atom_feats,
+            radial_basis,
+            harmonics,
+            reciprocal,
+            even_only=even_only,
+        )
 
 
 class LayerCollinear(LayerBase):
@@ -504,19 +585,10 @@ class LayerCollinear(LayerBase):
 
     modes = ("collinear",)
 
-    def _build_atomic_moment(self, common, layer_index=0, **options):
+    def _build_atomic_moment(
+        self, common, layer_index=0, radial_silu="torch", **options
+    ):
         return AtomicMomentCollinear(**common, **options)
-
-    def _compute_atomic_moment(self, edges, x, radial, harmonics, magnetic, reciprocal):
-        return self.atomic_moment(
-            edges,
-            x,
-            radial,
-            harmonics,
-            magmom_radial=magnetic["magmom_radial"],
-            magmom_scaled=magnetic["magmom_scaled"],
-            reciprocal=reciprocal,
-        )
 
 
 class LayerMagnetic(LayerBase):
@@ -529,6 +601,7 @@ class LayerMagnetic(LayerBase):
         common,
         layer_index=0,
         tiled_first_layer=False,
+        radial_silu="torch",
         indexed_sender_moment=False,
         **options,
     ):
@@ -541,14 +614,3 @@ class LayerMagnetic(LayerBase):
             )
 
         return AtomicMomentMagnetic(**common, **options)
-
-    def _compute_atomic_moment(self, edges, x, radial, harmonics, magnetic, reciprocal):
-        return self.atomic_moment(
-            edges,
-            x,
-            radial,
-            harmonics,
-            magmom_harmonics=magnetic["magmom_harmonics"],
-            magmom_radial=magnetic["magmom_radial"],
-            reciprocal=reciprocal,
-        )

@@ -36,7 +36,8 @@ def main(config: dict):
 
     with timer("data loading"):
         train_loader, val_loader, test_loader = get_dataloaders(
-            **training_settings["data"]
+            z2_sym_mode=training_settings["model"].get("z2_sym_mode", "none"),
+            **training_settings["data"],
         )
 
     if checkpoint_path:

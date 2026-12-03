@@ -95,6 +95,12 @@ def load_model(
     d = torch.load(checkpoint, map_location=map_location, weights_only=True)
     model_hparams = d["hyper_parameters"]["other_hparams"]["model"]
 
+    from carnet.model.ip import PotentialBase, build_potential
+
+    is_potential = model_cls is build_potential or (
+        isinstance(model_cls, type) and issubclass(model_cls, PotentialBase)
+    )
+
     # Update model_hparams from the checkpoint with values provided in `override`.
     # Of course, most model_hparams (e.g. channel size) should never be overridden,
     # but some (e.g. atomic energy shift) can be overridden, e.g.,  for finetuning.
@@ -109,11 +115,6 @@ def load_model(
             overrides["other_hparams"]["model"] = model_hparams
 
     # Create model
-    from carnet.model.ip import PotentialBase, build_potential
-
-    is_potential = model_cls is build_potential or (
-        isinstance(model_cls, type) and issubclass(model_cls, PotentialBase)
-    )
     if execution_preset:
         from carnet.training.presets import execution_settings
 

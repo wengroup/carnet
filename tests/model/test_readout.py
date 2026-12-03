@@ -5,6 +5,7 @@ from carnet.model.readout import (
     AtomicTensor,
     OneBodyMagneticEnergy,
     StructureScalar,
+    StructureScalarMagnetic,
     StructureTensor,
 )
 
@@ -88,13 +89,12 @@ def test_OneBodyMagneticEnergy_per_species_m_cut():
 def test_StructureScalar_magnetic_shift_registers_one_body():
     """When mode='magnetic' and shift is 2D, one_body_magnetic is created with W."""
     W = torch.zeros(10, 3)  # degree=2 → shape[1]=3
-    module = StructureScalar(
+    module = StructureScalarMagnetic(
         num_layers=1,
         in_features=4,
         hidden_features=1,
         num_atom_types=2,
         element_bias=False,
-        atomic_energy_shift_mode="magnetic",
         atomic_shift=W,
         m_cut=torch.tensor(4.0),
         m_one_body_degree=2,
@@ -107,13 +107,12 @@ def test_StructureScalar_magnetic_shift_registers_one_body():
 def test_StructureScalar_magnetic_shift_none():
     """When mode='magnetic' and shift is None, one_body_magnetic is not created
     (no shift is applied) and atomic_shift buffer is also None."""
-    module = StructureScalar(
+    module = StructureScalarMagnetic(
         num_layers=1,
         in_features=4,
         hidden_features=1,
         num_atom_types=2,
         element_bias=False,
-        atomic_energy_shift_mode="magnetic",
         atomic_shift=None,
         m_cut=torch.tensor(4.0),
         m_one_body_degree=0,
@@ -125,13 +124,12 @@ def test_StructureScalar_magnetic_shift_none():
 def test_StructureScalar_magnetic_shift_wrong_degree_raises():
     """W.shape[1] must equal degree+1; mismatch raises ValueError."""
     with pytest.raises(ValueError, match="degree\\+1"):
-        StructureScalar(
+        StructureScalarMagnetic(
             num_layers=1,
             in_features=4,
             hidden_features=1,
             num_atom_types=2,
             element_bias=False,
-            atomic_energy_shift_mode="magnetic",
             atomic_shift=torch.zeros(
                 10, 3
             ),  # degree+1=3, but one_body_degree=0 → expects shape[1]=1
@@ -151,13 +149,12 @@ def test_StructureScalar_magnetic_forward_shape(batched_config_info):
     atom_feats = [torch.zeros(total_num_atoms, Nz, F, 1)]
     magmom_magnitude = torch.rand(total_num_atoms)
 
-    module = StructureScalar(
+    module = StructureScalarMagnetic(
         num_layers=num_layers,
         in_features=F,
         hidden_features=1,
         num_atom_types=num_atom_types,
         element_bias=False,
-        atomic_energy_shift_mode="magnetic",
         atomic_shift=W,
         m_cut=torch.tensor(4.0),
         m_one_body_degree=2,
@@ -185,13 +182,12 @@ def test_StructureScalar_magnetic_shift_applied_correctly(batched_config_info):
     W[1, 0] = e_O
 
     F, Nz, num_layers = 4, 2, 1
-    module = StructureScalar(
+    module = StructureScalarMagnetic(
         num_layers=num_layers,
         in_features=F,
         hidden_features=1,
         num_atom_types=num_atom_types,
         element_bias=False,
-        atomic_energy_shift_mode="magnetic",
         atomic_shift=W,
         m_cut=torch.tensor(4.0),
     )

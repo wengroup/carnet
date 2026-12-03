@@ -76,8 +76,7 @@ def build_warm_started_ip(
 def add_prediction_heads(model, num_prediction_heads: int) -> bool:
     """Clone head 0 to create additional prediction heads.
 
-    The checkpoint is loaded strictly before this function runs, so legacy one-head
-    checkpoints remain compatible. Every added online and EMA head starts as an exact
+    Every added online and EMA head starts as an exact
     copy of head 0, while all heads continue to share the same backbone.
 
     Args:
@@ -99,10 +98,6 @@ def add_prediction_heads(model, num_prediction_heads: int) -> bool:
 
     pure_model = model.model
     ema_model = model.ema.ema_model
-    if not hasattr(pure_model, "prediction_heads"):
-        pure_model.prediction_heads = nn.ModuleList()
-    if not hasattr(ema_model, "prediction_heads"):
-        ema_model.prediction_heads = nn.ModuleList()
 
     current = 1 + len(pure_model.prediction_heads)
     if num_prediction_heads < current:
@@ -230,7 +225,7 @@ def freeze_parameters(model, freeze_config: dict | None) -> list[str]:
         head.element_bias is not None
         for head in [
             pure_model.readout,
-            *getattr(pure_model, "prediction_heads", []),
+            *pure_model.prediction_heads,
         ]
     ):
         selections.append(

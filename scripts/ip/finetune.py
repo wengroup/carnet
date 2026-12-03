@@ -39,7 +39,8 @@ def main(config: dict):
 
     with timer("data loading"):
         train_loader, val_loader, test_loader = get_dataloaders(
-            **training_settings["data"]
+            z2_sym_mode=checkpoint_settings["model"].get("z2_sym_mode", "none"),
+            **training_settings["data"],
         )
 
     model_settings = model_settings_from_data(

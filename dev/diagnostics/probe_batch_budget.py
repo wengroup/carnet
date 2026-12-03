@@ -152,7 +152,7 @@ def probe_from_config(
         target_names=data.get("target_names", ("energy", "forces")),
         atomic_number=data["atomic_number"],
         r_cut=data["r_cut"],
-        collinear=data.get("collinear", False),
+        z2_sym_mode=training_settings["model"].get("z2_sym_mode", "none"),
         column_names=data.get("column_names", {}),
         reciprocal=data["reciprocal"],
     )

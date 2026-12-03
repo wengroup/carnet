@@ -43,7 +43,7 @@ data:
 
 model:
   # Set to 2 to clone head 0 for the replay dataset's DFT convention.
-  # Omit it to retain the checkpoint's number of heads (one for legacy checkpoints).
+  # Omit it to retain the checkpoint's number of heads.
   # num_prediction_heads: 2
   num_average_neigh: null
   atomic_energy_shift: auto

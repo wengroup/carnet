@@ -15,49 +15,18 @@ from carnet.utils import BufferDict
 # TODO, this is for extensive structure properties, where shift and scale done at the
 #  atomic level. For intensive properties, shift and scale should be done at the
 #  structure level.
-class StructureScalar(nn.Module):
-    """Get a scalar output for each configuration.
-
-    For a model with multiple layers, the scalar atomic feats of all layers are passed
-    to this module. This module then computes a final scalar output for each atomic
-    configuration, achieved by the steps:
-    1. The scalar atom feats of each layer (but the last) are multiplied by a weight
-       matrix to combine the features across the channel dimension.
-    2. The scalar atom feats of the last layer are passed through an MLP.
-    3. The feats of all layers are summed to get the total atom feats.
-    4. The total atom feats are summed to get the scalar output for each configuration.
+class StructureScalarBase(nn.Module):
+    """Map the scalar features of each interaction layer to an atomic energy.
 
     Args:
-        num_layers: Number of layers in the main model.
-        in_features: Size of the input features.
-        hidden_features: Size of the features for the hidden layers of MLP to process
-            the scalar atom feats of the last layer. If a list, it provides the hidden
-            layer sizes of the MLP. If an integer, it is interpreted as the number of
-            hidden layers, and the hidden layer sizes are set to in_features.
-        num_atom_types: Number of atomic types.
-        atomic_shift: Shift of the output. Shape ``(num_atom_types,)`` for a constant
-            per-element offset; shape ``(num_atom_types, degree+1)`` for a Chebyshev expansion
-            used when ``atomic_energy_shift_mode`` is "magnetic". If None, no shift.
-        atomic_scale: Scale of the output. The atomic shift and scale are used to
-            transform the output. The final output for each atomic configuration is
-            computed as y = x*scale + shift, where x result of the above four steps.
-            If `atomic_shift` and `atomic_scale` is None, no transform is applied.
-            If a scalar tensor is provided for `atomic_shift` and for `atomic_scale`,
-            then it is then it is used for all atom types.
-            If a tensor of shape (n_atom_types,) is provided for `atomic_shift` and
-                `atomic_scale`, then it is applied to each atom type separately.
-        element_bias: If True, a separate learnable bias is added for each atomic type.
-        atomic_energy_shift_mode: "magnetic" to apply ``atomic_shift`` as a Chebyshev
-            expansion via :class:`OneBodyMagneticEnergy`; any other value applies it as
-            a constant per-element offset. Computed internally by the training script —
-            not a user-facing config key.
-        m_cut: Magnitude cutoff for the Chebyshev basis; required when
-            ``atomic_energy_shift_mode`` is "magnetic". A 0-D tensor or a per-species
-            ``(num_atom_types,)`` tensor indexed by atom type.
-        m_one_body_degree: Chebyshev degree passed to :class:`OneBodyMagneticEnergy`;
-            only used when ``atomic_energy_shift_mode`` is "magnetic".
-        m_one_body_squared: ``squared`` flag passed to :class:`OneBodyMagneticEnergy`;
-            only used when ``atomic_energy_shift_mode`` is "magnetic".
+        num_layers: Number of interaction layers providing features.
+        in_features: Channel count of each layer.
+        hidden_features: Hidden widths, or number of hidden layers of width
+            `in_features`, in the final layer's readout.
+        num_atom_types: Number of compact species indices.
+        atomic_shift: Scalar or per-species energy offset.
+        atomic_scale: Scalar or per-species energy scale.
+        element_bias: Learn an additional energy offset per species.
     """
 
     def __init__(
@@ -69,10 +38,6 @@ class StructureScalar(nn.Module):
         atomic_shift: Tensor = None,
         atomic_scale: Tensor = None,
         element_bias: bool = True,
-        atomic_energy_shift_mode: str = None,
-        m_cut: Tensor | None = None,
-        m_one_body_degree: int = 0,
-        m_one_body_squared: bool = False,
     ):
         super().__init__()
         self.num_layers = num_layers
@@ -97,24 +62,7 @@ class StructureScalar(nn.Module):
         # out of the state dict so constructor overrides survive checkpoint loading.
         self.register_buffer("atomic_scale", atomic_scale, persistent=False)
 
-        if atomic_energy_shift_mode == "magnetic":
-            # W is stored inside one_body_magnetic; no separate atomic_shift buffer.
-            self.register_buffer("atomic_shift", None, persistent=False)
-            if atomic_shift is not None:
-                self.register_module(
-                    "one_body_magnetic",
-                    OneBodyMagneticEnergy(
-                        degree=m_one_body_degree,
-                        m_cut=m_cut,
-                        W=atomic_shift,
-                        squared=m_one_body_squared,
-                    ),
-                )
-            else:
-                self.register_module("one_body_magnetic", None)
-        else:
-            self.register_buffer("atomic_shift", atomic_shift, persistent=False)
-            self.register_module("one_body_magnetic", None)
+        self.register_buffer("atomic_shift", atomic_shift, persistent=False)
 
         # Register a separate bias for each atomic type
         if element_bias:
@@ -122,31 +70,7 @@ class StructureScalar(nn.Module):
         else:
             self.register_parameter("element_bias", None)
 
-    def forward(
-        self,
-        atom_feats: list[Tensor],
-        atom_type: Tensor,
-        num_atoms: Tensor,
-        batch: Tensor = None,
-        magmom_magnitude: Tensor = None,
-    ) -> tuple[Tensor, Tensor]:
-        """
-        Args:
-            atom_feats: list of scalar atomic features, each of shape (n_atoms, Nz, F, 1),
-                where `Nz` is the Z2 symmetry sector dimension and `F` is the
-                channel dimension.
-            atom_type: The atomic type of each atom. Shape (n_atoms,).
-            num_atoms: The number of atoms in each atomic configuration.
-                Shape (n_config,)
-            batch: Tensor of shape (n_atoms,) that identifies the configuration each
-                atom belongs to. If None, it is inferred from `num_atoms`.
-            magmom_magnitude: Per-atom magnetic moment magnitude. Shape (n_atoms,).
-                Required when ``atomic_energy_shift_mode`` is "magnetic".
-
-        Returns:
-            v: Total energy of each configuration. Shape (n_config,).
-            v_atom: Energy of each atom. Shape (n_atoms,).
-        """
+    def _atomic_energies(self, atom_feats, atom_type):
         assert len(atom_feats) == self.num_layers, "Incorrect number of atom feats."
 
         v_atom = 0
@@ -163,14 +87,9 @@ class StructureScalar(nn.Module):
             else:
                 v_atom *= self.atomic_scale[atom_type]
 
-        if self.one_body_magnetic is not None:
-            v_atom += self.one_body_magnetic(magmom_magnitude, atom_type)
-        elif self.atomic_shift is not None:
-            if self.atomic_shift.ndim == 0:
-                v_atom += self.atomic_shift
-            else:
-                v_atom += self.atomic_shift[atom_type]
+        return v_atom
 
+    def _sum_energies(self, v_atom, atom_type, num_atoms, batch):
         # Bias for each atomic type
         if self.element_bias is not None:
             v_atom += self.element_bias[atom_type]
@@ -181,6 +100,71 @@ class StructureScalar(nn.Module):
         v = scatter(v_atom, batch, reduce="sum", dim=0, dim_size=num_atoms.shape[0])
 
         return v, v_atom
+
+
+class StructureScalar(StructureScalarBase):
+    """Sum learned atomic energies with optional species shifts and scales."""
+
+    def forward(self, atom_feats, atom_type, num_atoms, batch=None):
+        """Return per-structure and per-atom energies for the spatial features."""
+        v_atom = self._atomic_energies(atom_feats, atom_type)
+        if self.atomic_shift is not None:
+            shift = self.atomic_shift
+            v_atom += shift if shift.ndim == 0 else shift[atom_type]
+
+        return self._sum_energies(v_atom, atom_type, num_atoms, batch)
+
+
+class StructureScalarMagnetic(StructureScalarBase):
+    """Sum atomic energies with an optional moment-dependent one-body shift.
+
+    Here `atomic_shift` holds one row of Chebyshev coefficients per species.
+    The basis uses the moment magnitude for a vector model or the squared signed
+    moment for a collinear model.
+    """
+
+    def __init__(
+        self,
+        num_layers: int,
+        in_features: int,
+        hidden_features: list[int] | int,
+        num_atom_types: int,
+        atomic_shift: Tensor | None = None,
+        atomic_scale: Tensor | None = None,
+        element_bias: bool = True,
+        *,
+        m_cut: Tensor | None = None,
+        m_one_body_degree: int = 0,
+        m_one_body_squared: bool = False,
+    ):
+        super().__init__(
+            num_layers,
+            in_features,
+            hidden_features,
+            num_atom_types,
+            atomic_scale=atomic_scale,
+            element_bias=element_bias,
+        )
+        self.one_body_magnetic = (
+            OneBodyMagneticEnergy(
+                degree=m_one_body_degree,
+                m_cut=m_cut,
+                W=atomic_shift,
+                squared=m_one_body_squared,
+            )
+            if atomic_shift is not None
+            else None
+        )
+
+    def forward(
+        self, atom_feats, atom_type, num_atoms, batch=None, *, magmom_magnitude
+    ):
+        """Return per-structure and per-atom energies including the one-body shift."""
+        v_atom = self._atomic_energies(atom_feats, atom_type)
+        if self.one_body_magnetic is not None:
+            v_atom += self.one_body_magnetic(magmom_magnitude, atom_type)
+
+        return self._sum_energies(v_atom, atom_type, num_atoms, batch)
 
 
 class OneBodyMagneticEnergy(nn.Module):

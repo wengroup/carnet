@@ -26,11 +26,7 @@ from .config_ip_magnetic import (
 
 
 def process_config(config: dict, base_config: dict | None = None) -> dict:
-    """Resolve the shared config fields, pin ``collinear=True``, and check targets.
-
-    ``collinear`` is set internally (not taken from the YAML) so the dataset reads
-    scalar magnetic moments, and the magnetic-force loss is validated against the
-    targets.
+    """Resolve shared graph settings and validate magnetic-force targets.
 
     Args:
         config: Input configuration from which to resolve the data settings.
@@ -42,8 +38,6 @@ def process_config(config: dict, base_config: dict | None = None) -> dict:
     """
     config = process_config_common(config, base_config)
     config["data"].setdefault("reciprocal", False)
-    config["data"]["collinear"] = True
-    print("Updated data configs - `collinear`: True")
     check_magnetic_forces(config)
 
     return config

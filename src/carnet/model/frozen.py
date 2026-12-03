@@ -9,10 +9,9 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from carnet.model.ip import Potential
+from carnet.model.ip import build_potential
 
 _FORMAT = "carnet.model.frozen.v2"
-_LEGACY_FORMAT = "carnet.model.frozen.v1"
 
 
 @torch.inference_mode(False)
@@ -46,7 +45,7 @@ def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
         atom_strategy="dense",
         radial_silu="torch",
     )
-    model = Potential(**config).float()
+    model = build_potential(**config).float()
     model.load_state_dict(state)
     backbone = model.backbone
     basis = copy.deepcopy(backbone.radial_module).double()
@@ -132,15 +131,15 @@ def load_frozen(path, *, device="cpu"):
         Evaluation-mode potential. Coordinate gradients remain available for forces.
     """
     payload = torch.load(path, map_location="cpu", weights_only=True)
-    if payload["format"] not in (_FORMAT, _LEGACY_FORMAT):
+    if payload["format"] != _FORMAT:
         raise ValueError("Unrecognized frozen artifact")
-    if payload["format"] == _FORMAT and payload.get("inference_dtype") != "float32":
+    if payload["inference_dtype"] != "float32":
         raise ValueError("Expected float32 frozen inference artifact")
     _require_float32(payload["state"])
     config = payload["config"].copy()
     if torch.device(device).type == "cuda":
         config.update(backend="triton", edge_strategy="fused", atom_strategy="fused")
-    model = Potential(**config)
+    model = build_potential(**config)
     for layer in model.backbone.layers:
         moment = layer.atomic_moment
         table = torch.empty(payload["intervals"], 4, moment.num_paths * moment.F)

@@ -14,11 +14,11 @@ data:
   trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
   valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
   testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/mtp_AlFe_n20.json
+  # The model reads magmom automatically as an input.
   target_names:
     - energy
     - forces
     - stress
-    - magmom
     - magnetic_forces
 
   r_cut: 5.0

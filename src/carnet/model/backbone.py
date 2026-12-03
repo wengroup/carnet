@@ -46,41 +46,20 @@ class BackboneBase(nn.Module):
         residual_weight_mode: str = "species_scale",
         hyper_moment_weight_mode: str = "species_none",
         residual: bool = True,
-        m_cut: Tensor | None = None,
-        m_radial_basis_degree: int | None = None,
-        m_radial_mlp_hidden_layers: list[int] | int = 2,
-        magmom_polyadics_mode: str = "by_dataset",
-        magmom_scale: Tensor | None = None,
-        magnetic_basis_weight_mode: str = "species_none",
         edge_strategy: str | list[str] = "dense",
         atom_strategy: str | list[str] = "fused",
         backend: str = "torch",
         path_weight_mode: str | None = None,
         radial_sharing: str = "reciprocal",
         radial_silu: str = "torch",
-        indexed_sender_moment: bool = False,
-        tiled_first_layer: bool = False,
-        moment_tp_strategy: str = "dense",
-        collinear_mixing: str | None = None,
         prune_final_sector: bool = False,
+        **layer_settings,
     ):
         super().__init__()
         if z2_sym_mode is None:
             z2_sym_mode = self.modes[0]
         if z2_sym_mode not in self.modes:
             raise ValueError(f"{type(self).__name__} does not support {z2_sym_mode!r}")
-        if collinear_mixing is not None and z2_sym_mode != "collinear":
-            raise ValueError("collinear_mixing requires collinear mode")
-        if moment_tp_strategy not in ("dense", "sparse"):
-            raise ValueError("moment_tp_strategy must be dense or sparse")
-        if moment_tp_strategy == "sparse" and z2_sym_mode != "time_reversal":
-            raise ValueError(
-                "Sparse atom-local moment products require time_reversal mode"
-            )
-        if tiled_first_layer and z2_sym_mode != "time_reversal":
-            raise ValueError("tiled_first_layer requires time_reversal mode")
-        if indexed_sender_moment and z2_sym_mode != "time_reversal":
-            raise ValueError("indexed_sender_moment requires time_reversal mode")
         if z2_sym_mode != "none" and radial_silu != "torch":
             raise ValueError(
                 "GPU radial SiLU requires nonmagnetic single-sector features"
@@ -92,7 +71,6 @@ class BackboneBase(nn.Module):
         self.num_layers = num_layers
         self.z2_sym_mode = z2_sym_mode
         self.Nz = NZ[z2_sym_mode]
-        self.magmom_polyadics_mode = magmom_polyadics_mode
         self.final_output_max_L = resolve_backbone_rank_default(
             feature_max_L, final_output_max_L
         )
@@ -105,19 +83,7 @@ class BackboneBase(nn.Module):
         self.atom_embedding = nn.Embedding(num_atom_types, F)
         self.harmonics = Harmonics(polyadics_max_L)
 
-        layer_options = self._prepare_layer_options(
-            m_cut=m_cut,
-            magmom_scale=magmom_scale,
-            m_radial_basis_degree=m_radial_basis_degree,
-            m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
-            magnetic_basis_weight_mode=magnetic_basis_weight_mode,
-            num_atom_types=num_atom_types,
-            radial_silu=radial_silu,
-            collinear_mixing=collinear_mixing,
-            moment_tp_strategy=moment_tp_strategy,
-            tiled_first_layer=tiled_first_layer,
-            indexed_sender_moment=indexed_sender_moment,
-        )
+        layer_options = self._prepare_layer_options(**layer_settings)
         edge_strategies = _per_layer(edge_strategy, num_layers)
         atom_strategies = _per_layer(atom_strategy, num_layers)
         self.layers = nn.ModuleList()
@@ -125,7 +91,6 @@ class BackboneBase(nn.Module):
             last = i == num_layers - 1
             self.layers.append(
                 self.layer_class(
-                    layer_index=i,
                     F=F,
                     feature_max_L=0 if i == 0 else feature_max_L,
                     polyadics_max_L=polyadics_max_L,
@@ -149,7 +114,8 @@ class BackboneBase(nn.Module):
                     residual=residual,
                     z2_sym_mode=z2_sym_mode,
                     path_weight_mode=path_weight_mode,
-                    **layer_options,
+                    radial_silu=radial_silu,
+                    **layer_options[i],
                     edge_strategy=edge_strategies[i],
                     atom_strategy=atom_strategies[i],
                     backend=backend,
@@ -173,7 +139,7 @@ class BackboneBase(nn.Module):
         scalar_only,
         reciprocal,
         lammps_data,
-        magnetic=None,
+        **layer_inputs,
     ):
         x = self.atom_embedding(atom_type)[:, None, :, None]  # (Na, 1, F, 1)
         if self.Nz == 2:
@@ -219,9 +185,9 @@ class BackboneBase(nn.Module):
                 x,
                 radial,
                 harmonics,
-                magnetic,
-                reciprocal,
+                reciprocal=reciprocal,
                 even_only=self.prune_final_sector and i == self.num_layers - 1,
+                **layer_inputs,
             )
             if lammps_data is not None:
                 x = x[: lammps_data.nlocal]
@@ -237,6 +203,76 @@ class Backbone(BackboneBase):
     layer_class = Layer
     share_reciprocal_angles = True
 
+    def __init__(
+        self,
+        F: int,
+        feature_max_L: int,
+        polyadics_max_L: int,
+        num_atom_types: int,
+        r_cut: Tensor,
+        num_layers: int,
+        num_average_neigh: float,
+        final_output_max_L: int = None,
+        atomic_moment_max_L: int = None,
+        hyper_moment_max_L: int = None,
+        max_degree: int = 3,
+        radial_basis_degree: int = 8,
+        radial_basis_type: str = "chebyshev",
+        radial_mlp_hidden_layers: list[int] | int = 2,
+        tp_path_mode: str = "lite",
+        tp_path_polar_only: bool = False,
+        level: int = None,
+        z2_sym_mode: str | None = None,
+        use_linear_channel_input: bool = False,
+        use_linear_channel_hyper: bool = False,
+        use_linear_channel_residual: bool = True,
+        atomic_moment_weight_mode: str = "species_none",
+        residual_weight_mode: str = "species_scale",
+        hyper_moment_weight_mode: str = "species_none",
+        residual: bool = True,
+        edge_strategy: str | list[str] = "dense",
+        atom_strategy: str | list[str] = "fused",
+        backend: str = "torch",
+        path_weight_mode: str | None = None,
+        radial_sharing: str = "reciprocal",
+        radial_silu: str = "torch",
+        prune_final_sector: bool = False,
+    ):
+        super().__init__(
+            F=F,
+            feature_max_L=feature_max_L,
+            polyadics_max_L=polyadics_max_L,
+            num_atom_types=num_atom_types,
+            r_cut=r_cut,
+            num_layers=num_layers,
+            num_average_neigh=num_average_neigh,
+            final_output_max_L=final_output_max_L,
+            atomic_moment_max_L=atomic_moment_max_L,
+            hyper_moment_max_L=hyper_moment_max_L,
+            max_degree=max_degree,
+            radial_basis_degree=radial_basis_degree,
+            radial_basis_type=radial_basis_type,
+            radial_mlp_hidden_layers=radial_mlp_hidden_layers,
+            tp_path_mode=tp_path_mode,
+            tp_path_polar_only=tp_path_polar_only,
+            level=level,
+            z2_sym_mode=z2_sym_mode,
+            use_linear_channel_input=use_linear_channel_input,
+            use_linear_channel_hyper=use_linear_channel_hyper,
+            use_linear_channel_residual=use_linear_channel_residual,
+            atomic_moment_weight_mode=atomic_moment_weight_mode,
+            residual_weight_mode=residual_weight_mode,
+            hyper_moment_weight_mode=hyper_moment_weight_mode,
+            residual=residual,
+            edge_strategy=edge_strategy,
+            atom_strategy=atom_strategy,
+            backend=backend,
+            path_weight_mode=path_weight_mode,
+            radial_sharing=radial_sharing,
+            radial_silu=radial_silu,
+            prune_final_sector=prune_final_sector,
+        )
+
     def forward(
         self,
         edge_vector: Tensor,
@@ -244,7 +280,6 @@ class Backbone(BackboneBase):
         atom_type: Tensor,
         return_all: bool = False,
         scalar_only: bool = False,
-        magmom: Tensor | None = None,
         reciprocal: ReciprocalEdges | None = None,
         *,
         lammps_data=None,
@@ -261,8 +296,8 @@ class Backbone(BackboneBase):
             lammps_data,
         )
 
-    def _prepare_layer_options(self, radial_silu, **unused):
-        return dict(radial_silu=radial_silu)
+    def _prepare_layer_options(self):
+        return [{}] * self.num_layers
 
 
 class BackboneMagnetic(BackboneBase):
@@ -299,7 +334,7 @@ class BackboneMagnetic(BackboneBase):
             scalar_only,
             reciprocal,
             lammps_data,
-            magnetic,
+            **magnetic,
         )
 
     def _moment_harmonics(self, magmom, atom_type):
@@ -314,13 +349,19 @@ class BackboneMagnetic(BackboneBase):
         self,
         m_cut,
         magmom_scale,
-        m_radial_basis_degree,
-        m_radial_mlp_hidden_layers,
-        moment_tp_strategy,
-        tiled_first_layer,
-        indexed_sender_moment,
-        **unused,
+        m_radial_basis_degree=None,
+        m_radial_mlp_hidden_layers=2,
+        moment_tp_strategy="dense",
+        tiled_first_layer=False,
+        indexed_sender_moment=False,
+        magmom_polyadics_mode="by_dataset",
+        collinear_mixing=None,
     ):
+        if collinear_mixing is not None:
+            raise ValueError("collinear_mixing requires collinear mode")
+        if moment_tp_strategy not in ("dense", "sparse"):
+            raise ValueError("moment_tp_strategy must be dense or sparse")
+        self.magmom_polyadics_mode = magmom_polyadics_mode
         if self.magmom_polyadics_mode not in ("by_dataset", "by_species"):
             raise ValueError(
                 "magmom_polyadics_mode must be 'by_dataset' or 'by_species' (the "
@@ -339,13 +380,15 @@ class BackboneMagnetic(BackboneBase):
             r_max=m_cut**2,
         )
 
-        return dict(
+        options = dict(
             m_radial_output_dim=self.magmom_radial_module.output_dim,
             m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
             moment_tp_strategy=moment_tp_strategy,
             tiled_first_layer=tiled_first_layer,
             indexed_sender_moment=indexed_sender_moment,
         )
+
+        return [dict(options, layer_index=i) for i in range(self.num_layers)]
 
 
 class BackboneCollinear(BackboneBase):
@@ -383,20 +426,24 @@ class BackboneCollinear(BackboneBase):
             scalar_only,
             reciprocal,
             lammps_data,
-            magnetic,
+            **magnetic,
         )
 
     def _prepare_layer_options(
         self,
         m_cut,
-        magmom_scale,
-        m_radial_basis_degree,
-        m_radial_mlp_hidden_layers,
-        magnetic_basis_weight_mode,
-        num_atom_types,
-        collinear_mixing,
-        **unused,
+        magmom_scale=None,
+        m_radial_basis_degree=None,
+        m_radial_mlp_hidden_layers=2,
+        magnetic_basis_weight_mode="species_none",
+        collinear_mixing=None,
+        indexed_sender_moment=False,
+        tiled_first_layer=False,
+        moment_tp_strategy="dense",
     ):
+        if indexed_sender_moment or tiled_first_layer or moment_tp_strategy != "dense":
+            raise ValueError("Vector moment strategies require time_reversal mode")
+        num_atom_types = self.atom_embedding.num_embeddings
         # time-even basis of m^2 on [0, m_cut^2], time-odd carrier m / m0
         degree = 2 if m_radial_basis_degree is None else m_radial_basis_degree
         self.magmom_radial_module = ChebyshevBasis(degree=degree, r_max=m_cut**2)
@@ -414,11 +461,13 @@ class BackboneCollinear(BackboneBase):
         scale = torch.as_tensor(1.0 if magmom_scale is None else magmom_scale)
         self.register_buffer("magmom_scale", scale, persistent=False)
 
-        return dict(
+        options = dict(
             m_radial_output_dim=self.magmom_radial_module.output_dim,
             m_radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
             collinear_mixing=collinear_mixing,
         )
+
+        return [options] * self.num_layers
 
 
 def _per_layer(strategy: str | list[str], num_layers: int) -> list[str]:

@@ -16,9 +16,8 @@ def get_dataloader(
     atomic_number: list[int],
     r_cut: float,
     batch_size: int,
-    collinear: bool = False,
+    z2_sym_mode: str = "none",
     column_names: dict | None = None,
-    magnetic: bool = True,
     reciprocal: bool = False,
 ):
     """
@@ -30,12 +29,12 @@ def get_dataloader(
 
     dataset = get_dataset(
         filename=filename,
-        target_names=["energy", "magmom"] if magnetic else ["energy"],
+        target_names=["energy"],
         column_names=column_names,
         r_cut=r_cut,
         atomic_number=atomic_number,
         reciprocal=None if reciprocal else False,
-        collinear=collinear,
+        z2_sym_mode=z2_sym_mode,
     )
 
     return build_dataloader(dataset, batch_size=batch_size)
@@ -90,9 +89,8 @@ def predict(
             r_cut=data_config["r_cut"],
             batch_size=batch_size,
             column_names=data_config.get("column_names"),
-            magnetic="magmom" in data_config.get("target_names", ()),
             reciprocal=getattr(backbone, "radial_sharing", None) == "reciprocal",
-            collinear=data_config.get("collinear", False),
+            z2_sym_mode=backbone.z2_sym_mode,
         )
 
         model.need_stress = False

@@ -30,8 +30,14 @@ class _PairEnergy(nn.Module):
 
 
 def _module(stress_ratio=1.0, forces_ratio=1.0, magnetic_forces_ratio=0.0):
+    pair_energy = _PairEnergy()
+    pair_energy.backbone = nn.Identity()
+    pair_energy.backbone.z2_sym_mode = (
+        "time_reversal" if magnetic_forces_ratio else "none"
+    )
+
     return InteratomicPotentialLitModule(
-        _PairEnergy(),
+        pair_energy,
         loss_hparams=dict(
             type="mse",
             normalize=True,

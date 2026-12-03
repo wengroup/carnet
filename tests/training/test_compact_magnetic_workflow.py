@@ -71,6 +71,9 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         stress=torch.eye(3).tolist(),
         initial_moments=[[1.0, 0.2, 0.3], [-0.7, 0.4, 0.0], [0.3, -0.2, 1.0]],
     )
+    if mode == "collinear":
+        row["initial_moments"] = [2, -2, 1]
+        row["magnetic_forces"] = [[1, 0, 0], [-1, 0, 0], [0, 0, 0]]
     source.write_text(json.dumps([row]))
     shift = tmp_path / "shift.json"
     magnetic_mode = mode in ("collinear", "time_reversal")
@@ -98,6 +101,10 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         "energy": "dft_energy",
         "magmom": "initial_moments",
     }
+    # Moment inputs follow the potential family independently of requested labels.
+    if not magnetic_mode:
+        config["data"]["target_names"].append("magmom")
+
     if magnetic_mode and device == "cpu":
         config["default_dtype"] = "float64"
         scale_mode = (
@@ -222,6 +229,10 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
             assert actual.isfinite().all()
             torch.testing.assert_close(actual, expected, **reload_tol)
         torch.set_default_dtype(torch.float32)
+        if not magnetic_mode:
+            source.write_text(
+                json.dumps([{k: v for k, v in row.items() if k != "initial_moments"}])
+            )
         predicted, reference, counts = predict(
             source, checkpoint, map_location=device, return_references=True
         )
