@@ -361,14 +361,12 @@ def get_dataloaders(
     reciprocal=True,
 ):
     sampling_mode = "standard" if sampling is None else sampling.get("mode", "standard")
-    saved_sources = set()
-    paired_datasets = {}
+    datasets = {}
 
     def load_dataset(filename):
         source = Path(filename).expanduser().resolve()
-        if source in paired_datasets:
-            return paired_datasets[source]
-        should_save = save_processed and source not in saved_sources
+        if source in datasets:
+            return datasets[source]
         dataset = get_dataset(
             filename,
             target_names,
@@ -378,14 +376,10 @@ def get_dataloaders(
             column_names,
             magmom_format=magmom_format,
             magnetic_forces_format=magnetic_forces_format,
-            save_processed=should_save,
+            save_processed=save_processed,
             reciprocal=reciprocal,
         )
-        if should_save and source.suffix.lower() == ".json":
-            saved_sources.add(source)
-
-        if reciprocal:
-            paired_datasets[source] = dataset
+        datasets[source] = dataset
 
         return dataset
 

@@ -18,6 +18,7 @@ def get_dataloader(
     column_names: dict | None = None,
     reciprocal: bool = False,
     magmom_format=None,
+    return_references: bool = True,
 ):
     """
     Get the dataset and loader for prediction.
@@ -28,7 +29,7 @@ def get_dataloader(
 
     dataset = get_dataset(
         filename=filename,
-        target_names=["energy"],
+        target_names=["energy"] if return_references else [],
         column_names=column_names,
         r_cut=r_cut,
         atomic_number=atomic_number,
@@ -40,6 +41,7 @@ def get_dataloader(
     return build_dataloader(dataset, batch_size=batch_size)
 
 
+@torch.no_grad()
 def predict(
     filename: Path,
     checkpoint: Path,
@@ -62,7 +64,8 @@ def predict(
         execution_preset: Override the checkpoint execution settings and device.
         prediction_head: Prediction head to use. Head 0 is the default target.
         magmom_format: Override the saved collinear input format for this dataset.
-        return_references: Include dataset energies and atom counts for evaluation.
+        return_references: Read and return energy labels and atom counts for evaluation.
+            Prediction alone requires only the model inputs.
 
     Returns:
         Predicted energies of shape (N,) on the model device. When requested,
@@ -73,11 +76,15 @@ def predict(
         from carnet.training.presets import execution_settings
 
         map_location, _ = execution_settings(execution_preset, "no_parity")
-    model = load_potential_checkpoint(
-        checkpoint,
-        map_location,
-        execution_preset=execution_preset,
-    ).to(map_location)
+    model = (
+        load_potential_checkpoint(
+            checkpoint,
+            map_location,
+            execution_preset=execution_preset,
+        )
+        .to(map_location)
+        .eval()
+    )
     data_config = model.hparams["other_hparams"]["data"]
     backbone = model.model.backbone
     previous_dtype = torch.get_default_dtype()
@@ -91,16 +98,18 @@ def predict(
             column_names=data_config.get("column_names"),
             reciprocal=getattr(backbone, "radial_sharing", None) == "reciprocal",
             mode=model.model.mode,
+            return_references=return_references,
             magmom_format=magmom_format or data_config.get("magmom_format"),
         )
 
+        model.need_forces = False
         model.need_stress = False
+        model.need_magnetic_forces = False
 
         energy = []
         references = []
         atom_counts = []
         for batch in tqdm.tqdm(loader):
-            batch.pos.requires_grad_(False)
             batch.prediction_head = torch.full(
                 (batch.num_graphs,), prediction_head, dtype=torch.long
             )
@@ -112,7 +121,7 @@ def predict(
             batch = batch.to(model.device)
             e_pred, _, _, _ = model.forward_ema(batch)
 
-            energy.append(e_pred.detach())
+            energy.append(e_pred)
 
         predicted = torch.cat(energy)
         if return_references:

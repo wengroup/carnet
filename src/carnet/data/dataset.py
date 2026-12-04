@@ -340,7 +340,8 @@ class DatasetIP(BaseDataset):
             }
             y = _to_numpy(y)
 
-            y["energy"] = y["energy"].reshape(1)
+            if "energy" in y:
+                y["energy"] = y["energy"].reshape(1)
 
             # stress can be a 3x3 array, or None (e.g. clusters and partially-periodic
             # structures, which carry no stress). _to_numpy passes None through.
@@ -725,8 +726,7 @@ class DatasetTensor(BaseDataset):
         df = pd.read_json(filename, dtype={"pbc": object})
 
         def process_a_row(row):
-            y = {name: row[name] for name in self.target_names}
-            y = _to_numpy(y)
+            y = self._read_targets(row)
 
             # TODO, this is hard coded for `full` and `voigt` tensors
             for k, v in y.items():
@@ -765,6 +765,9 @@ class DatasetTensor(BaseDataset):
 
         return configs
 
+    def _read_targets(self, row):
+        return _to_numpy({name: row[name] for name in self.target_names})
+
     def get_shift_and_scale_tensors(
         self,
     ) -> tuple[dict[int, Tensor], dict[int, Tensor]]:
@@ -801,6 +804,43 @@ class DatasetTensor(BaseDataset):
             raise RuntimeError("Only one target name is allowed.")
 
         return _get_tensor_shifts_and_scales(self, target_names[0])
+
+
+class DatasetAtomicScalar(DatasetTensor):
+    """Read a flat property as one rank-zero tensor per atom.
+
+    Pass ``target_name=None`` to load only the graph inputs for prediction.
+    """
+
+    def __init__(self, filename, target_name, species_map, **kwargs):
+        self.target_column = target_name
+        self.num_atom_types = len(species_map.atomic_numbers_by_type)
+        targets = [] if target_name is None else [target_name + "_natural"]
+        super().__init__(filename, targets, species_map=species_map, **kwargs)
+
+    def _read_targets(self, row):
+        if self.target_column is None:
+            return {}
+
+        values = np.asarray(row[self.target_column], dtype=float)
+        if values.shape != (len(row["atomic_number"]),):
+            raise ValueError(f"{self.target_column} must contain one scalar per atom.")
+
+        return {self.target_names[0]: {"0": values.reshape(-1, 1, 1)}}
+
+    def get_shift_and_scale_tensors(self):
+        """Return the per-species mean and population standard deviation at rank zero."""
+        values = self._data.y[self.target_names[0]]["0"]
+        types = self._data.atom_type
+        shifts = values.new_zeros(self.num_atom_types, 1, 1)
+        scales = torch.ones_like(shifts)
+        for species in types.unique():
+            std, mean = torch.std_mean(values[types == species], correction=0)
+            shifts[species] = mean
+            if std > 0:
+                scales[species] = std
+
+        return {0: shifts}, {0: scales}
 
 
 class DatasetMultiTask(DatasetTensor):

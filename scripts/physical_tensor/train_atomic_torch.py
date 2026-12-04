@@ -1,74 +1,21 @@
 """Train atomic tensor predictions with the custom PyTorch trainer."""
 
+import argparse
 import itertools
 import os
-import shutil
 from pathlib import Path
 from pprint import pprint
 
 import lightning as L
 import pandas as pd
 import torch
-from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.dataset import DatasetTensor
-from carnet.data.species import SpeciesMap
 from carnet.model.tensor_model import AtomicTensorModel
+from carnet.training.atomic_data import get_atomic_dataloaders
 from carnet.training.config import read_config
 from carnet.training.trainer import TensorPyTorchTrainer
 from carnet.training.utils import get_git_commit
-
-
-def get_dataset(
-    filename: Path, target_names: list[str], atomic_number: list[int], r_cut: float
-):
-    dataset = DatasetTensor(
-        filename=filename,
-        target_names=target_names,
-        r_cut=r_cut,
-        species_map=SpeciesMap(atomic_number),
-        log=False,
-    )
-
-    return dataset
-
-
-def get_dataloaders(
-    target_name,
-    target_mode,
-    target_signature,
-    target_symmetry,
-    atomic_number,
-    r_cut,
-    trainset_filename,
-    valset_filename,
-    testset_filename,
-    train_batch_size,
-    val_batch_size,
-    test_batch_size,
-):
-    # TODO, check target in dataframe is consistent with target_signature
-
-    names = [target_name + "_natural"]  # Always add natural target
-    if target_mode == "natural":
-        pass
-    elif target_mode in ["full", "voigt"]:
-        names.append(target_name + "_" + target_mode)
-    else:
-        raise ValueError(f"Unknown target mode: {target_mode}.")
-
-    trainset = get_dataset(trainset_filename, names, atomic_number, r_cut)
-    train_loader = DataLoader(
-        trainset, batch_size=train_batch_size, shuffle=True, drop_last=True
-    )
-
-    valset = get_dataset(valset_filename, names, atomic_number, r_cut)
-    val_loader = DataLoader(valset, batch_size=val_batch_size, shuffle=False)
-
-    testset = get_dataset(testset_filename, names, atomic_number, r_cut)
-    test_loader = DataLoader(testset, batch_size=test_batch_size, shuffle=False)
-
-    return train_loader, val_loader, test_loader
 
 
 def update_data_configs(config: dict) -> dict:
@@ -178,7 +125,9 @@ def update_loss_configs(config: dict) -> dict:
     )
 
     config["loss"]["target_name"] = target_name
-    config["loss"]["target_mode"] = target_mode
+    config["loss"]["target_mode"] = (
+        "natural" if target_mode == "scalar" else target_mode
+    )
     config["loss"]["target_signature"] = target_signature
     config["loss"]["target_symmetry"] = target_symmetry
 
@@ -199,7 +148,9 @@ def main(config: dict):
 
     # Load data
     config = update_data_configs(config)
-    train_loader, val_loader, test_loader = get_dataloaders(**config["data"])
+    train_loader, val_loader, test_loader = get_atomic_dataloaders(
+        use_selector=False, **config["data"]
+    )
 
     # Get model
     checkpoint_path = config.pop("checkpoint_path")
@@ -268,11 +219,14 @@ def main(config: dict):
 if __name__ == "__main__":
     config_file = Path(__file__).resolve().parent / "configs" / "shielding.yaml"
 
-    config = read_config(config_file)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("config", nargs="?", default=config_file, type=Path)
+    config = read_config(parser.parse_args().config)
     pprint(config)
 
     # Set wandb proxy
-    os.environ["WANDB_BASE_URL"] = config.pop("wandb_base_url")
+    if "wandb_base_url" in config:
+        os.environ["WANDB_BASE_URL"] = config.pop("wandb_base_url")
 
     ## If the above does not work, use the below
     # import swanlab
@@ -282,6 +236,3 @@ if __name__ == "__main__":
     # swanlab.sync_wandb(wandb_run=False)
 
     main(config)
-
-    # Remove the processed data directory
-    shutil.rmtree("./processed", ignore_errors=True)

@@ -2,7 +2,6 @@
 
 import itertools
 import os
-import shutil
 from pathlib import Path
 from pprint import pprint
 
@@ -282,6 +281,3 @@ if __name__ == "__main__":
     # swanlab.sync_wandb(wandb_run=False)
 
     main(config)
-
-    # Remove the processed data directory
-    shutil.rmtree("./processed", ignore_errors=True)

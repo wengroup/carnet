@@ -86,6 +86,7 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         / "configs"
         / f"{mode}.yaml"
     )
+    config["data"]["atomic_number"] = [26]
     for split in ("train", "val", "test"):
         config["data"][f"{split}set_filename"] = str(source)
         config["data"][f"{split}_batch_size"] = 1
@@ -223,6 +224,13 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
             )
         predicted, reference, counts = predict(
             source, checkpoint, map_location=device, return_references=True
+        )
+        unlabeled = tmp_path / "unlabeled.json"
+        unlabeled.write_text(
+            json.dumps([{k: v for k, v in row.items() if k != "dft_energy"}])
+        )
+        torch.testing.assert_close(
+            predict(unlabeled, checkpoint, map_location=device), predicted, **reload_tol
         )
         assert reference.tolist() == [row["dft_energy"]]
         assert counts.tolist() == [len(row["atomic_number"])]

@@ -1,0 +1,42 @@
+seed_everything: 35
+default_dtype: float32
+checkpoint_path: null
+data:
+  target_name: magmom_bader_scalar
+  target_mode: scalar
+  target_signature: { 0: 1 }
+  # Example splits for exercising the workflow on the same small sample.
+  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.2/matpes_n20.json
+  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.2/matpes_n20.json
+  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.2/matpes_n20.json
+  r_cut: 5.0
+  train_batch_size: 4
+  val_batch_size: 4
+  test_batch_size: 4
+model:
+  F: 8
+  max_L: 2
+  num_layers: 2
+  num_average_neigh: auto
+  target_shift: auto
+  target_scale: auto
+loss:
+  type: mse
+  ratio: { 0: 1.0 }
+metrics:
+  type: mae
+optimizer:
+  class_path: torch.optim.AdamW
+  init_args: { lr: 0.002 }
+lr_scheduler: {}
+ema:
+  beta: 0.99
+  update_after_step: 0
+  update_every: 1
+  include_online_model: false
+trainer:
+  max_epochs: 2
+  accelerator: cpu
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args: { monitor: val_ema/mae_rank-0, mode: min }

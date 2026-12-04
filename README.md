@@ -17,13 +17,9 @@ conda activate carnet
 Follow the [official PyTorch installation guide](https://pytorch.org/get-started/locally)
 to install PyTorch for your platform and CUDA version.
 
-**3. Install `natt`**
+**3. Clone and install CarNet**
 
-```bash
-pip install git+https://github.com/mjwen/natt.git
-```
-
-**4. Clone and install CarNet**
+Installing CarNet also installs Natto with its tensor operations (`natto[ops]`).
 
 ```bash
 git clone https://github.com/mjwen/carnet.git
@@ -35,6 +31,13 @@ To include optional dependencies for testing:
 
 ```bash
 pip install -e ".[test]"
+```
+
+The legacy full-storage comparison tests and the historical natural tensor product
+example also require `natt`:
+
+```bash
+pip install git+https://github.com/mjwen/natt.git
 ```
 
 ## Features
@@ -49,13 +52,13 @@ pip install -e ".[test]"
 If you use CarNet in your work, please cite:
 
 ```bibtex
-@article{chen2025carnet,
-  title   = {Atomistic Machine Learning with Cartesian Natural Tensors},
-  author  = {Qun Chen and A. S. L. Subrahmanyam Pattamatta and David J. Srolovitz and Mingjian Wen},
-  year    = {2025},
-  eprint  = {2510.04015},
-  archivePrefix = {arXiv},
-  primaryClass  = {cond-mat.mtrl-sci},
-  doi     = {10.48550/arXiv.2510.04015},
+@article{chen2026carnet,
+  title   = {Atomistic machine learning with irreducible {Cartesian} natural tensors},
+  author  = {Qun Chen and A. S. L. Subrahmanyam Pattamatta and Boyu Wang and David J. Srolovitz and Mingjian Wen},
+  journal = {Nature Communications},
+  year    = {2026},
+  volume  = {17},
+  pages   = {10282},
+  doi     = {10.1038/s41467-026-77263-z},
 }
 ```

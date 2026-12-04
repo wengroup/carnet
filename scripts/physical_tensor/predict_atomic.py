@@ -8,7 +8,7 @@ from torch import Tensor
 from torch_geometric.loader.dataloader import DataLoader
 
 from carnet.data.convert import Converter
-from carnet.data.dataset import DatasetTensor
+from carnet.data.dataset import DatasetAtomicScalar, DatasetTensor
 from carnet.data.species import SpeciesMap
 from carnet.model.tensor_model import AtomicTensorModel
 from carnet.training.pl_tensor_model import AtomicTensorLitModule
@@ -21,6 +21,7 @@ def get_dataloader(
     atomic_number: list[int],
     r_cut: float,
     batch_size: int,
+    scalar: bool = False,
 ):
     """
     Get the dataset and loader for prediction.
@@ -29,13 +30,19 @@ def get_dataloader(
     set.
     """
 
-    dataset = DatasetTensor(
-        filename=filename,
-        target_names=(target_name, "atomic_selector"),
-        r_cut=r_cut,
-        species_map=SpeciesMap(atomic_number),
-        log=False,
-    )
+    species_map = SpeciesMap(atomic_number)
+    if scalar:
+        dataset = DatasetAtomicScalar(
+            filename, None, species_map, r_cut=r_cut, log=False
+        )
+    else:
+        dataset = DatasetTensor(
+            filename,
+            (target_name, "atomic_selector"),
+            r_cut=r_cut,
+            species_map=species_map,
+            log=False,
+        )
 
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=False)
 
@@ -55,7 +62,7 @@ def predict(
     Args:
         target_name: Name of the target to predict.
         filename: Path to the file containing the dataset to make predictions.
-        checkpoint: Path to the checkpoint file.
+        checkpoint: Lightning .ckpt file produced by train_atomic.py.
         map_location: Device to load the model on and run the predictions.
 
     Returns:
@@ -74,6 +81,7 @@ def predict(
         atomic_number=data_config["atomic_number"],
         r_cut=data_config["r_cut"],
         batch_size=batch_size,
+        scalar=data_config.get("target_mode") == "scalar",
     )
 
     model = load_model(
@@ -107,6 +115,12 @@ def compute_metrics(target_name, symmetry, filename, checkpoint):
     # Get references
     df = pd.read_json(filename)
     ref = df[target_name].to_list()
+    if not isinstance(ref[0], dict):
+        reference = torch.cat([torch.as_tensor(row) for row in ref])
+        prediction = predict(target_name, filename, checkpoint)[0].flatten()
+        print(f"Atomic scalar MAE: {(prediction - reference).abs().mean():.4f}")
+
+        return
     ref = process_dict(ref)
     ref = {int(k): v for k, v in ref.items()}
 

@@ -502,3 +502,34 @@ def test_periodic_slab_requires_full_rank_cell(tmp_path):
     boxed = DatasetIP(source, [*targets, "stress"], r_cut=1.5)[0]
     assert not boxed.y["has_stress_label"].item()
     assert boxed.shift_vector.any()
+
+
+def test_atomic_scalar_labels_and_species_normalization(tmp_path):
+    """Flat labels keep atom order and use independent statistics for each species."""
+    import json
+
+    from carnet.data.dataset import DatasetAtomicScalar
+
+    path = tmp_path / "scalar.json"
+    rows = [
+        dict(atomic_number=[8, 1], coords=[[0, 0, 0], [1, 0, 0]], charge=[9, 1e-8]),
+        dict(atomic_number=[1, 1], coords=[[0, 0, 0], [2, 0, 0]], charge=[3e-8, 5e-8]),
+    ]
+    path.write_text(json.dumps(rows))
+    dataset = DatasetAtomicScalar(path, "charge", SpeciesMap([1, 8]), log=False)
+    shift, scale = dataset.get_shift_and_scale_tensors()
+    torch.testing.assert_close(
+        dataset[0].y["charge_natural"]["0"].flatten(),
+        torch.tensor([9.0, 1e-8]),
+        atol=0,
+        rtol=1e-6,
+    )
+    torch.testing.assert_close(
+        shift[0].flatten(), torch.tensor([3e-8, 9.0]), atol=0, rtol=1e-6
+    )
+    torch.testing.assert_close(
+        scale[0].flatten(),
+        torch.tensor([(8 / 3) ** 0.5 * 1e-8, 1.0]),
+        atol=0,
+        rtol=1e-6,
+    )
