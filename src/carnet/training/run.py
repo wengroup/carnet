@@ -119,14 +119,15 @@ def resolve_training_settings(
             )
             for key in ("accelerator", "devices"):
                 if key in checkpoint_settings["trainer"]:
-                    training_settings["trainer"][key] = checkpoint_settings["trainer"][
-                        key
-                    ]
+                    training_settings["trainer"].setdefault(
+                        key, checkpoint_settings["trainer"][key]
+                    )
 
     if preset:
         training_settings["model"].update(
             _apply_training_preset(preset, mode, training_settings["trainer"])
         )
+    _check_training_backend(training_settings["model"], training_settings["trainer"])
     torch.set_default_dtype(
         getattr(torch, training_settings.get("default_dtype", "float32"))
     )
@@ -166,6 +167,10 @@ def resolve_finetune_settings(
         backend_options = _apply_training_preset(
             preset, mode, training_settings["trainer"]
         )
+    _check_training_backend(
+        saved_model | training_settings["model"] | backend_options,
+        training_settings["trainer"],
+    )
     training_settings["model_storage"] = "compact"
     sharing = (training_settings["model"] | backend_options).get(
         "radial_sharing", saved_model.get("radial_sharing", "reciprocal")
@@ -180,7 +185,7 @@ def resolve_finetune_settings(
 
 
 def _apply_training_preset(preset: str, mode: str, trainer: dict) -> dict:
-    """Apply a preset's device to the trainer and return its model settings.
+    """Apply preset defaults for omitted trainer settings and return operator settings.
 
     Args:
         preset: Execution preset name.
@@ -191,9 +196,25 @@ def _apply_training_preset(preset: str, mode: str, trainer: dict) -> dict:
         Operator settings for the selected mode.
     """
     device, settings = execution_settings(preset, mode)
-    trainer.update(accelerator="gpu" if device == "cuda" else "cpu", devices=1)
+    trainer.setdefault("accelerator", "gpu" if device == "cuda" else "cpu")
+    trainer.setdefault("devices", 1)
 
     return settings
+
+
+def _check_training_backend(model: dict, trainer: dict) -> None:
+    backend = model.get("backend", "torch")
+    if backend in ("triton", "tilelang"):
+        accelerator = trainer.get("accelerator", "auto")
+        if (
+            accelerator not in ("auto", "gpu", "cuda")
+            or not torch.cuda.is_available()
+            or torch.version.hip
+        ):
+            raise ValueError(
+                f"The {backend!r} backend requires CUDA. "
+                f"Check trainer.accelerator ({accelerator!r}) and CUDA availability."
+            )
 
 
 def _config_for_mode(mode: str):

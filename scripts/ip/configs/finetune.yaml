@@ -2,7 +2,7 @@ seed_everything: 35
 default_dtype: float32
 
 # Checkpoint for the pretrained interatomic potential.
-checkpoint_path: ./last_epoch.ckpt # required pretrained checkpoint
+checkpoint_path: ../pretrained/best.ckpt # replace with the best checkpoint path from training
 
 data:
   # Dataset must include:
@@ -10,8 +10,8 @@ data:
   # - `energy` (scalar)
   #
   # The below target are optional;
-  # - `forces` (gradients of energy w.r.t. atomic positions, shape (N, 3)) labels.
-  # - `stress` (gradients of energy w.r.t. strain, shape (6,)) labels.
+  # - `forces` (negative energy gradients w.r.t. atomic positions, shape (N, 3)) labels.
+  # - `stress` (energy gradient w.r.t. strain divided by volume, shape (3, 3)) labels.
   #
   trainset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
   valset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json

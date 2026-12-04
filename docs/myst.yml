@@ -1,0 +1,28 @@
+version: 1
+project:
+  title: CarNet user guide
+  toc:
+    - file: index.md
+    - title: Getting started
+      children:
+        - file: getting-started/installation.md
+        - file: getting-started/quickstart.md
+    - title: Training a potential
+      children:
+        - file: training/prepare-data.md
+        - file: training/train-and-evaluate.md
+        - file: training/fine-tuning.md
+    - title: Using a potential
+      children:
+        - file: simulation/ase.md
+        - file: simulation/lammps.md
+        - file: simulation/build-lammps.md
+    - file: magnetic-potentials.md
+    - title: Structure–property prediction
+      children:
+        - file: properties/elastic-tensors.md
+    - file: backends-and-devices.md
+    - file: faq.md
+    - file: development.md
+site:
+  template: https://github.com/jupyter-book/myst-theme/releases/download/myst-to-react%401.4.1/book-theme.zip

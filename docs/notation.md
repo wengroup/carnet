@@ -1,11 +1,10 @@
 # Implementation notation
 
-## Variable
-The below notation are used (as much as possible) to denote different tensors:
+When reading CarNet’s source code, use the following symbols to identify the tensors in a calculation. For the physical quantities and array shapes in a training dataset, see [Prepare your data](training/prepare-data.md).
 
-- t, s: general tensor, without any consideration of symmetry
-- u, v: symmetric tensor
-- x, y, z: natural tensor (symmetric and traceless)
-- a, b, c: rank-1 tensors (vectors)
-
-## Shape
+| Symbols | Meaning |
+|---|---|
+| `t`, `s` | General tensors |
+| `u`, `v` | Symmetric tensors |
+| `x`, `y`, `z` | Natural tensors (symmetric and traceless) |
+| `a`, `b`, `c` | Vectors (rank-one tensors) |

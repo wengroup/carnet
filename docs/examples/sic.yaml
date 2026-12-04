@@ -1,0 +1,66 @@
+seed_everything: 35
+default_dtype: float32
+execution_preset: torch
+checkpoint_path: null
+
+data:
+  trainset_filename: ../examples/dataset/SiC.json
+  valset_filename: ../examples/dataset/SiC.json
+  testset_filename: ../examples/dataset/SiC.json
+  atomic_number: [6, 14]
+  target_names: [energy, forces]
+  r_cut: 3.5
+  train_batch_size: 2
+  val_batch_size: 2
+  test_batch_size: 2
+
+model:
+  mode: no_parity
+  F: 4
+  num_layers: 1
+  feature_max_L: 1
+  polyadics_max_L: 1
+  max_degree: 2
+  num_average_neigh: auto
+  atomic_energy_shift: auto
+  atomic_energy_scale: auto
+
+loss:
+  type: mse
+  normalize: true
+  energy_ratio: 1.0
+  forces_ratio: 1.0
+  stress_ratio: 0.0
+metrics:
+  type: mae
+  normalize: true
+optimizer:
+  class_path: torch.optim.AdamW
+  init_args:
+    lr: 0.001
+lr_scheduler:
+  class_path: torch.optim.lr_scheduler.CosineAnnealingLR
+  init_args:
+    T_max: 20
+ema:
+  beta: 0.99
+  update_after_step: 0
+  update_every: 1
+  include_online_model: false
+trainer:
+  max_epochs: 20
+  accelerator: cpu
+  inference_mode: false
+  logger:
+    class_path: lightning.pytorch.loggers.CSVLogger
+    init_args:
+      save_dir: logs
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        dirpath: .
+        filename: best
+        enable_version_counter: false
+        monitor: val_ema/mae_f
+        mode: min
+        save_top_k: 1

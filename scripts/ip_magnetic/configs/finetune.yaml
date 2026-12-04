@@ -2,7 +2,7 @@ seed_everything: 35
 default_dtype: float32
 
 # Checkpoint for the pretrained magnetic interatomic potential.
-checkpoint_path: ./last_epoch.ckpt # required pretrained checkpoint
+checkpoint_path: ../pretrained/best.ckpt # replace with the best checkpoint path from training
 
 data:
   # For a collinear checkpoint, declare the format of the fine-tuning data:
@@ -14,9 +14,9 @@ data:
   # - `magmom` (per-atom magnetic moment vectors, shape (N, 3))
   #
   # The below target are optional;
-  # - `forces` (gradients of energy w.r.t. atomic positions, shape (N, 3)) labels.
-  # - `stress` (gradients of energy w.r.t. strain, shape (6,)) labels.
-  # - `magnetic_forces` (gradients of energy w.r.t. magmom, shape (N, 3)) labels.
+  # - `forces` (negative energy gradients w.r.t. atomic positions, shape (N, 3)) labels.
+  # - `stress` (energy gradient w.r.t. strain divided by volume, shape (3, 3)) labels.
+  # - `magnetic_forces` (negative energy gradients w.r.t. magmom, shape (N, 3)) labels.
   #
   trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
   valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json

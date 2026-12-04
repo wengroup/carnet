@@ -1,64 +1,31 @@
 # CarNet
 
-Cartesian Natural Tensor Networks - atomistic machine learning for interatomic
-potentials, scalar properties, tensorial properties and beyond.
+CarNet (Cartesian Natural Tensor Networks) learns interatomic potentials and material properties from atomic structures.
 
-## Installation
-
-**1. Create a conda environment** (recommended)
-
-```bash
-conda create -n carnet python=3.11
-conda activate carnet
-```
-
-**2. Install PyTorch**
-
-Follow the [official PyTorch installation guide](https://pytorch.org/get-started/locally)
-to install PyTorch for your platform and CUDA version.
-
-**3. Clone and install CarNet**
-
-Installing CarNet also installs Natto with its tensor operations (`natto[ops]`).
-
-```bash
-git clone https://github.com/mjwen/carnet.git
-cd carnet
-pip install -e .
-```
-
-To include optional dependencies for testing:
-
-```bash
-pip install -e ".[test]"
-```
-
-The legacy full-storage comparison tests and the historical natural tensor product
-example also require `natt`:
-
-```bash
-pip install git+https://github.com/mjwen/natt.git
-```
+[Documentation](docs/)
 
 ## Features
 
-- **Interatomic potentials**: train machine learning interatomic potentials with interfaces for:
-  - [ASE](https://wiki.fysik.dtu.dk/ase) via a calculator
-  - [LAMMPS](https://www.lammps.org) via the [MLIAP](https://docs.lammps.org/Build_extras.html#ml-iap) package
-- **Tensorial properties**: predict tensorial properties (e.g. polarizability, dielectric tensors, elastic tensors) of molecules and materials
+**Models**
+
+- **Interatomic potentials** learn energies from atomic structures and provide derived quantities such as forces and stress.
+- **Magnetic potentials** also take atomic moments as inputs, so they can distinguish spin arrangements at the same geometry. Both collinear and noncollinear moments are supported.
+- **Structure–property models** predict scalar and tensor properties directly from a structure, including polarizability and elastic stiffness tensors.
+
+**Simulators.** Load a trained potential into ASE to calculate energies and relax structures, or export it to LAMMPS through ML-IAP for molecular dynamics.
+
+**Backends.** Run training and inference with PyTorch on a CPU or GPU. On NVIDIA GPUs, Triton and TileLang provide specialized kernels for CarNet’s tensor operations.
+
+## Get started
+
+[Install CarNet](docs/getting-started/installation.md), then train your first potential on the bundled silicon carbide dataset with the [SiC quickstart](docs/getting-started/quickstart.md).
 
 ## Citation
 
-If you use CarNet in your work, please cite:
+If you use CarNet in your work, please cite the CarNet paper.
 
-```bibtex
-@article{chen2026carnet,
-  title   = {Atomistic machine learning with irreducible {Cartesian} natural tensors},
-  author  = {Qun Chen and A. S. L. Subrahmanyam Pattamatta and Boyu Wang and David J. Srolovitz and Mingjian Wen},
-  journal = {Nature Communications},
-  year    = {2026},
-  volume  = {17},
-  pages   = {10282},
-  doi     = {10.1038/s41467-026-77263-z},
-}
-```
+> [**Atomistic machine learning with irreducible Cartesian natural tensors**](https://doi.org/10.1038/s41467-026-77263-z). Qun Chen, A. S. L. Subrahmanyam Pattamatta, Boyu Wang, David J. Srolovitz, and Mingjian Wen. *Nature Communications*, 17, 10282, 2026.
+
+If you use the dedicated Triton or TileLang kernels, please also cite the following paper.
+
+> [**Reusable operators for irreducible Cartesian tensor decomposition and coupling**](https://doi.org/10.1063/5.0359423). Mingjian Wen. *The Journal of Chemical Physics*, 165, 194109, 2026.

@@ -21,6 +21,7 @@ from carnet.model.ip import (
 )
 from carnet.training.config import read_config
 from carnet.training.predict import predict
+from carnet.training.run import resolve_training_settings
 from carnet.training.utils import load_potential_checkpoint
 
 
@@ -46,6 +47,38 @@ class CheckStep(Callback):
         ]
         self.ema_energy = module.forward_ema(self.batch.clone())[0].detach().clone()
         module.train()
+
+
+def test_training_device_precedence(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    config = read_config(
+        Path(train_ip.__file__).with_name("configs") / "no_parity.yaml"
+    )
+    config["trainer"].update(accelerator="gpu", devices=[1])
+    settings = resolve_training_settings(config)
+    assert settings["model"]["backend"] == "torch"
+    assert settings["trainer"]["accelerator"] == "gpu"
+    assert settings["trainer"]["devices"] == [1]
+
+    config["execution_preset"] = "rtx5090-triton"
+    config["trainer"]["accelerator"] = "cpu"
+    with pytest.raises(ValueError, match="requires CUDA"):
+        resolve_training_settings(config)
+
+
+@pytest.mark.parametrize("backend", ["triton", "tilelang"])
+def test_manual_backend_requires_cuda(tmp_path, monkeypatch, backend):
+    monkeypatch.chdir(tmp_path)
+    config = read_config(
+        Path(train_ip.__file__).with_name("configs") / "no_parity.yaml"
+    )
+    del config["execution_preset"]
+    config["model"]["backend"] = backend
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    for accelerator in ("cpu", "auto", "gpu"):
+        config["trainer"]["accelerator"] = accelerator
+        with pytest.raises(ValueError, match="requires CUDA"):
+            resolve_training_settings(config)
 
 
 @pytest.mark.parametrize("mode", ["no_parity", "parity", "collinear", "noncollinear"])
@@ -148,6 +181,7 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
                 target_backend = "torch"
                 if mode == "collinear" and torch.cuda.is_available():
                     warm_start["execution_preset"] = "rtx5090-triton"
+                    warm_start["trainer"]["accelerator"] = "gpu"
                     target_backend = "triton"
                 finetune_script = finetune_magnetic if magnetic_mode else finetune_ip
                 requested = copy.deepcopy(warm_start)

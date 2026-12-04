@@ -3,8 +3,8 @@ default_dtype: float32
 # If null, train from scratch; otherwise, resume training from this checkpoint.
 checkpoint_path: null
 
-# Select the device and tensor-product backend for compact training.
-# Use torch for a CPU trial, or rtx5090-triton or rtx5090-tilelang for one GPU.
+# Select compact operator settings. The torch preset works on CPU and GPU.
+# For an RTX 5090 preset, set trainer.accelerator to gpu.
 # Each preset supplies operator settings for the symmetry selected under model.
 execution_preset: torch
 
