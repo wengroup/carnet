@@ -179,7 +179,6 @@ class BesselBasis(nn.Module):
         return self.prefactor * self.freqs * torch.sinc(self.freqs * r_ / torch.pi)
 
 
-@torch.jit.script
 def dimenet_envelope(r: Tensor, r_cut: Tensor, p: int = 6):
     """The envelope function used in DimNet.
 
