@@ -129,8 +129,19 @@ def test_batched_reciprocal_training(tmp_path, monkeypatch):
         test_batch_size=3,
         target_names=["energy"],
     )
+    unpaired_source = tmp_path / "unpaired.json"
+    unpaired_source.write_bytes(source.with_suffix(".json").read_bytes())
+    DatasetIP(
+        unpaired_source, ["energy"], r_cut=3.0, reciprocal=False, save_processed=True
+    )
+    with pytest.raises(ValueError, match="Missing reciprocal indices"):
+        get_dataloaders(
+            **(loader_args | {"trainset_filename": unpaired_source.with_suffix(".pt")}),
+            radial_sharing="reciprocal",
+        )
+
     _, paired, _ = get_dataloaders(**loader_args)
-    _, directed, _ = get_dataloaders(**loader_args, reciprocal=False)
+    _, directed, _ = get_dataloaders(**loader_args, radial_sharing="directed")
 
     batch = next(iter(paired))
     assert batch.reciprocal.reverse_edge.numel() == 2

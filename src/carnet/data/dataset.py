@@ -272,20 +272,19 @@ class DatasetIP(BaseDataset):
         log: bool = True,
         column_names: Mapping[str, str] | None = None,
         save_processed: bool = False,
-        reciprocal: bool | None = True,
+        reciprocal: bool = True,
         species_map: SpeciesMap | None = None,
     ):
         """
         Args:
             species_map: Attach model-specific compact types after loading the graphs.
             reciprocal: True requires reciprocal maps and False disables them.
-                None builds maps for JSON and uses any maps saved in processed data.
             For all other args, see :class:`BaseDataset`.
         """
         unsupported = set(target_names) - self.target_fields
         if unsupported:
             raise ValueError(f"Unsupported IP targets: {sorted(unsupported)}")
-        if reciprocal is not False and Path(filename).suffix.lower() == ".json":
+        if reciprocal and Path(filename).suffix.lower() == ".json":
             pre_transform = (
                 add_reciprocal_indices
                 if pre_transform is None
@@ -310,7 +309,7 @@ class DatasetIP(BaseDataset):
             raise ValueError(
                 "Missing reciprocal indices. Regenerate the processed dataset from JSON."
             )
-        if reciprocal is False and "reciprocal_index" in self._data:
+        if not reciprocal and "reciprocal_index" in self._data:
             for key in ("reciprocal_index", "radial_row"):
                 del self._data[key]
                 if self.slices is not None:

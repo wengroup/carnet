@@ -16,7 +16,7 @@ def get_dataloader(
     batch_size: int,
     mode: str = "no_parity",
     column_names: dict | None = None,
-    reciprocal: bool = False,
+    radial_sharing: str = "directed",
     magmom_format=None,
     return_references: bool = True,
 ):
@@ -33,7 +33,7 @@ def get_dataloader(
         column_names=column_names,
         r_cut=r_cut,
         atomic_number=atomic_number,
-        reciprocal=None if reciprocal else False,
+        radial_sharing=radial_sharing,
         mode=mode,
         magmom_format=magmom_format,
     )
@@ -96,7 +96,7 @@ def predict(
             r_cut=data_config["r_cut"],
             batch_size=batch_size,
             column_names=data_config.get("column_names"),
-            reciprocal=getattr(backbone, "radial_sharing", None) == "reciprocal",
+            radial_sharing=backbone.radial_sharing,
             mode=model.model.mode,
             return_references=return_references,
             magmom_format=magmom_format or data_config.get("magmom_format"),

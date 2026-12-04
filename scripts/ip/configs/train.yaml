@@ -1,0 +1,218 @@
+seed_everything: 35
+default_dtype: float32
+
+# Leave null to train from scratch, or supply a checkpoint path to resume.
+checkpoint_path: null
+
+# Select how CarNet evaluates the tensor operations for the chosen model mode.
+#   `torch`            Use PyTorch operations on CPU or GPU.
+#   `rtx5090-triton`   Use fused Triton kernels tuned for the NVIDIA RTX 5090.
+#   `rtx5090-tilelang` Use fused TileLang kernels tuned for the NVIDIA RTX 5090.
+# Set `trainer.accelerator` to `gpu` for either RTX 5090 preset or to run `torch` on GPU.
+execution_preset: torch
+
+data:
+  # Dataset files can be raw JSON or processed `.pt` files.
+  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.2/matpes_n20.json
+  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.2/matpes_n20.json
+  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.2/matpes_n20.json
+
+  # For JSON inputs, save the processed dataset beside the source (train.json -> train.pt).
+  # Existing files are preserved. For .pt inputs, `save_processed: true` is ignored with a warning.
+  save_processed: false
+
+  # Training targets in the dataset.
+  target_names:
+    - energy
+    - forces
+    - stress
+
+  r_cut: 6.0
+
+  # `batch_size_mode` determines how to read the train, validation, and test batch sizes below.
+  #   `graph`: Number of structures per batch. Each structure counts as one graph.
+  #   `edge`:  Pack whole structures using their total number of neighbor edges as the budget.
+  #   `node`:  Pack whole structures using their total number of atoms as the budget.
+  # For example, `edge` mode with `train_batch_size: 45000` targets 45,000 edges per
+  # training batch. The number of structures per batch varies with their neighbor counts.
+  batch_size_mode: edge
+  train_batch_size: 45000
+  val_batch_size: 45000
+  test_batch_size: 45000
+
+model:
+  # Choose how the nonmagnetic model represents spatial inversion (r -> -r).
+  #   `no_parity`: Use one feature sector. With `tp_path_polar_only: true`,
+  #     a rank-L feature acquires a factor of (-1)^L under inversion, so
+  #     rank-0 features entering the energy are even.
+  #   `parity`: Track even and odd features in separate sectors. Under inversion,
+  #     even features keep their sign and odd features change sign. Only even
+  #     scalars enter the energy.
+  mode: no_parity
+
+  # `tp_path_mode` and `tp_path_polar_only` control which tensor-product paths are selected.
+  # Options for `tp_path_mode` include `full`, `lite`, and `level`. See the CarNet
+  # manuscript for details.
+  # If `tp_path_polar_only` is true, keep paths that generate polar tensors
+  # and discard paths that generate axial tensors.
+  # The `lite` mode only generates polar tensors, so this flag has no effect there.
+  tp_path_mode: full
+  tp_path_polar_only: true # use polar-only paths in both nonmagnetic modes
+
+  F: 128 # number of channels
+  num_layers: 2 # number of layers
+  num_average_neigh: auto # average number of neighbors (float); `auto` determines it from the training set
+
+  # ZBL repulsion
+  use_zbl: false # use ZBL potential for short-range repulsion
+  zbl_trainable: true # train ZBL parameters; ignored if `use_zbl` is `false`
+
+  # angular
+  feature_max_L: 2 # max rank of propagated hidden natural tensors (max l1 in eq. 11)
+  polyadics_max_L: 2 # max rank of edge-vector polyadics (max l2 in eq. 11)
+  atomic_moment_max_L: null # max rank of atomic moments (max l3 in eq. 11); if `null`, set to max(feature_max_L, polyadics_max_L)
+  hyper_moment_max_L: null # max rank of intermediate hyper moment tensors (max l1 in line 3 of Algorithm 1 in the SI)
+  max_degree: 3 # max correlation degree
+
+  # atomic energy shift and scale
+  # Atomic energy = scale * e + shift, plus a per-element bias if enabled.
+  # For either scale or shift, `null` omits that term. With `auto`, the training
+  # data determine the scale and the fitted per-species energy shifts.
+  atomic_energy_scale: auto
+  atomic_energy_shift: auto
+  element_bias: false
+
+  # radial
+  radial_mlp_hidden_layers: 2
+  radial_basis_degree: 8
+  radial_basis_type: chebyshev # `chebyshev` or `bessel`
+
+  # Weight representations in eq. 6 (z denotes the atomic species):
+  # `species_none`: W_FF'z = W_FF'; a single shared weight used for all species
+  # `species_scale`: W_FF'z = s_F'z * W_FF' * s_Fz; shared weight with
+  #     per-species input (s_Fz) and output (s_F'z) channel scaling
+  # `species_lowrank_<n>`: W_FF'z = W_FF' + U_F'nz * V_nFz; shared weight plus
+  #     a per-species rank-<n> correction (e.g. `species_lowrank_4`)
+  # `species_full`: W_FF'z; a separate dense weight per species
+  atomic_moment_weight_mode: species_none # species_none, species_scale, species_lowrank_<n>, species_full
+
+  # Whether the HyperMoment weights (path weights W_p and degree weights W_l^v)
+  # are species-dependent. Only `species_none` (shared) and `species_full`
+  # (per-species) are supported for the hyper moment.
+  hyper_moment_weight_mode: species_none # species_none, species_full
+
+  # The weight in eq. 8 supports the same options as `atomic_moment_weight_mode`.
+  # This is used only when `residual` is true and `use_linear_channel_residual` is true.
+  residual_weight_mode: species_full # species_none, species_scale, species_lowrank_<n>, species_full
+
+  # output
+  output_mlp_hidden_layers: 2
+
+loss:
+  type: huber # choose `mse`, `mae`, or `huber`
+
+  # Huber delta, only used if type is `huber`. Must be a dict keyed by property
+  # (`energy`, `forces`, `stress`). Each value is either a scalar delta, or a stepwise
+  # schedule `{threshold: [...], delta: [...]}`: `threshold` gives N increasing edges
+  # t1 < t2 < ... < tN and `delta` gives N+1 per-bin deltas d1, ..., d(N+1); the bin is
+  # chosen by the absolute reference value of each loss element. For example, with N=3,
+  # a reference value x (e.g. a force component) uses delta:
+  #     d1 if        |x| < t1   (bin 0)
+  #     d2 if  t1 <= |x| < t2   (bin 1)
+  #     d3 if  t2 <= |x| < t3   (bin 2)
+  #     d4 if  t3 <= |x|        (bin 3)
+  # A smaller delta narrows the quadratic (L2) region (which is |error| <= delta), so that
+  # element crosses into the linear (L1) regime sooner and its gradient is capped at the
+  # (smaller) delta. A scalar delta uses a single bin for that property.
+  delta:
+    energy: 0.01
+    forces: 0.01
+    # To use a stepwise schedule for forces instead, replace the scalar above with a dict
+    # (fill in your own numeric values for the placeholders):
+    # forces:
+    #   threshold: [t1, t2, t3]      # N increasing edges
+    #   delta: [d1, d2, d3, d4]      # N+1 per-bin deltas
+    stress: 0.01
+
+  energy_ratio: 1.0
+  forces_ratio: 1.0
+  # CarNet uses the convention virial = -stress * volume.
+  # Positive diagonal components of the stress tensor indicate tension along
+  # the corresponding axis. Negative components on the diagonal indicate compression.
+  # Some DFT codes (e.g., VASP) use the opposite convention.
+  #
+  # If `stress_ratio` is 0 or not set, stress is not used in training.
+  stress_ratio: 10.0
+  normalize: true # normalize energy by number of atoms
+
+metrics:
+  type: mae
+  normalize: true # normalize energy by number of atoms
+
+# exponential moving average, https://github.com/lucidrains/ema-pytorch
+ema:
+  beta: 0.999
+  update_after_step: 1000
+  update_every: 1
+  power: 0.75
+  include_online_model: false
+
+optimizer:
+  class_path: torch.optim.AdamW
+  init_args:
+    lr: 5.0e-4
+    weight_decay: 1.0e-8
+
+lr_scheduler:
+  class_path: torch.optim.lr_scheduler.CosineAnnealingLR
+  init_args:
+    T_max: 2 # should be equal to trainer.max_epochs
+    eta_min: 1.0e-5 # minimum learning rate
+
+# lr_scheduler:
+#  monitor: val_ema/mae_f
+#  class_path: torch.optim.lr_scheduler.ReduceLROnPlateau
+#  init_args:
+#    mode: min
+#    factor: 0.8
+#    patience: 100
+
+trainer:
+  max_epochs: 2
+  accelerator: cpu
+  num_nodes: 1
+  check_val_every_n_epoch: 1
+  log_every_n_steps: 50
+  detect_anomaly: false
+  inference_mode: false # allow gradients for force evaluation during validation and testing
+  gradient_clip_val: 100.0
+
+  logger:
+    class_path: lightning.pytorch.loggers.wandb.WandbLogger
+    init_args:
+      project: carnet_proj
+
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelSummary
+      init_args:
+        max_depth: -1
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args:
+        logging_interval: null
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        monitor: val_ema/mae_f
+        mode: min
+        save_top_k: 3
+        verbose: false
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val_ema/mae_f
+        mode: min
+        patience: 30
+        verbose: true
+    # Prints one compact summary line per epoch (epoch time + metrics); no
+    # per-step output, so log files stay small (e.g. on HPC).
+    - class_path: carnet.training.progress.EpochSummaryProgressBar
+
+wandb_base_url: https://api.bandw.top

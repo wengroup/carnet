@@ -37,6 +37,7 @@ def main(config: dict):
     with timer("data loading"):
         train_loader, val_loader, test_loader = get_dataloaders(
             mode=training_settings["model"].get("mode", "no_parity"),
+            radial_sharing=training_settings["model"]["radial_sharing"],
             **training_settings["data"],
         )
 
@@ -65,7 +66,7 @@ def main(config: dict):
 
 if __name__ == "__main__":
     config = read_ip_cli_config(
-        Path(__file__).with_name("configs") / "no_parity.yaml",
+        Path(__file__).with_name("configs") / "train.yaml",
         "Train a CarNet interatomic potential.",
     )
     main(config)

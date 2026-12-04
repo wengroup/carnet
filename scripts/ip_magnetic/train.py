@@ -37,6 +37,7 @@ def main(config: dict):
     with timer("data loading"):
         train_loader, val_loader, test_loader = get_dataloaders(
             mode=training_settings["model"].get("mode", "no_parity"),
+            radial_sharing=training_settings["model"]["radial_sharing"],
             **training_settings["data"],
         )
 

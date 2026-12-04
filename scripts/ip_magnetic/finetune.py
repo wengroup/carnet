@@ -40,6 +40,7 @@ def main(config: dict):
     with timer("data loading"):
         train_loader, val_loader, test_loader = get_dataloaders(
             mode=checkpoint_settings["model"].get("mode", "no_parity"),
+            radial_sharing=backend_options["radial_sharing"],
             **training_settings["data"],
         )
 

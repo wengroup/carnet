@@ -51,9 +51,7 @@ class CheckStep(Callback):
 
 def test_training_device_precedence(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    config = read_config(
-        Path(train_ip.__file__).with_name("configs") / "no_parity.yaml"
-    )
+    config = read_config(Path(train_ip.__file__).with_name("configs") / "train.yaml")
     config["trainer"].update(accelerator="gpu", devices=[1])
     settings = resolve_training_settings(config)
     assert settings["model"]["backend"] == "torch"
@@ -69,9 +67,7 @@ def test_training_device_precedence(tmp_path, monkeypatch):
 @pytest.mark.parametrize("backend", ["triton", "tilelang"])
 def test_manual_backend_requires_cuda(tmp_path, monkeypatch, backend):
     monkeypatch.chdir(tmp_path)
-    config = read_config(
-        Path(train_ip.__file__).with_name("configs") / "no_parity.yaml"
-    )
+    config = read_config(Path(train_ip.__file__).with_name("configs") / "train.yaml")
     del config["execution_preset"]
     config["model"]["backend"] = backend
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
@@ -117,8 +113,9 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         / "scripts"
         / ("ip_magnetic" if magnetic_mode else "ip")
         / "configs"
-        / f"{mode}.yaml"
+        / (f"{mode}.yaml" if magnetic_mode else "train.yaml")
     )
+    config["model"]["mode"] = mode
     config["data"]["atomic_number"] = [26]
     for split in ("train", "val", "test"):
         config["data"][f"{split}set_filename"] = str(source)

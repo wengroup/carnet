@@ -132,10 +132,7 @@ def resolve_training_settings(
         getattr(torch, training_settings.get("default_dtype", "float32"))
     )
     training_settings["model_storage"] = "compact"
-    sharing = training_settings["model"].get("radial_sharing", "reciprocal")
-    training_settings["data"].setdefault(
-        "reciprocal", None if sharing == "reciprocal" else False
-    )
+    training_settings["model"].setdefault("radial_sharing", "reciprocal")
 
     return _config_for_mode(mode).process_config(training_settings)
 
@@ -167,16 +164,11 @@ def resolve_finetune_settings(
         backend_options = _apply_training_preset(
             preset, mode, training_settings["trainer"]
         )
-    _check_training_backend(
-        saved_model | training_settings["model"] | backend_options,
-        training_settings["trainer"],
-    )
+    effective_model = saved_model | training_settings["model"] | backend_options
+    _check_training_backend(effective_model, training_settings["trainer"])
     training_settings["model_storage"] = "compact"
-    sharing = (training_settings["model"] | backend_options).get(
-        "radial_sharing", saved_model.get("radial_sharing", "reciprocal")
-    )
-    training_settings["data"].setdefault(
-        "reciprocal", None if sharing == "reciprocal" else False
+    backend_options["radial_sharing"] = effective_model.get(
+        "radial_sharing", "reciprocal"
     )
 
     return _config_for_mode(mode).process_config(
@@ -246,7 +238,7 @@ def get_dataset(
     mode: str = "no_parity",
     column_names: dict[str, str] | None = None,
     save_processed: bool = False,
-    reciprocal: bool | None = True,
+    radial_sharing: str = "reciprocal",
     magmom_format=None,
     magnetic_forces_format=None,
 ):
@@ -256,7 +248,7 @@ def get_dataset(
         log=False,
         column_names=column_names,
         save_processed=save_processed,
-        reciprocal=reciprocal,
+        reciprocal=radial_sharing == "reciprocal",
     )
     if mode in ("collinear", "noncollinear"):
         return DatasetIPMagnetic(
@@ -379,7 +371,7 @@ def get_dataloaders(
     val_prediction_head=None,
     test_prediction_head=None,
     save_processed=False,
-    reciprocal=True,
+    radial_sharing: str = "reciprocal",
 ):
     sampling_mode = "standard" if sampling is None else sampling.get("mode", "standard")
     datasets = {}
@@ -398,7 +390,7 @@ def get_dataloaders(
             magmom_format=magmom_format,
             magnetic_forces_format=magnetic_forces_format,
             save_processed=save_processed,
-            reciprocal=reciprocal,
+            radial_sharing=radial_sharing,
         )
         datasets[source] = dataset
 

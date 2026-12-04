@@ -156,7 +156,7 @@ def probe_from_config(
         column_names=data.get("column_names", {}),
         magmom_format=data.get("magmom_format"),
         magnetic_forces_format=data.get("magnetic_forces_format"),
-        reciprocal=data["reciprocal"],
+        radial_sharing=training_settings["model"]["radial_sharing"],
     )
 
     model_settings = (
