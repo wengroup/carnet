@@ -13,6 +13,7 @@ modes:
   collinear:
     collinear_mixing: null
   noncollinear:
+    path_weight_mode: folded
     indexed_sender_moment: false
     tiled_first_layer: false
     moment_tp_strategy: dense
