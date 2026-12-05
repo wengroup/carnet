@@ -27,7 +27,7 @@ dependencies = [
     "torchmetrics",
     "tqdm",
     "pyyaml",
-    "natto[ops] @ git+https://github.com/wengroup/natto.git",
+    "natto @ git+https://github.com/wengroup/natto.git",
 ]
 
 [project.optional-dependencies]

@@ -17,21 +17,20 @@ The `carnet/` directory you just entered is the **repository root**. Later examp
 
 ## 2. Install PyTorch and CarNet
 
-Install [PyTorch](https://pytorch.org/get-started/locally/) in the active environment, then install CarNet from this directory:
+Install PyTorch in the active environment first. Choose the CPU build for CPU use or the CUDA build for your NVIDIA GPU. Follow the [PyTorch installation guide](https://pytorch.org/get-started/locally/).
+
+Then install CarNet from the repository root:
 
 ```bash
 python -m pip install -e .
 ```
 
-This command installs Natto with its operator dependencies from the [Wen Group repository](https://github.com/wengroup/natto).
-
 ## 3. Verify the installation
 
-Check that Python can load the CarNet calculator and that the example files are present:
+Import CarNet and print its installed version:
 
 ```bash
-python -c "from carnet.ext.ase.calculator import CarnetCalculator; print('CarNet calculator ready')"
-ls examples/dataset/SiC.json docs/examples/sic.yaml
+python -c "import carnet; print(carnet.__version__)"
 ```
 
 You can now [train your first potential](quickstart.md). If you plan to run simulations in LAMMPS, its installation has an [additional build step](../simulation/build-lammps.md).
