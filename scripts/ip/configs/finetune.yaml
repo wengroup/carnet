@@ -1,29 +1,33 @@
 seed_everything: 35
 default_dtype: float32
 
-# Checkpoint for the pretrained interatomic potential.
-checkpoint_path: ../pretrained/best.ckpt # replace with the best checkpoint path from training
+# Supply the pretrained checkpoint. Its model mode and architecture carry over.
+checkpoint_path: ../pretrained/best.ckpt
+
+# To fine-tune a CUDA checkpoint on CPU, select the PyTorch operators.
+# execution_preset: torch
 
 data:
-  # Dataset must include:
-  # - coords, atomic numbers, and cell (if periodic) for constructing the graph
-  # - `energy` (scalar)
-  #
-  # The below target are optional;
-  # - `forces` (negative energy gradients w.r.t. atomic positions, shape (N, 3)) labels.
-  # - `stress` (energy gradient w.r.t. strain divided by volume, shape (3, 3)) labels.
-  #
-  trainset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
-  valset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
-  testset_filename: /Users/mjwen/Documents/Research/Dataset/matpes/matpes_n20.json
+  # Use raw JSON or processed `.pt` files. This example uses one local sample
+  # for all three splits. Supply coordinates, atomic numbers, and a cell if periodic.
+  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.2/matpes_n20.json
+  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.2/matpes_n20.json
+  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.2/matpes_n20.json
+
+  # Energy is a scalar per structure. Forces are -dE/dR (N, 3), and stress
+  # is the strain derivative of energy divided by volume (3, 3).
   target_names:
     - energy
     - forces
     - stress
 
-  # null reuses the pretrained cutoff; provide a number to override it
+  # Use `null` to keep the checkpoint cutoff, or supply a new cutoff in angstroms.
   r_cut: null
-  batch_size_mode: graph # `graph`: by graphs; `edge`: by edges; `node`: by nodes.
+
+  #   `graph`: Number of structures per batch.
+  #   `edge`: Pack whole structures up to the neighbor-edge budget.
+  #   `node`: Pack whole structures up to the atom budget.
+  batch_size_mode: graph
   train_batch_size: 4
   val_batch_size: 20
   test_batch_size: 20
@@ -45,15 +49,15 @@ model:
   # Set to 2 to clone head 0 for the replay dataset's DFT convention.
   # Omit it to retain the checkpoint's number of heads.
   # num_prediction_heads: 2
+  # For these three settings, `null` reuses the checkpoint value and `auto`
+  # estimates it from the fine-tuning data. The energy shift also accepts a
+  # reference JSON file, and the energy scale accepts a number.
   num_average_neigh: null
   atomic_energy_shift: auto
   atomic_energy_scale: auto
 
-# Optionally keep part of the pretrained model fixed, so only the remaining parameters
-# are optimized. Frozen parameters are excluded from the optimizer. Common practice is to
-# freeze the early, more transferable parts (embedding, first interaction layers) and
-# adapt only the later layers and the readout. Remove or comment out this whole section
-# (or set every entry to false/empty) to finetune all parameters.
+# Frozen parameters are excluded from the optimizer. Here the embedding and first
+# two interaction layers are frozen. Omit this section to fine-tune all parameters.
 #
 # `element_bias: null` (or omitting it) leaves the pretrained model unchanged. `false`
 # adds zero-initialized per-element energy biases when missing and keeps them trainable;
@@ -75,7 +79,8 @@ freeze:
   patterns: []
 
 loss:
-  type: huber # options are `mse` `mae` and `huber`
+  type: huber # choose `mse`, `mae`, or `huber`
+
   # Specify the Huber delta for each target property.
   delta:
     energy: 0.01
@@ -86,9 +91,10 @@ loss:
     #   threshold: [t1, t2, t3]      # N increasing edges
     #   delta: [d1, d2, d3, d4]      # N+1 per-bin deltas
     stress: 0.01
+
   energy_ratio: 1.0
   forces_ratio: 1.0
-  # If stress ratio is 0 or not set, stress is not used in training
+  # If `stress_ratio` is zero or omitted, stress is excluded from the loss.
   stress_ratio: 1.0
   normalize: true # normalize energy by number of atoms
 
@@ -107,7 +113,8 @@ lr_scheduler:
   init_args:
     T_max: 5 # should be equal to trainer.max_epochs
     eta_min: 1.0e-6 # minimum learning rate
-#lr_scheduler:
+
+# lr_scheduler:
 #  monitor: val_ema/mae_f
 #  class_path: torch.optim.lr_scheduler.ReduceLROnPlateau
 #  init_args:
@@ -115,7 +122,8 @@ lr_scheduler:
 #    factor: 0.8
 #    patience: 100
 
-ema: # exponential moving average, https://github.com/lucidrains/ema-pytorch
+# Exponential moving average, https://github.com/lucidrains/ema-pytorch
+ema:
   beta: 0.999
   update_after_step: 1000
   update_every: 1
@@ -129,7 +137,7 @@ trainer:
   check_val_every_n_epoch: 1
   log_every_n_steps: 50
   detect_anomaly: false
-  inference_mode: false # Enable calculation of gradients (forces) in val/test step
+  inference_mode: false # allow gradients for force evaluation during validation and testing
   gradient_clip_val: 100.0
 
   logger:
