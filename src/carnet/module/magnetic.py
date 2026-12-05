@@ -14,6 +14,7 @@ from natto.ops import ExactBuffers
 from torch import Tensor, nn
 
 from carnet.kernels._collinear import mix_by_rank
+from carnet.kernels._silu import radial_activation
 from carnet.module.mlp import MLP
 from carnet.module.product import (
     TensorProductWeighted1,
@@ -47,6 +48,7 @@ class _TPMagmom(nn.Module):
         level=None,
         strategy="dense",
         backend="torch",
+        radial_silu="torch",
     ):
         super().__init__()
         self.F = F
@@ -67,6 +69,7 @@ class _TPMagmom(nn.Module):
             in_features=radial_output_dim,
             out_features=F * self.n_paths,
             hidden_features=_hidden(F, radial_mlp_hidden_layers),
+            activation=radial_activation(radial_silu),
             out_activation=False,
         )
 
@@ -91,6 +94,7 @@ class _TPMagmomEdge(nn.Module):
         level=None,
         indexed=False,
         backend="torch",
+        radial_silu="torch",
     ):
         super().__init__()
         self.indexed = indexed
@@ -112,6 +116,7 @@ class _TPMagmomEdge(nn.Module):
             in_features=radial_output_dim,
             out_features=F * self.n_paths,
             hidden_features=_hidden(F, radial_mlp_hidden_layers),
+            activation=radial_activation(radial_silu),
             out_activation=False,
         )
 
@@ -155,6 +160,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
         moment_tp_strategy="dense",
         indexed_sender_moment=False,
         tiled_first_layer=False,
+        radial_silu="torch",
     ):
         super().__init__()
         if tiled_first_layer and (
@@ -186,6 +192,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
             in_features=radial_output_dim,
             out_features=F * self._n_paths_pos,
             hidden_features=_hidden(F, radial_mlp_hidden_layers),
+            activation=radial_activation(radial_silu),
             out_activation=False,
             bias=False,
         )
@@ -195,6 +202,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
             L_out=L3,
             radial_output_dim=m_radial_output_dim,
             radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+            radial_silu=radial_silu,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
             level=level,
@@ -289,6 +297,7 @@ class AtomicMomentMagnetic(ExactBuffers):
         backend="torch",
         path_weight_mode=None,
         moment_tp_strategy="dense",
+        radial_silu="torch",
     ):
         super().__init__()
         self.F = F
@@ -311,6 +320,7 @@ class AtomicMomentMagnetic(ExactBuffers):
             in_features=radial_output_dim,
             out_features=F * self._n_paths_pos,
             hidden_features=_hidden(F, radial_mlp_hidden_layers),
+            activation=radial_activation(radial_silu),
             out_activation=False,
             bias=False,
         )
@@ -320,6 +330,7 @@ class AtomicMomentMagnetic(ExactBuffers):
             L_out=L3,
             radial_output_dim=m_radial_output_dim,
             radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+            radial_silu=radial_silu,
             tp_path_mode=tp_path_mode,
             tp_path_polar_only=tp_path_polar_only,
             level=level,
@@ -377,6 +388,7 @@ class _MagmomProductCollinear(nn.Module):
         radial_mlp_hidden_layers=2,
         mixing=None,
         backend="torch",
+        radial_silu="torch",
     ):
         super().__init__()
         self.F = F
@@ -391,6 +403,7 @@ class _MagmomProductCollinear(nn.Module):
             in_features=radial_output_dim,
             out_features=2 * self.num_ranks * F,
             hidden_features=_hidden(F, radial_mlp_hidden_layers),
+            activation=radial_activation(radial_silu),
             out_activation=False,
         )
         # kernel[input sector, carrier, rank, channel]
@@ -437,6 +450,7 @@ class AtomicMomentCollinear(ExactBuffers):
         backend="torch",
         path_weight_mode=None,
         collinear_mixing=None,
+        radial_silu="torch",
     ):
         super().__init__()
         self.F = F
@@ -459,6 +473,7 @@ class AtomicMomentCollinear(ExactBuffers):
             in_features=radial_output_dim,
             out_features=F * self._n_paths_pos,
             hidden_features=_hidden(F, radial_mlp_hidden_layers),
+            activation=radial_activation(radial_silu),
             out_activation=False,
             bias=False,
         )
@@ -468,6 +483,7 @@ class AtomicMomentCollinear(ExactBuffers):
             backend=backend,
             radial_output_dim=m_radial_output_dim,
             radial_mlp_hidden_layers=m_radial_mlp_hidden_layers,
+            radial_silu=radial_silu,
         )
         self.mag_pre = _MagmomProductCollinear(ranks=list(range(L1 + 1)), **common)
         self.mag_post = _MagmomProductCollinear(ranks=list(self.tp_pos.L3), **common)

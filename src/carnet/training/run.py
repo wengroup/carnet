@@ -117,16 +117,9 @@ def resolve_training_settings(
             training_settings["execution_preset"] = checkpoint_settings.get(
                 "execution_preset"
             )
-            for key in ("accelerator", "devices"):
-                if key in checkpoint_settings["trainer"]:
-                    training_settings["trainer"].setdefault(
-                        key, checkpoint_settings["trainer"][key]
-                    )
 
     if preset:
-        training_settings["model"].update(
-            _apply_training_preset(preset, mode, training_settings["trainer"])
-        )
+        training_settings["model"].update(execution_settings(preset, mode))
     _check_training_backend(training_settings["model"], training_settings["trainer"])
     torch.set_default_dtype(
         getattr(torch, training_settings.get("default_dtype", "float32"))
@@ -161,9 +154,7 @@ def resolve_finetune_settings(
     mode = saved_model.get("mode", "no_parity")
     backend_options = {}
     if preset := training_settings.get("execution_preset"):
-        backend_options = _apply_training_preset(
-            preset, mode, training_settings["trainer"]
-        )
+        backend_options = execution_settings(preset, mode)
     effective_model = saved_model | training_settings["model"] | backend_options
     _check_training_backend(effective_model, training_settings["trainer"])
     training_settings["model_storage"] = "compact"
@@ -174,24 +165,6 @@ def resolve_finetune_settings(
     return _config_for_mode(mode).process_config(
         training_settings, base_config=checkpoint_settings
     ), backend_options
-
-
-def _apply_training_preset(preset: str, mode: str, trainer: dict) -> dict:
-    """Apply preset defaults for omitted trainer settings and return operator settings.
-
-    Args:
-        preset: Execution preset name.
-        mode: Model symmetry mode.
-        trainer: Trainer configuration to update in place.
-
-    Returns:
-        Operator settings for the selected mode.
-    """
-    device, settings = execution_settings(preset, mode)
-    trainer.setdefault("accelerator", "gpu" if device == "cuda" else "cpu")
-    trainer.setdefault("devices", 1)
-
-    return settings
 
 
 def _check_training_backend(model: dict, trainer: dict) -> None:

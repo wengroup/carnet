@@ -28,10 +28,11 @@ def test_bessel_first_interval(tmp_path):
     with torch.inference_mode():
         export_frozen(checkpoint, artifact)
     model.double()
-    step = config["r_cut"] / 512
+    payload = torch.load(artifact, weights_only=True)
+    step = config["r_cut"] / payload["intervals"]
     h = torch.tensor([0.0, 0.25, 0.5, 0.75, 1.0], dtype=torch.float64)[:, None]
     r = (step * h[:, 0]).requires_grad_()
-    state = torch.load(artifact, weights_only=True)["state"]
+    state = payload["state"]
     for i, layer in enumerate(model.backbone.layers):
         moment = layer.atomic_moment
         factors = moment.tp.packed_path_weights(

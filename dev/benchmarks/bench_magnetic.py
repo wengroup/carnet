@@ -244,7 +244,7 @@ def _measure(args, row):
         basis.forward = lambda r, idx=None: evaluate(r.square(), idx)
     else:
         preset = "torch" if args.backend == "torch" else "rtx5090-" + args.backend
-        _, settings = execution_settings(preset, args.mode)
+        settings = execution_settings(preset, args.mode)
         for name in ("atom_strategy", "moment_tp_strategy"):
             if getattr(args, name) is not None:
                 settings[name] = getattr(args, name)

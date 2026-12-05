@@ -1,12 +1,16 @@
-device: cuda
 model:
   backend: triton
   edge_strategy: fused
   atom_strategy: fused
   radial_sharing: reciprocal
   path_weight_mode: folded
-  radial_silu: torch
+  radial_silu: triton
+  kernel_profile:
+    base: { contraction: generated, atomic_order: relaxed, block_f: 64 }
+    event_weight: { block_f: 32 }
+    shared_weight: { block_f: 32, shared_events: 32 }
   prune_final_sector: false
+# no_parity uses the shared model settings above. Other modes override only the keys below.
 modes:
   parity:
     path_weight_mode: original

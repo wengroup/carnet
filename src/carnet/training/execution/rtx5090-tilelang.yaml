@@ -1,12 +1,17 @@
-device: cuda
 model:
   backend: tilelang
   edge_strategy: fused
   atom_strategy: fused
   radial_sharing: reciprocal
   path_weight_mode: folded
-  radial_silu: torch
+  radial_silu: tilelang
+  kernel_profile:
+    base:
+      { contraction: generated, weight_layout: channel_contiguous, threads: 64 }
+    event_weight: { threads: 128, block_f: 64 }
+    shared_weight: { threads: 128 }
   prune_final_sector: false
+# no_parity uses the shared model settings above. Other modes override only the keys below.
 modes:
   parity:
     path_weight_mode: original

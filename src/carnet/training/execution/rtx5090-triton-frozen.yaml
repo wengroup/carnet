@@ -1,0 +1,8 @@
+# Frozen inference uses the execution settings below without per-mode overrides.
+model:
+  backend: triton
+  edge_strategy: fused
+  atom_strategy: fused
+  kernel_profile:
+    base: { contraction: generated, atomic_order: relaxed, block_f: 32 }
+    shared_weight: { shared_events: 32 }

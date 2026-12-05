@@ -357,13 +357,6 @@ class LayerBase(nn.Module):
             )
         if z2_sym_mode == "parity" and path_weight_mode not in (None, "original"):
             raise ValueError("Parity mode supports only 'original' path weights")
-        if (
-            z2_sym_mode != "none"
-            and moment_options.get("radial_silu", "torch") != "torch"
-        ):
-            raise ValueError(
-                "GPU radial SiLU requires nonmagnetic single-sector features"
-            )
         Nz = NZ[z2_sym_mode]
         self.z2_sym_mode = z2_sym_mode
         self.feature_max_L = feature_max_L
@@ -585,9 +578,7 @@ class LayerCollinear(LayerBase):
 
     modes = ("collinear",)
 
-    def _build_atomic_moment(
-        self, common, layer_index=0, radial_silu="torch", **options
-    ):
+    def _build_atomic_moment(self, common, layer_index=0, **options):
         return AtomicMomentCollinear(**common, **options)
 
 
@@ -601,7 +592,6 @@ class LayerMagnetic(LayerBase):
         common,
         layer_index=0,
         tiled_first_layer=False,
-        radial_silu="torch",
         indexed_sender_moment=False,
         **options,
     ):

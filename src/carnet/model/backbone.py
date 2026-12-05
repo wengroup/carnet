@@ -60,10 +60,6 @@ class BackboneBase(nn.Module):
             z2_sym_mode = self.modes[0]
         if z2_sym_mode not in self.modes:
             raise ValueError(f"{type(self).__name__} does not support {z2_sym_mode!r}")
-        if z2_sym_mode != "none" and radial_silu != "torch":
-            raise ValueError(
-                "GPU radial SiLU requires nonmagnetic single-sector features"
-            )
         if radial_sharing not in ("directed", "reciprocal"):
             raise ValueError("radial_sharing must be directed or reciprocal")
         self.radial_sharing = radial_sharing

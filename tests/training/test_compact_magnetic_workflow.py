@@ -52,11 +52,18 @@ class CheckStep(Callback):
 def test_training_device_precedence(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     config = read_config(Path(train_ip.__file__).with_name("configs") / "train.yaml")
+    config["data"]["atomic_number"] = [14]
     config["trainer"].update(accelerator="gpu", devices=[1])
     settings = resolve_training_settings(config)
     assert settings["model"]["backend"] == "torch"
     assert settings["trainer"]["accelerator"] == "gpu"
     assert settings["trainer"]["devices"] == [1]
+
+    settings["model"].update(atomic_numbers=[14], r_cut=config["data"]["r_cut"])
+    resumed = resolve_training_settings(
+        config | {"trainer": {}, "execution_preset": None}, checkpoint_settings=settings
+    )
+    assert resumed["trainer"] == {}
 
     config["execution_preset"] = "rtx5090-triton"
     config["trainer"]["accelerator"] = "cpu"

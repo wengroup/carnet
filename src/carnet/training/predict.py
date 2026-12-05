@@ -61,7 +61,7 @@ def predict(
         checkpoint: Path to the checkpoint file.
         map_location: Device to load the model on and run the predictions.
         batch_size: Number of structures per prediction batch.
-        execution_preset: Override the checkpoint execution settings and device.
+        execution_preset: Override the checkpoint execution settings.
         prediction_head: Prediction head to use. Head 0 is the default target.
         magmom_format: Override the saved collinear input format for this dataset.
         return_references: Read and return energy labels and atom counts for evaluation.
@@ -72,10 +72,6 @@ def predict(
         also returns reference energies and atom counts of shape (N,) on CPU.
     """
 
-    if execution_preset:
-        from carnet.training.presets import execution_settings
-
-        map_location, _ = execution_settings(execution_preset, "no_parity")
     model = (
         load_potential_checkpoint(
             checkpoint,

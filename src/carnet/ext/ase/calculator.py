@@ -29,7 +29,7 @@ class CarnetCalculator(Calculator):
         device: Device to run the model on. Options: "cpu", "cuda", "mps" etc.
         need_stress: This calculator can compute stress. But if you don't need stress,
             you can set this to `False` to save some computation time.
-        execution_preset: Override the checkpoint execution settings and device.
+        execution_preset: Override the checkpoint execution settings.
     """
 
     implemented_properties = ["energy", "forces", "stress"]
@@ -46,10 +46,6 @@ class CarnetCalculator(Calculator):
         super().__init__(**kwargs)
         self.model_path = model_path
         self.use_ema_params = use_ema_params
-        if execution_preset:
-            from carnet.training.presets import execution_settings
-
-            device, _ = execution_settings(execution_preset, "no_parity")
         self.device = torch.device(device)
         self.need_stress = need_stress
 

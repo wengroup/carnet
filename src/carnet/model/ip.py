@@ -1,6 +1,7 @@
 """Compact energy models. Use build_potential to select one from model settings."""
 
 import torch
+from natto.ops import FixedGPUProfile, gpu_execution, gpu_execution_active
 from torch import Tensor, nn
 
 from carnet.data.species import SpeciesMap
@@ -55,12 +56,16 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
         path_weight_mode: str | None = None,
         radial_sharing: str = "reciprocal",
         radial_silu: str = "torch",
+        kernel_profile: dict | None = None,
         num_prediction_heads: int = 1,
         *,
         prune_final_sector: bool = False,
         **family_settings,
     ):
         super().__init__()
+        self.kernel_profile = (
+            FixedGPUProfile(backend, **kernel_profile) if kernel_profile else None
+        )
         self.species_map = SpeciesMap(atomic_numbers)
         num_atom_types = len(atomic_numbers)
         atomic_energy_scale = self.species_map.compact_table(atomic_energy_scale)
@@ -123,6 +128,12 @@ class PotentialBase(PredictionHeadsMixin, nn.Module):
             self.zbl = ZBLEnergy(trainable=zbl_trainable)
         else:
             self.register_buffer("zbl", None)
+
+    def _backbone_features(self, *args, **kwargs):
+        if self.kernel_profile is None or gpu_execution_active():
+            return self.backbone(*args, **kwargs)
+        with gpu_execution(profile=self.kernel_profile):
+            return self.backbone(*args, **kwargs)
 
     def _component_options(self):
         return {}, {}
@@ -216,6 +227,7 @@ class Potential(PotentialBase):
         path_weight_mode: str | None = None,
         radial_sharing: str = "reciprocal",
         radial_silu: str = "torch",
+        kernel_profile: dict | None = None,
         num_prediction_heads: int = 1,
         *,
         prune_final_sector: bool = False,
@@ -257,6 +269,7 @@ class Potential(PotentialBase):
             path_weight_mode=path_weight_mode,
             radial_sharing=radial_sharing,
             radial_silu=radial_silu,
+            kernel_profile=kernel_profile,
             num_prediction_heads=num_prediction_heads,
             prune_final_sector=prune_final_sector,
         )
@@ -290,7 +303,7 @@ class Potential(PotentialBase):
             Energy per configuration (n_configs,) and per atom (n_atoms,).
         """
 
-        feats = self.backbone(
+        feats = self._backbone_features(
             edge_vector,
             edge_idx,
             atom_type,
@@ -356,7 +369,7 @@ class PotentialMagnetic(PotentialBase):
         if magmom is None or magmom.shape != (atom_type.numel(), 3):
             raise ValueError("Vector magnetic energy requires one 3-vector per atom")
 
-        feats = self.backbone(
+        feats = self._backbone_features(
             edge_vector,
             edge_idx,
             atom_type,
@@ -426,7 +439,7 @@ class PotentialCollinear(PotentialBase):
                 "Collinear energy requires one signed scalar moment per atom"
             )
 
-        feats = self.backbone(
+        feats = self._backbone_features(
             edge_vector,
             edge_idx,
             atom_type,

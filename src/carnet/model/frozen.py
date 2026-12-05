@@ -10,6 +10,7 @@ import torch
 from torch import nn
 
 from carnet.model.ip import build_potential
+from carnet.training.presets import read_execution_preset
 
 _FORMAT = "carnet.model.frozen.v2"
 
@@ -40,6 +41,7 @@ def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
         raise ValueError(f"Checkpoint has no {weights} model weights")
     _require_float32(state)
     config.update(
+        kernel_profile=None,
         backend="torch",
         edge_strategy="dense",
         atom_strategy="dense",
@@ -138,7 +140,7 @@ def load_frozen(path, *, device="cpu"):
     _require_float32(payload["state"])
     config = payload["config"].copy()
     if torch.device(device).type == "cuda":
-        config.update(backend="triton", edge_strategy="fused", atom_strategy="fused")
+        config.update(read_execution_preset("rtx5090-triton-frozen")["model"])
     model = build_potential(**config)
     for layer in model.backbone.layers:
         moment = layer.atomic_moment
@@ -226,11 +228,5 @@ if __name__ == "__main__":
     parser.add_argument("checkpoint")
     parser.add_argument("destination")
     parser.add_argument("--weights", choices=("running", "ema"), default="running")
-    parser.add_argument("--intervals", type=int, default=512)
-    args = parser.parse_args()
-    export_frozen(
-        args.checkpoint,
-        args.destination,
-        intervals=args.intervals,
-        weights=args.weights,
-    )
+    parser.add_argument("--intervals", type=int, default=argparse.SUPPRESS)
+    export_frozen(**vars(parser.parse_args()))

@@ -1,6 +1,6 @@
-device: cpu
 model:
   backend: torch
+  kernel_profile: null
   edge_strategy: dense
   atom_strategy: fused
   radial_sharing: reciprocal
@@ -8,6 +8,8 @@ model:
   radial_silu: torch
   prune_final_sector: false
 modes:
+  no_parity:
+    path_weight_mode: folded
   collinear:
     collinear_mixing: null
   noncollinear:

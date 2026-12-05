@@ -140,7 +140,7 @@ def load_model(
 
         if not is_potential:
             raise ValueError("Execution presets require compact storage")
-        _, settings = execution_settings(
+        settings = execution_settings(
             execution_preset, model_hparams.get("mode", "no_parity")
         )
         model_hparams = model_hparams | settings
