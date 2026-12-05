@@ -19,7 +19,10 @@ def execution_settings(name: str, mode: str) -> dict:
         raise ValueError(f"{name!r} requires a frozen artifact. Use load_frozen().")
 
     preset = read_execution_preset(name)
-    return preset["model"] | preset.get("modes", {}).get(mode, {})
+    settings = preset["model"]
+    _apply_overrides(settings, preset.get("modes", {}).get(mode, {}))
+
+    return settings
 
 
 def read_execution_preset(name: str) -> dict:
@@ -28,3 +31,12 @@ def read_execution_preset(name: str) -> dict:
     if name not in {path.stem for path in directory.glob("*.yaml")}:
         raise ValueError(f"Unknown execution preset {name!r}")
     return yaml.safe_load((directory / f"{name}.yaml").read_text())
+
+
+def _apply_overrides(settings: dict, overrides: dict) -> None:
+    """Apply mode overrides to the freshly loaded settings, preserving sibling keys."""
+    for key, value in overrides.items():
+        if isinstance(value, dict) and isinstance(settings.get(key), dict):
+            _apply_overrides(settings[key], value)
+        else:
+            settings[key] = value

@@ -7,9 +7,14 @@ model:
   radial_silu: tilelang
   kernel_profile:
     base:
-      { contraction: generated, weight_layout: channel_contiguous, threads: 64 }
-    event_weight: { threads: 128, block_f: 64 }
-    shared_weight: { threads: 128 }
+      contraction: generated
+      weight_layout: channel_contiguous
+      threads: 64
+    event_weight:
+      threads: 128
+      block_f: 64
+    shared_weight:
+      threads: 128
   prune_final_sector: false
 # no_parity uses the shared model settings above. Other modes override only the keys below.
 modes:
@@ -20,4 +25,4 @@ modes:
   noncollinear:
     indexed_sender_moment: false
     tiled_first_layer: true
-    moment_tp_strategy: dense
+    moment_tp_strategy: sparse

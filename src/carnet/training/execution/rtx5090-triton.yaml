@@ -6,9 +6,15 @@ model:
   path_weight_mode: folded
   radial_silu: triton
   kernel_profile:
-    base: { contraction: generated, atomic_order: relaxed, block_f: 64 }
-    event_weight: { block_f: 32 }
-    shared_weight: { block_f: 32, shared_events: 32 }
+    base:
+      contraction: generated
+      atomic_order: relaxed
+      block_f: 64
+    event_weight:
+      block_f: 32
+    shared_weight:
+      block_f: 32
+      shared_events: 32
   prune_final_sector: false
 # no_parity uses the shared model settings above. Other modes override only the keys below.
 modes:
@@ -17,6 +23,9 @@ modes:
   collinear:
     collinear_mixing: triton
   noncollinear:
+    kernel_profile:
+      base:
+        block_f: 32
     indexed_sender_moment: false
     tiled_first_layer: true
     moment_tp_strategy: sparse
