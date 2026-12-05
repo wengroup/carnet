@@ -75,7 +75,7 @@ export PYTHONPATH="$CARNET_ROOT${PYTHONPATH:+:$PYTHONPATH}"
 cd /path/to/your/elastic-run
 ```
 
-The elastic model learns from whole crystals, with one stiffness tensor per structure. This example uses the supplied elasticity settings with your three JSON files and logs the errors locally. The template runs two epochs as a trial. For a fit you intend to use, follow the validation error as training progresses. The template drops incomplete training batches, so choose a batch size no larger than your training set.
+The elastic model learns from whole crystals, with one stiffness tensor per structure. This example uses the supplied elasticity settings with your three JSON files and logs the errors locally. The template runs five epochs as a trial. For a fit you intend to use, follow the validation error as training progresses. The template drops incomplete training batches, so choose a batch size no larger than your training set.
 
 ```python
 from pathlib import Path

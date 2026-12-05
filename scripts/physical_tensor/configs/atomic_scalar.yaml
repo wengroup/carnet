@@ -35,7 +35,7 @@ ema:
   update_every: 1
   include_online_model: false
 trainer:
-  max_epochs: 2
+  max_epochs: 5
   accelerator: cpu
   callbacks:
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint

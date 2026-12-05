@@ -109,7 +109,7 @@ ema: # exponential moving average, https://github.com/lucidrains/ema-pytorch
   include_online_model: false
 
 trainer:
-  max_epochs: 2
+  max_epochs: 5
   accelerator: cpu
   num_nodes: 1
   check_val_every_n_epoch: 1

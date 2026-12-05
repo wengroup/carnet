@@ -145,6 +145,14 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
     if mode == "no_parity" and backend == "torch":
         config["model"].update(num_prediction_heads=2, element_bias=False)
     if magnetic_mode:
+        config["data"]["target_names"] = [
+            "energy",
+            "forces",
+            "stress",
+            "magnetic_forces",
+        ]
+        config["loss"]["magnetic_forces_ratio"] = 1.0
+        config["loss"]["delta"]["magnetic_forces"] = 0.01
         config["model"]["atomic_energy_shift_basis_degree"] = 1
     config["execution_preset"] = "torch" if backend == "torch" else f"rtx5090-{backend}"
     config["trainer"] = dict(

@@ -11,6 +11,8 @@ Add a `magmom` column to your [structure records](training/prepare-data.md). Lis
 | Collinear: both moments lie along a common axis. The sign gives the orientation. | `[2.1, -2.1]` | `collinear.yaml` |
 | Noncollinear: each moment has its own direction. | `[[0, 0, 2.1], [2.1, 0, 0]]` | `noncollinear.yaml` |
 
+The templates map `data.column_names.magmom` to the sample dataset’s Bader column. If your column is named `magmom`, remove the template’s `column_names` block. If you use another name, set `data.column_names.magmom` to that name.
+
 For collinear data, the sign of the moment matters. The `magmom_format` setting tells CarNet whether to read a signed scalar (`scalar`) or one component of a stored vector (`x`, `y`, or `z`).
 
 ## 2. Train the potential
@@ -19,7 +21,7 @@ The model learns an energy for each arrangement of atoms and magnetic moments. A
 
 You can train on energies and atomic forces alone. The moments still enter every prediction. If your reference calculations also provide magnetic forces, fitting them gives the model direct information about the slope of the energy with respect to each moment.
 
-Choose the collinear or noncollinear template in `scripts/ip_magnetic/configs/` and set the dataset paths. Both templates fit energy, atomic forces, stress, and magnetic forces by default. To fit only energy and atomic forces, change these entries in the existing sections of your template:
+Choose the collinear or noncollinear template in `scripts/ip_magnetic/configs/` and set the dataset paths. Both templates fit energy, atomic forces, and stress by default. To fit only energy and atomic forces, change these entries in the existing sections of your template:
 
 ```yaml
 data:
@@ -29,7 +31,7 @@ loss:
   magnetic_forces_ratio: 0.0
 ```
 
-For the signed scalar moments in the table, also set `data.magmom_format: scalar` in the collinear template. If you fit signed scalar magnetic forces, set `data.magnetic_forces_format: scalar` as well.
+To include magnetic-force labels in the fit, add `magnetic_forces` to `data.target_names`, set `loss.magnetic_forces_ratio` to a positive weight (for example, `1.0`), and add `magnetic_forces: 0.01` to the existing `loss.delta` mapping for the template’s Huber loss. For signed scalar magnetic-force labels, also set `data.magnetic_forces_format: scalar` in the collinear template.
 
 Save the edited template as `train.yaml` in a run directory directly inside the CarNet source directory and launch training there:
 

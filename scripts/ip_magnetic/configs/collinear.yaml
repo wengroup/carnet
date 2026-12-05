@@ -1,49 +1,80 @@
 seed_everything: 35
 default_dtype: float32
-checkpoint_path: null # path to checkpoint to restore from; if `null`, train from scratch
 
-# Select compact operator settings. The torch preset works on CPU and GPU.
-# For an RTX 5090 preset, set trainer.accelerator to gpu.
-# Each preset supplies operator settings for the symmetry selected under model.
+# Leave null to train from scratch, or supply a checkpoint path to resume.
+checkpoint_path: null
+
+# Select how CarNet evaluates the tensor operations for the chosen model mode.
+#   `torch`            Use PyTorch operations on CPU or GPU.
+#   `rtx5090-triton`   Use fused Triton kernels tuned for the NVIDIA RTX 5090.
+#   `rtx5090-tilelang` Use fused TileLang kernels tuned for the NVIDIA RTX 5090.
+# Set `trainer.accelerator` to `gpu` for either RTX 5090 preset or to run `torch` on GPU.
 execution_preset: torch
 
 data:
-  # Use s or scalar for signed scalars or x, y, z to select a Cartesian component.
-  magmom_format: x
-  magnetic_forces_format: x
-  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
-  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
-  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/magnetic_MTP/AlFe/mtp_AlFe_n20.json
-  # The model reads magmom automatically as an input.
+  # Dataset files can be raw JSON or processed `.pt` files.
+  # Provide coordinates, atomic numbers, and a cell for periodic structures.
+  # This example uses the same local PBE sample for all three splits.
+  trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/pbe_v2025.2/260805/matpes_with_bader_magmom_n20.json
+  valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/pbe_v2025.2/260805/matpes_with_bader_magmom_n20.json
+  testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/pbe_v2025.2/260805/matpes_with_bader_magmom_n20.json
+
+  # For JSON inputs, save the processed dataset beside the source (train.json -> train.pt).
+  # Existing files are preserved. For .pt inputs, `save_processed: true` is ignored with a warning.
+  save_processed: false
+
+  # Energy is a scalar per structure. Forces are -dE/dR (N, 3), and stress
+  # is the energy derivative with respect to strain divided by volume (3, 3).
+  # Optional magnetic forces are -dE/dm (one signed scalar per atom).
   target_names:
     - energy
     - forces
     - stress
-    - magnetic_forces
+    # - magnetic_forces
 
-  r_cut: 5.0
-  batch_size_mode: graph # `graph`: by graphs; `edge`: by edges; `node`: by nodes.
-  train_batch_size: 4
-  val_batch_size: 20
-  test_batch_size: 20
+  # Map CarNet field names (keys) to dataset column names (values).
+  # Here `magmom_bader_scalar` supplies `magmom` as one signed moment per atom.
+  column_names:
+    magmom: magmom_bader_scalar
+  # Use `s` or `scalar` for signed scalars, or `x`, `y`, or `z` for vector data.
+  magmom_format: scalar
+  # magnetic_forces_format: scalar # use the label format when fitting magnetic forces
+
+  r_cut: 6.0
+
+  # `batch_size_mode` determines how to read the train, validation, and test batch sizes below.
+  #   `graph`: Number of structures per batch. Each structure counts as one graph.
+  #   `edge`:  Pack whole structures using their total number of neighbor edges as the budget.
+  #   `node`:  Pack whole structures using their total number of atoms as the budget.
+  # For example, `edge` mode with `train_batch_size: 45000` targets 45,000 edges per
+  # training batch. The number of structures per batch varies with their neighbor counts.
+  batch_size_mode: edge
+  train_batch_size: 45000
+  val_batch_size: 45000
+  test_batch_size: 45000
 
 model:
-  # Track even and odd features under reversal of all signed scalar magnetic moments.
+  # In `collinear` mode, each atom has a signed scalar magnetic moment.
+  # Reversing all moments together preserves the energy: the model tracks even
+  # and odd features under this reversal, and only even scalars enter the energy.
   mode: collinear
-  # General
-  # `tp_path_mode` and `tp_path_polar_only` control the way to select the paths for
-  # tensor product.
-  # Options for `tp_path_mode` are: `full`, `lite`, `level`, and `camp`. See CarNet
+
+  # `tp_path_mode` and `tp_path_polar_only` control which tensor-product paths are selected.
+  # Options for `tp_path_mode` include `full`, `lite`, and `level`. See the CarNet
   # manuscript for details.
+  # If `tp_path_polar_only` is true, keep paths that generate polar tensors
+  # and discard paths that generate axial tensors.
+  # The `lite` mode only generates polar tensors, so this flag has no effect there.
   tp_path_mode: full
   tp_path_polar_only: true
-  F: 8 # number of channels
+
+  F: 128 # number of channels
   num_layers: 2 # number of layers
-  num_average_neigh: auto # average number of neighbors (float), if `auto` determined automatically from training set
+  num_average_neigh: auto # average number of neighbors (float); `auto` determines it from the training set
 
   # ZBL repulsion
   use_zbl: false # use ZBL potential for short-range repulsion
-  zbl_trainable: true # Train ZBL parameters or not; ignored if `use_zbl` is `false`
+  zbl_trainable: true # train ZBL parameters; ignored if `use_zbl` is `false`
 
   # angular
   feature_max_L: 2 # max rank of propagated hidden natural tensors (max l1 in eq. 11)
@@ -53,87 +84,79 @@ model:
   max_degree: 3 # max correlation degree
 
   # atomic energy shift and scale
-  # Final energy = scale*e + shift + element_bias (if element_bias is True)
-  # atomic_energy_shift: `auto` fits E_{0,z}(m) = Σ_n W[z,n] T_n((m/m_cut)^2), which is
-  #   even in m and smooth at m = 0.
-  #   degree = atomic_energy_shift_basis_degree (0 = per-element constant only).
-  #   `null` disables the shift.
+  # Atomic energy = scale * e + shift, plus a per-element bias if enabled.
+  # For either scale or shift, `null` omits that term. With `auto`, the training
+  # data determine the scale and the fitted per-species energy shifts.
   atomic_energy_scale: auto
   atomic_energy_shift: auto
-  atomic_energy_shift_basis_degree: 0 # Chebyshev degree for one-body energy
+  # Fit the one-body energy E_0,z(m) = sum_n W[z,n] T_n((m / m_cut)^2).
+  # Degree 0 gives a constant shift. Degree 1 adds a term quadratic in m,
+  # so the shift is even in m and smooth at zero.
+  atomic_energy_shift_basis_degree: 1 # Chebyshev degree
   element_bias: false
 
-  # radial (position)
+  # radial
   radial_mlp_hidden_layers: 2
   radial_basis_degree: 8
   radial_basis_type: chebyshev # `chebyshev` or `bessel`
 
-  # collinear magnetic basis (signed scalar magnetic moments).
-  # The moment enters through the time-even basis T_n((m/m_cut)^2) and the time-odd
-  # carrier m/m0, so the energy is exactly invariant under reversal of all moments.
-  # m_cut: magnitude cutoff of the moment. Four forms are accepted:
-  #   - a float            : one value shared by all species, e.g. `3.8`
-  #   - a dict             : per-species value keyed by element symbol or atomic number,
-  #                          e.g. {Fe: 3.8, Al: 0.5}
-  #   - `auto_global`      : one value computed from the data = 1.1 * max(|m|) + 0.1
-  #   - `auto_per_species` : per-species value = 1.1 * max(|m|) + 0.1 (max per species)
+  # Magnitude cutoff for the magnetic radial basis. Accepted values for `m_cut`:
+  #   A number such as `3.8` sets one cutoff for all species.
+  #   A mapping such as `{Fe: 3.8, Al: 0.5}` sets a cutoff for each element
+  #     by symbol or atomic number.
+  #   `auto_global`: Use 1.1 * max(|m|) + 0.1 over all training atoms.
+  #   `auto_per_species`: Apply the same formula separately to each species.
   m_cut: auto_per_species
-  m_radial_basis_degree: 2 # number of Chebyshev basis functions = degree + 1
+  m_radial_basis_degree: 8 # time-even basis T_n((m / m_cut)^2), with degree + 1 functions
   m_radial_mlp_hidden_layers: 2
-  # magmom_scale_mode: how the carrier scale m0 is computed from the training set
-  #   "by_dataset" : one RMS moment over all atoms/species
-  #   "by_species" : per-species RMS moment (nearly nonmagnetic species such as O are
-  #                  floored at 0.1 * the global RMS to avoid near-zero division)
+
+  # The time-odd carrier is m / m0, where m0 is fitted from the training moments.
+  #   `by_dataset`: Use one RMS moment shared by all species.
+  #   `by_species`: Use the species RMS, floored at 10% of the global RMS.
   magmom_scale_mode: by_dataset
-  # magnetic_basis_weight_mode: species conditioning of the magnetic basis
-  #   `species_none` : the same basis for all species
-  #   `species_scale`: each basis function is scaled by a learnable per-species weight
+
+  #   `species_none`: Use the same magnetic basis for all species.
+  #   `species_scale`: Learn a per-species scale for each magnetic basis function.
   magnetic_basis_weight_mode: species_none
 
-  # How the weight is represented in eq. 6. Options are (z denotes atomic species):
+  # Weight representations in eq. 6 (z denotes the atomic species):
   # `species_none`: W_FF'z = W_FF'; a single shared weight used for all species
   # `species_scale`: W_FF'z = s_F'z * W_FF' * s_Fz; shared weight with
   #     per-species input (s_Fz) and output (s_F'z) channel scaling
   # `species_lowrank_<n>`: W_FF'z = W_FF' + U_F'nz * V_nFz; shared weight plus
   #     a per-species rank-<n> correction (e.g. `species_lowrank_4`)
   # `species_full`: W_FF'z; a separate dense weight per species
-  #
-  # Migration from older configs:
-  #     previous name   ->  new name
-  #     `independent`   ->  `species_none`
-  #     `full`          ->  `species_full`
-  #     `factorized`    ->  removed (use `species_scale` or `species_lowrank_<n>`)
-  # `species_scale` and `species_lowrank_<n>` are new and have no prior name.
-  atomic_moment_weight_mode: species_none # species_none, species_scale, species_lowrank_<n>, species_full
+  atomic_moment_weight_mode: species_scale # species_none, species_scale, species_lowrank_<n>, species_full
 
   # Whether the HyperMoment weights (path weights W_p and degree weights W_l^v)
   # are species-dependent. Only `species_none` (shared) and `species_full`
   # (per-species) are supported for the hyper moment.
   hyper_moment_weight_mode: species_none # species_none, species_full
 
-  # How the weight is represented in eq. 8. Options are the same as above.
-  # This is used only when `residual` is true and `use_linear_channel_residual` is true
+  # The weight in eq. 8 supports the same options as `atomic_moment_weight_mode`.
+  # This is used only when `residual` is true and `use_linear_channel_residual` is true.
   residual_weight_mode: species_scale # species_none, species_scale, species_lowrank_<n>, species_full
 
   # output
   output_mlp_hidden_layers: 2
 
 loss:
-  type: huber # options are `mse` `mae` and `huber`
+  type: huber # choose `mse`, `mae`, or `huber`
+
   # Huber delta, only used if type is `huber`. Must be a dict keyed by property
-  # (`energy`, `forces`, `stress`, `magnetic_forces`). Each value is either a scalar
-  # delta, or a stepwise schedule `{threshold: [...], delta: [...]}`: `threshold` gives
-  # N increasing edges t1 < t2 < ... < tN and `delta` gives N+1 per-bin deltas
-  # d1, ..., d(N+1); the bin is chosen by the absolute reference value of each loss
-  # element. For example, with N=3, a reference value x (e.g. a force component) uses
-  # delta:
+  # (`energy`, `forces`, `stress`, and `magnetic_forces` when enabled).
+  # Each value is either a scalar delta or a stepwise
+  # schedule `{threshold: [...], delta: [...]}`: `threshold` gives N increasing edges
+  # t1 < t2 < ... < tN and `delta` gives N+1 per-bin deltas d1, ..., d(N+1); the bin is
+  # chosen by the absolute reference value of each loss element. For example, with N=3,
+  # a reference value x (e.g. a force component) uses delta:
   #     d1 if        |x| < t1   (bin 0)
   #     d2 if  t1 <= |x| < t2   (bin 1)
   #     d3 if  t2 <= |x| < t3   (bin 2)
   #     d4 if  t3 <= |x|        (bin 3)
   # A smaller delta narrows the quadratic (L2) region (which is |error| <= delta), so that
   # element crosses into the linear (L1) regime sooner and its gradient is capped at the
-  # (smaller) delta. A scalar (like energy/stress) is the special case of a single bin.
+  # (smaller) delta. A scalar delta uses a single bin for that property.
   delta:
     energy: 0.01
     forces: 0.01
@@ -143,31 +166,50 @@ loss:
     #   threshold: [t1, t2, t3]      # N increasing edges
     #   delta: [d1, d2, d3, d4]      # N+1 per-bin deltas
     stress: 0.01
-    magnetic_forces: 0.01
+    # magnetic_forces: 0.01
+
   energy_ratio: 1.0
   forces_ratio: 1.0
-  # If stress ratio is 0 or not set, stress is not used in training
-  stress_ratio: 1.0
-  # If magnetic_forces_ratio is 0 or not set, magnetic forces are not used in training
-  magnetic_forces_ratio: 1.0
+  # CarNet uses the convention virial = -stress * volume.
+  # Positive diagonal components of the stress tensor indicate tension along
+  # the corresponding axis. Negative components on the diagonal indicate compression.
+  # Some DFT codes (e.g., VASP) use the opposite convention.
+  #
+  # If `stress_ratio` is 0 or not set, stress is not used in training.
+  stress_ratio: 10.0
+
+  # The PBE sample has no magnetic-force labels. For labeled data, include
+  # `magnetic_forces` in `target_names`, set a positive loss weight below (e.g. 1.0),
+  # and specify `loss.delta.magnetic_forces` when using Huber loss. Set
+  # `data.magnetic_forces_format` to `scalar` or the appropriate vector component.
+  magnetic_forces_ratio: 0.0
   normalize: true # normalize energy by number of atoms
 
 metrics:
   type: mae
   normalize: true # normalize energy by number of atoms
 
+# exponential moving average, https://github.com/lucidrains/ema-pytorch
+ema:
+  beta: 0.999
+  update_after_step: 1000
+  update_every: 1
+  power: 0.75
+  include_online_model: false
+
 optimizer:
   class_path: torch.optim.AdamW
   init_args:
-    lr: 0.002
-    weight_decay: 1.0e-8
+    lr: 5.0e-4
+    weight_decay: 0.0
 
 lr_scheduler:
   class_path: torch.optim.lr_scheduler.CosineAnnealingLR
   init_args:
-    T_max: 2 # should be equal to trainer.max_epochs
-    eta_min: 1.0e-6 # minimum learning rate
-#lr_scheduler:
+    T_max: 5 # should be equal to trainer.max_epochs
+    eta_min: 1.0e-5 # minimum learning rate
+
+# lr_scheduler:
 #  monitor: val_ema/mae_f
 #  class_path: torch.optim.lr_scheduler.ReduceLROnPlateau
 #  init_args:
@@ -175,21 +217,14 @@ lr_scheduler:
 #    factor: 0.8
 #    patience: 100
 
-ema: # exponential moving average, https://github.com/lucidrains/ema-pytorch
-  beta: 0.999
-  update_after_step: 1000
-  update_every: 1
-  power: 0.75
-  include_online_model: false
-
 trainer:
-  max_epochs: 2
+  max_epochs: 5
   accelerator: cpu
   num_nodes: 1
   check_val_every_n_epoch: 1
   log_every_n_steps: 50
   detect_anomaly: false
-  inference_mode: false # Enable calculation of gradients (forces) in val/test step
+  inference_mode: false # allow gradients for force evaluation during validation and testing
   gradient_clip_val: 100.0
 
   logger:
@@ -214,10 +249,10 @@ trainer:
       init_args:
         monitor: val_ema/mae_f
         mode: min
-        patience: 200
+        patience: 30
         verbose: true
     # Prints one compact summary line per epoch (epoch time + metrics); no
     # per-step output, so log files stay small (e.g. on HPC).
     - class_path: carnet.training.progress.EpochSummaryProgressBar
 
-wandb_base_url: https://api.bandw.top # https://api.wandb-cn.top
+wandb_base_url: https://api.bandw.top
