@@ -14,8 +14,8 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
-import bench_model
 import torch
+from dev.benchmarks import bench_model
 from natto.ops import TileLangSchedule, TritonSchedule
 from natto.ops.fused import Rows, Slot
 

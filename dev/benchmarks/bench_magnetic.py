@@ -1,23 +1,71 @@
-"""Benchmark collinear and noncollinear potentials on 1,024 Si atoms using CUDA."""
+"""Benchmark collinear and noncollinear potentials on periodic silicon."""
 
 import argparse
 import gc
 import json
+import sys
 from functools import partial
+from pathlib import Path
 
 import torch
 from ase.build import bulk
 from ase.neighborlist import neighbor_list
-from bench_model import time_step
+from bench_model import (
+    _parameter_digest,
+    build_system,
+    environment,
+    model_config,
+    time_step,
+)
 
 from carnet.legacy.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
 from carnet.model.ip import build_potential
+from carnet.module.reciprocal import ReciprocalEdges
+from carnet.training.presets import execution_settings
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("collinear", "noncollinear"))
+    parser.add_argument("--model", choices=("full", "compact"))
+    parser.add_argument(
+        "--backend", choices=("torch", "triton", "tilelang"), default="torch"
+    )
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--system", default="si:1024")
+    parser.add_argument("--steps", choices=("forces", "train"), default="forces")
+    parser.add_argument("--L", type=int, default=2)
+    parser.add_argument("--F", type=int, default=128)
+    parser.add_argument("--layers", type=int, default=2)
+    parser.add_argument("--warmup", type=int, default=5)
+    parser.add_argument("--repeats", type=int, default=8)
+    parser.add_argument("--atom-strategy")
+    parser.add_argument("--moment-tp-strategy", choices=("sparse", "dense"))
+    parser.add_argument("--out", type=Path)
     args = parser.parse_args()
+    if args.model is None and len(sys.argv) > 2:
+        parser.error(
+            "select --model full or compact for configurable single-model runs"
+        )
+    if args.model:
+        if args.mode != "noncollinear":
+            parser.error("single-model scaling supports noncollinear")
+        if args.model == "full" and (
+            args.backend != "torch" or args.atom_strategy or args.moment_tp_strategy
+        ):
+            parser.error("the full-storage reference uses PyTorch")
+        if args.warmup < 0 or args.repeats < 1:
+            parser.error("warmup must be nonnegative and repeats positive")
+        row = {**vars(args), "out": str(args.out), "step": args.steps, "stage": "setup"}
+        try:
+            _measure(args, row)
+        except torch.OutOfMemoryError:
+            row["status"] = "oom"
+        print(json.dumps(row), flush=True)
+        if args.out:
+            with args.out.open("a") as handle:
+                print(json.dumps(row), file=handle)
+        return int(row["status"] != "ok")
     vector = args.mode == "noncollinear"
     torch.manual_seed(27)
     atoms = bulk("Si", "diamond", a=5.43, cubic=True).repeat((4, 4, 8))
@@ -158,5 +206,94 @@ def main():
             torch.cuda.empty_cache()
 
 
+def _measure(args, row):
+    device = torch.device(args.device)
+    torch.manual_seed(0)
+    graph = build_system(args.system)
+    pos = graph["pos"].to(device, torch.float32)
+    idx = graph["edge_idx"].to(device)
+    counts = graph["num_atoms"].to(device)
+    types = graph["atom_type"].to(device)
+    offset = (graph["shifts"] @ graph["cell"]).to(device, torch.float32)
+    volume = graph["cell"].det().item()
+    assert volume > 0 and idx.shape[1] == 28 * len(pos)
+    row.update(atoms=len(pos), edges=idx.shape[1])
+    moments = torch.randn(len(pos), 3).to(device)
+    cfg = model_config(args.L, args.layers, args.F)
+    cfg.pop("mode")
+    cfg.update(
+        m_cut=torch.tensor(5.0),
+        magmom_scale=torch.tensor(1.5),
+        magmom_polyadics_mode="by_dataset",
+        m_radial_basis_degree=8,
+        atomic_moment_weight_mode="species_scale",
+    )
+    torch.manual_seed(0)
+    row.update(
+        seed=0,
+        env=environment(device),
+        config={k: v.tolist() if torch.is_tensor(v) else v for k, v in cfg.items()},
+    )
+    reference = InteratomicPotentialMagnetic(**cfg)
+    inputs = {}
+    if args.model == "full":
+        model = reference
+        basis = model.backbone.magmom_radial_module
+        basis.r_max = basis.r_max.square()
+        evaluate = basis.forward
+        basis.forward = lambda r, idx=None: evaluate(r.square(), idx)
+    else:
+        preset = "torch" if args.backend == "torch" else "rtx5090-" + args.backend
+        _, settings = execution_settings(preset, args.mode)
+        for name in ("atom_strategy", "moment_tp_strategy"):
+            if getattr(args, name) is not None:
+                settings[name] = getattr(args, name)
+        row["execution"] = settings
+        model = build_potential(mode=args.mode, **cfg, **settings)
+        model.load_state_dict(reference.state_dict(), strict=True)
+        if settings["radial_sharing"] == "reciprocal":
+            inputs["reciprocal"] = ReciprocalEdges.from_graph(
+                graph["edge_idx"], graph["shifts"].long()
+            ).to(device)
+    row["initial_parameters_sha256"] = _parameter_digest(model)
+    del reference
+    training = args.steps == "train"
+    model = model.to(device).train(training).requires_grad_(training)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4) if training else None
+    eye = torch.eye(3, device=device)
+
+    def step():
+        p = pos.detach().requires_grad_()
+        m = moments.detach().requires_grad_()
+        vec = p[idx[1]] + offset - p[idx[0]]
+        variables = [p, m]
+        if training:
+            optimizer.zero_grad(set_to_none=True)
+            strain = torch.zeros_like(eye, requires_grad=True)
+            vec = vec @ (eye + (strain + strain.T) / 2)
+            variables.append(strain)
+        energy = model(vec, idx, types, counts, magmom=m, **inputs)[0]
+        grads = torch.autograd.grad(energy.sum(), variables, create_graph=training)
+        if training:
+            dp, dm, ds = grads
+            loss = (
+                energy.square().mean()
+                + dp.square().mean()
+                + dm.square().mean()
+                + (ds / volume).square().mean()
+            )
+            loss.backward()
+            optimizer.step()
+            return (loss.detach(),)
+        return (energy.detach(), *grads)
+
+    row["stage"] = "timing"
+    row.update(time_step(step, device, args.warmup, args.repeats))
+    row["stage"] = "validation"
+    if not all(v.isfinite().all() for v in step()):
+        raise ValueError("Benchmark produced a nonfinite output")
+    row.update(stage="timing", status="ok")
+
+
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

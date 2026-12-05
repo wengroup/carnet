@@ -12,7 +12,7 @@ def diagnostic(monkeypatch):
     directory = Path(__file__).resolve().parents[2] / "dev" / "benchmarks"
     monkeypatch.syspath_prepend(str(directory))
     spec = importlib.util.spec_from_file_location(
-        "compact_diagnostic", directory / "diagnose_kernels.py"
+        "compact_diagnostic", directory / "profiling/replay_kernels.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

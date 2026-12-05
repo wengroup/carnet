@@ -332,7 +332,7 @@ def test_profile_failure_exits_nonzero(tmp_path, monkeypatch):
     pytest.importorskip("ase")
     pytest.importorskip("matscipy")
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
-    import profiling
+    from profiling import stages as profiling
 
     def failed_profile(*args, **kwargs):
         raise RuntimeError("profiler unavailable")
@@ -363,8 +363,8 @@ def test_profile_excludes_cuda_annotation_ranges(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import MagicMock
 
-    import profiling
     import torch
+    from profiling import stages as profiling
 
     events = [
         SimpleNamespace(
@@ -392,7 +392,7 @@ def test_profile_excludes_cuda_annotation_ranges(monkeypatch):
 
 
 def test_tp_attribution_uses_launch_correlation_and_thread():
-    import profiling
+    from profiling import stages as profiling
 
     scopes = [
         dict(
@@ -465,7 +465,7 @@ def test_benchmark_supercell_sizes(atoms, repeats):
 
 def test_timeline_counts_overlapping_gpu_activity_once(tmp_path):
     spec = importlib.util.spec_from_file_location(
-        "timeline", SCRIPT.with_name("timeline.py")
+        "timeline", SCRIPT.parent / "profiling/summarize_trace.py"
     )
     timeline = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(timeline)
@@ -491,7 +491,7 @@ def test_timeline_counts_overlapping_gpu_activity_once(tmp_path):
 def test_shared_weight_screen_rejects_existing_outputs(tmp_path, monkeypatch, existing):
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
     spec = importlib.util.spec_from_file_location(
-        "shared_weights", SCRIPT.with_name("screen_shared_weight_gradients.py")
+        "shared_weights", SCRIPT.parent / "profiling/screen_weight_gradients.py"
     )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -509,7 +509,7 @@ def test_shared_weight_screen_rejects_existing_outputs(tmp_path, monkeypatch, ex
         sys,
         "argv",
         [
-            "screen_shared_weight_gradients.py",
+            "screen_weight_gradients.py",
             "--L",
             "2",
             "--backend",

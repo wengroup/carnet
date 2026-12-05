@@ -559,6 +559,9 @@ def benchmark(args, emit) -> None:
             base["path_weight_mode"] = config[
                 "path_weight_mode"
             ] or default_path_weight_mode(args.backend, device)
+        if args.model == "compact" and args.skip_strategy_check:
+            base["reference_check"] = "skipped by request"
+        elif args.model == "compact":
             try:
                 error = strategy_check(model, config, system)
             except ReferenceOutOfMemory:
@@ -627,6 +630,7 @@ def benchmark(args, emit) -> None:
 
     for step in steps:
         record = dict(base, step=step)
+        stage = "setup"
         try:
             model.load_state_dict(initial_state)
             model.train(step == "train")
@@ -642,7 +646,7 @@ def benchmark(args, emit) -> None:
                 for _ in range(args.warmup):
                     run()
                 sync(device)
-                from profiling import profile_step
+                from profiling.stages import profile_step
 
                 try:
                     trace_dir = getattr(args, "trace_dir", None)
@@ -653,14 +657,20 @@ def benchmark(args, emit) -> None:
                 except Exception as error:
                     record["profile_error"] = f"{type(error).__name__}: {error}"
             else:
+                stage = "timing"
                 record.update(time_step(run, device, args.warmup, args.repeats))
+                if step in ("forces", "train"):
+                    stage = "validation"
+                    if not run().detach().isfinite().all():
+                        raise ValueError("Nonfinite result after timing")
+                record["stage"] = "timing"
             record["status"] = (
                 f"error: profiling failed: {record['profile_error']}"
                 if "profile_error" in record
                 else "ok"
             )
         except torch.OutOfMemoryError:
-            record["status"] = "oom"
+            record.update(status="oom", stage=stage)
         except Exception as error:
             message = f"{type(error).__name__}: {error}"[:500]
             if args.compile and step == "train" and "double backward" in message:
@@ -931,6 +941,11 @@ def main(argv=None) -> int:
     parser.add_argument("--F", type=int, default=128)
     parser.add_argument(
         "--system", default="si:1024", help="registered si:N size or si:AxBxC repeats"
+    )
+    parser.add_argument(
+        "--skip-strategy-check",
+        action="store_true",
+        help="omit the dense comparison after validating the strategy at a smaller size",
     )
     parser.add_argument("--steps", default="forces,train")
     parser.add_argument(

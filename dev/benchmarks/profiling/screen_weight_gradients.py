@@ -14,7 +14,7 @@ from dataclasses import asdict, replace
 from pathlib import Path
 
 import torch
-from diagnose_kernels import _capture, _time
+from dev.benchmarks.profiling.replay_kernels import _capture, _time
 from natto.ops import TileLangSchedule, TritonSchedule
 from natto.ops.fused import TorchBackend
 
