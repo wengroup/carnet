@@ -1,4 +1,4 @@
-"""Export and load compact nonmagnetic potentials for frozen radial inference."""
+"""Export and load compact potentials for frozen radial inference."""
 
 import argparse
 import copy
@@ -10,7 +10,7 @@ import torch
 from torch import nn
 
 from carnet.model.ip import build_potential
-from carnet.training.presets import read_execution_preset
+from carnet.training.presets import execution_settings, read_execution_preset
 
 _FORMAT = "carnet.model.frozen.v2"
 
@@ -20,7 +20,7 @@ def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
     """Export radial cubic tables and remaining weights from a Lightning checkpoint.
 
     Args:
-        checkpoint: Compact nonmagnetic energy checkpoint with float32 weights.
+        checkpoint: Compact energy checkpoint with float32 weights.
         destination: New inference artifact path.
         intervals: Number of uniform cubic intervals between zero and the cutoff.
         weights: Parameter set to freeze, either running or ema.
@@ -29,8 +29,7 @@ def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
         raise ValueError("Expected positive intervals and running or ema weights")
     saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
     config = saved["hyper_parameters"]["other_hparams"]["model"].copy()
-    if config.get("mode", "no_parity") != "no_parity":
-        raise ValueError("Frozen lookup requires the single-sector nonmagnetic model")
+    mode = config.get("mode", "no_parity")
     prefix = "model." if weights == "running" else "ema.ema_model."
     state = {
         k.removeprefix(prefix): v
@@ -47,6 +46,14 @@ def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
         atom_strategy="dense",
         radial_silu="torch",
     )
+    if mode == "noncollinear":
+        config.update(
+            tiled_first_layer=False,
+            indexed_sender_moment=False,
+            moment_tp_strategy="dense",
+        )
+    elif mode == "collinear":
+        config["collinear_mixing"] = None
     model = build_potential(**config).float()
     model.load_state_dict(state)
     backbone = model.backbone
@@ -55,13 +62,17 @@ def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
     grid = torch.linspace(0, cutoff, intervals + 1, dtype=torch.float64)
     for layer in backbone.layers:
         moment = layer.atomic_moment
-        mlp = copy.deepcopy(moment.radial_mlp).double()
-        factors = (
-            moment.tp.packed_path_weights(mlp.layers[-1].weight)
-            .detach()
-            .double()
-            .flatten()
-        )
+        mlp = copy.deepcopy(_spatial_mlp(moment, mode)).double()
+        if mode != "parity":
+            product = moment.tp if mode == "no_parity" else moment.tp_pos
+            factors = (
+                product.packed_path_weights(mlp.layers[-1].weight)
+                .detach()
+                .double()
+                .flatten()
+            )
+        else:
+            factors = 1
 
         def evaluate(r):
             return mlp(basis(r)) * factors
@@ -91,7 +102,7 @@ def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
         ).float()
         if not coefficients.isfinite().all():
             raise ValueError("Nonfinite radial table")
-        layer.atomic_moment = _FrozenMoment(moment, coefficients, cutoff)
+        _install_table(layer, mode, coefficients, cutoff)
     backbone.radial_module = nn.Identity()
     payload = dict(
         format=_FORMAT,
@@ -127,10 +138,10 @@ def load_frozen(path, *, device="cpu"):
 
     Args:
         path: Artifact created by export_frozen.
-        device: CPU for the PyTorch reference or CUDA for inline Triton lookup.
+        device: CPU for the PyTorch reference or CUDA for Triton lookup.
 
     Returns:
-        Evaluation-mode potential. Coordinate gradients remain available for forces.
+        Evaluation-mode potential with coordinate, strain, and magnetic-moment gradients.
     """
     payload = torch.load(path, map_location="cpu", weights_only=True)
     if payload["format"] != _FORMAT:
@@ -139,18 +150,81 @@ def load_frozen(path, *, device="cpu"):
         raise ValueError("Expected float32 frozen inference artifact")
     _require_float32(payload["state"])
     config = payload["config"].copy()
+    mode = config.get("mode", "no_parity")
     if torch.device(device).type == "cuda":
-        config.update(read_execution_preset("rtx5090-triton-frozen")["model"])
+        if mode == "no_parity":
+            config.update(read_execution_preset("rtx5090-triton-frozen")["model"])
+        else:
+            settings = execution_settings("rtx5090-triton", mode)
+            for key in ("prune_final_sector", "radial_sharing"):
+                settings.pop(key, None)
+            config.update(settings)
     model = build_potential(**config)
     for layer in model.backbone.layers:
         moment = layer.atomic_moment
-        table = torch.empty(payload["intervals"], 4, moment.num_paths * moment.F)
-        layer.atomic_moment = _FrozenMoment(moment, table, float(config["r_cut"]))
+        table = torch.empty(
+            payload["intervals"], 4, _spatial_mlp(moment, mode).layers[-1].out_features
+        )
+        _install_table(layer, mode, table, float(config["r_cut"]))
     model.backbone.radial_module = nn.Identity()
     model.float()
     model.load_state_dict(payload["state"])
 
     return model.to(device).requires_grad_(False).eval()
+
+
+def _spatial_mlp(moment, mode):
+    if mode in ("collinear", "noncollinear"):
+        return moment.pos_radial_mlp
+    return moment.radial_mlp
+
+
+def _install_table(layer, mode, table, cutoff):
+    moment = layer.atomic_moment
+    if mode == "no_parity":
+        layer.atomic_moment = _FrozenMoment(moment, table, cutoff)
+    elif mode == "parity":
+        moment.radial_mlp = _FrozenRadial(table, cutoff)
+    else:
+        moment.pos_radial_mlp = _FrozenRadial(table, cutoff)
+        moment.tp_pos = _FrozenSpatialProduct(moment.tp_pos.op, moment.F)
+
+
+class _FrozenSpatialProduct(nn.Module):
+    """Spatial contraction with its single-sector path factors folded into the table."""
+
+    def __init__(self, op, channels):
+        super().__init__()
+        self.op = op
+        self.channels = channels
+
+    def spatial_weights(self, radial_lookup, distances, mode):
+        # The magnetic layers use the same contraction with precomputed weights.
+        return radial_lookup(distances).unflatten(-1, (1, -1, self.channels))
+
+
+class _FrozenRadial(nn.Module):
+    """Spatial radial MLP sampled on a uniform distance grid."""
+
+    def __init__(self, coefficients, cutoff):
+        super().__init__()
+        self.register_buffer("coefficients", coefficients)
+        self.cutoff = cutoff
+
+    def forward(self, distances):
+        q = distances.clamp(max=self.cutoff) * (len(self.coefficients) / self.cutoff)
+        if q.is_cuda:
+            from carnet.kernels._frozen_triton import RadialLookup
+
+            return RadialLookup.apply(q, self.coefficients)
+
+        return _interpolate_cubic(q, self.coefficients)
+
+    def train(self, mode=True):
+        if mode:
+            raise ValueError("Frozen lookup supports inference only")
+
+        return super().train(False)
 
 
 class _FrozenMoment(nn.Module):
@@ -201,10 +275,7 @@ class _FrozenMoment(nn.Module):
             )
             return out[:, None] * self.scale
         q = distances * (len(self.coefficients) / self.cutoff)
-        cell = q.long().clamp(0, len(self.coefficients) - 1)
-        h = (q - cell)[:, None]
-        a, b, c, d = self.coefficients[cell].unbind(dim=1)
-        w = a + h * (b + h * (c + h * d))
+        w = _interpolate_cubic(q, self.coefficients)
         w = w.reshape(
             len(q), 1, self.coefficients.shape[-1] // self.channels, self.channels
         )
@@ -221,6 +292,14 @@ class _FrozenMoment(nn.Module):
             )
             * self.scale
         )
+
+
+def _interpolate_cubic(q, coefficients):
+    cell = q.long().clamp(0, len(coefficients) - 1)
+    h = (q - cell)[:, None]
+    a, b, c, d = coefficients[cell].unbind(dim=1)
+
+    return a + h * (b + h * (c + h * d))
 
 
 if __name__ == "__main__":

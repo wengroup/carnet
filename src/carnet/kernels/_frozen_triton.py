@@ -142,3 +142,75 @@ class Message(torch.autograd.Function):
             )
             + (None,) * 5
         )
+
+
+@triton.jit
+def _radial_lookup(
+    Q,
+    C,
+    Grad,
+    Out,
+    D: tl.constexpr,
+    N: tl.constexpr,
+    BLOCK: tl.constexpr,
+    BACKWARD: tl.constexpr,
+):
+    # The flattened edge-by-channel tensor can exceed 2**31 elements.
+    row = tl.program_id(0).to(tl.int64)
+    col = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
+    q = tl.load(Q + row)
+    cell = tl.minimum(q.to(tl.int32), N - 1)
+    h = q - cell
+    ptr = C + cell * (4 * D) + col
+    mask = col < D
+    b = tl.load(ptr + D, mask, 0)
+    c = tl.load(ptr + 2 * D, mask, 0)
+    d = tl.load(ptr + 3 * D, mask, 0)
+    if BACKWARD:
+        grad = tl.load(Grad + row * D + col, mask, 0)
+        tl.store(
+            Out + row * tl.num_programs(1) + tl.program_id(1),
+            tl.sum(grad * (b + h * (2 * c + 3 * h * d)), 0),
+        )
+    else:
+        a = tl.load(ptr, mask, 0)
+        tl.store(Out + row * D + col, a + h * (b + h * (c + h * d)), mask)
+
+
+class RadialLookup(torch.autograd.Function):
+    """Interpolate all spatial path channels with gradients for distances."""
+
+    @staticmethod
+    def forward(ctx, q, coefficients):
+        width = coefficients.shape[-1]
+        grid = (q.numel(), triton.cdiv(width, 128))
+        output = q.new_empty((q.numel(), width))
+        q = q.contiguous()
+        if q.numel():
+            _radial_lookup[grid](
+                q, coefficients, output, output, width, len(coefficients), 128, False
+            )
+        ctx.save_for_backward(q, coefficients)
+
+        return output
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx, grad):
+        q, coefficients = ctx.saved_tensors
+        width = coefficients.shape[-1]
+        grid = (q.numel(), triton.cdiv(width, 128))
+        partial = q.new_empty(grid)
+        if q.numel():
+            _radial_lookup[grid](
+                q,
+                coefficients,
+                grad.contiguous(),
+                partial,
+                width,
+                len(coefficients),
+                128,
+                True,
+            )
+
+        return partial.sum(1), None

@@ -1,15 +1,67 @@
 """Frozen radial interpolation and artifact publication regressions."""
 
+from functools import partial
+
 import lightning
 import pytest
 import torch
+from torch_geometric.data import Batch
 
 from carnet.model.frozen import _publish, export_frozen, load_frozen
 from carnet.model.ip import build_potential
+from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.pl_ip import PotentialLightningModule
-from tests.integration.test_acceptance import _config
+from tests.integration.test_acceptance import _config, _data
 
 pytestmark = pytest.mark.usefixtures("float64_default")
+
+
+@pytest.mark.parametrize("mode", ["parity", "collinear", "noncollinear"])
+def test_frozen_derivatives(tmp_path, mode):
+    torch.set_default_dtype(torch.float32)
+    torch.manual_seed(17)
+    config = dict(_config(), mode=mode, tp_path_polar_only=False)
+    magnetic = mode != "parity"
+    if magnetic:
+        config.update(m_cut=5.0, magmom_scale=1.5)
+    model = build_potential(**config).eval()
+    module = PotentialLightningModule(
+        model,
+        loss_hparams=dict(
+            type="mse",
+            energy_ratio=1.0,
+            forces_ratio=1.0,
+            stress_ratio=1.0,
+            magnetic_forces_ratio=float(magnetic),
+        ),
+        metrics_hparams=dict(type="mae", normalize=True),
+        ema_hparams=dict(beta=0.9),
+        other_hparams=dict(model=config),
+    ).eval()
+    checkpoint, artifact = tmp_path / "model.ckpt", tmp_path / "frozen.pt"
+    torch.save(
+        dict(hyper_parameters=dict(module.hparams), state_dict=module.state_dict()),
+        checkpoint,
+    )
+    export_frozen(checkpoint, artifact)
+    frozen = load_frozen(artifact)
+    batch = Batch.from_data_list([_data(1, displacement=0.15)])
+    if magnetic:
+        batch.magmom = torch.randn(
+            (batch.num_nodes, 3) if mode == "noncollinear" else (batch.num_nodes,)
+        )
+        batch.magmom[0] = 0
+    reciprocal = ReciprocalEdges.from_graph(batch.edge_index, batch.shift_vector.long())
+    ordinary = module._forward(batch.clone(), partial(model, reciprocal=reciprocal))
+    predicted = module._forward(batch.clone(), partial(frozen, reciprocal=reciprocal))
+    *predicted_outputs, predicted_magnetic_forces = predicted
+    *ordinary_outputs, ordinary_magnetic_forces = ordinary
+    for actual, ref in zip(predicted_outputs, ordinary_outputs, strict=True):
+        torch.testing.assert_close(actual, ref, atol=2e-6, rtol=3e-5)
+    if magnetic:
+        torch.testing.assert_close(
+            predicted_magnetic_forces, ordinary_magnetic_forces, atol=1e-9, rtol=3e-5
+        )
 
 
 def test_bessel_first_interval(tmp_path):
