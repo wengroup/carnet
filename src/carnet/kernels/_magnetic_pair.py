@@ -2,8 +2,19 @@
 
 from collections import defaultdict
 from functools import lru_cache
+from typing import NamedTuple
 
 import torch
+from torch.autograd.function import once_differentiable
+
+
+class SpatialSpline(NamedTuple):
+    """Clamped bond distances and the frozen spatial cubic table."""
+
+    distances: torch.Tensor
+    coefficients: torch.Tensor
+    cutoff: float
+    first_layer_tile: tuple[int, int] | None
 
 
 def tiled_pair(
@@ -18,6 +29,8 @@ def tiled_pair(
     reciprocal,
 ):
     """Accumulate directed first-layer features into their receiver atoms."""
+    spline = weights if isinstance(weights, SpatialSpline) else None
+    weights = spline.distances if spline is not None else weights
     if not sender.is_cuda or any(
         value.dtype != torch.float32
         for value in (sender, angles, weights, moment_angles, moment_weights)
@@ -39,7 +52,7 @@ def tiled_pair(
         for t in (
             sender.transpose(1, 2),
             angles.unsqueeze(-1),
-            weights.flatten(1, 2),
+            weights if spline is not None else weights.flatten(1, 2),
             moment_angles.unsqueeze(-1),
             moment_weights.flatten(1, 2),
         )
@@ -48,7 +61,21 @@ def tiled_pair(
     shapes = ((len(sender), widths[0], channels), *(t.shape for t in operands))
     maps = tuple(row.to(dtype=torch.int64).contiguous() for row in (dst, src, bond))
     meta = spatial.backend.name, widths, schedules, maps, shapes
-    result = _Pair.apply(meta, 0, *operands)
+    if spline is None:
+        result = _Pair.apply(meta, 0, *operands)
+    else:
+        result = _FrozenPair.apply(
+            (
+                widths,
+                schedules,
+                maps,
+                shapes[0],
+                spline.coefficients,
+                spline.cutoff,
+                spline.first_layer_tile,
+            ),
+            *operands,
+        )
 
     return result.reshape(len(sender), 2, widths[0] // 2, channels).transpose(2, 3)
 
@@ -146,3 +173,59 @@ class _Pair(torch.autograd.Function):
             gradients.append(value)
 
         return None, None, *gradients
+
+
+class _FrozenPair(torch.autograd.Function):
+    """Evaluate the spatial spline inside the tiled pair and its first adjoints."""
+
+    @staticmethod
+    def forward(ctx, meta, *inputs):
+        ctx.meta = meta
+        ctx.save_for_backward(*inputs)
+        out = inputs[0].new_zeros(meta[3])
+        _launch_frozen(meta, 0, [out, *inputs], out)
+
+        return out
+
+    @staticmethod
+    @once_differentiable
+    def backward(ctx, grad):
+        grad = grad.contiguous()
+        inputs = ctx.saved_tensors
+        gradients = []
+        for slot, x in enumerate(inputs, 1):
+            result = None
+            if ctx.needs_input_grad[slot]:
+                result = torch.zeros_like(x)
+                operands = [grad, *inputs]
+                # The radial adjoint reads distances and accumulates to a separate buffer.
+                if slot != 3:
+                    operands[slot] = result
+                _launch_frozen(ctx.meta, slot, operands, result)
+            gradients.append(result)
+
+        return None, *gradients
+
+
+def _launch_frozen(meta, slot, operands, dest):
+    from ._magnetic_pair_triton import kernel
+
+    widths, schedules, maps, (_, _, channels), coeff, cutoff, (be, bf) = meta
+    events = len(maps[0])
+    if events:
+        grid = ((events + be - 1) // be, (channels + bf - 1) // bf, widths[slot])
+        kernel[grid](
+            *operands,
+            *maps,
+            *schedules[slot],
+            events,
+            channels,
+            widths,
+            slot,
+            dest,
+            coeff,
+            len(coeff),
+            len(coeff) / cutoff,
+            be,
+            bf,
+        )

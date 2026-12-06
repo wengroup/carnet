@@ -16,8 +16,22 @@ from tests.integration.test_acceptance import _config, _data
 pytestmark = pytest.mark.usefixtures("float64_default")
 
 
-@pytest.mark.parametrize("mode", ["parity", "collinear", "noncollinear"])
-def test_frozen_derivatives(tmp_path, mode):
+@pytest.mark.parametrize(
+    ("mode", "device"),
+    [
+        ("parity", "cpu"),
+        ("collinear", "cpu"),
+        ("noncollinear", "cpu"),
+        pytest.param(
+            "noncollinear",
+            "cuda",
+            marks=pytest.mark.skipif(
+                not torch.cuda.is_available(), reason="requires CUDA"
+            ),
+        ),
+    ],
+)
+def test_frozen_derivatives(tmp_path, mode, device):
     torch.set_default_dtype(torch.float32)
     torch.manual_seed(17)
     config = dict(_config(), mode=mode, tp_path_polar_only=False)
@@ -44,7 +58,7 @@ def test_frozen_derivatives(tmp_path, mode):
         checkpoint,
     )
     export_frozen(checkpoint, artifact)
-    frozen = load_frozen(artifact)
+    frozen = load_frozen(artifact, device=device)
     batch = Batch.from_data_list([_data(1, displacement=0.15)])
     if magnetic:
         batch.magmom = torch.randn(
@@ -52,7 +66,11 @@ def test_frozen_derivatives(tmp_path, mode):
         )
         batch.magmom[0] = 0
     reciprocal = ReciprocalEdges.from_graph(batch.edge_index, batch.shift_vector.long())
-    ordinary = module._forward(batch.clone(), partial(model, reciprocal=reciprocal))
+    batch = batch.to(device)
+    reciprocal = reciprocal.to(device)
+    ordinary = module._forward(
+        batch.clone(), partial(model.to(device), reciprocal=reciprocal)
+    )
     predicted = module._forward(batch.clone(), partial(frozen, reciprocal=reciprocal))
     *predicted_outputs, predicted_magnetic_forces = predicted
     *ordinary_outputs, ordinary_magnetic_forces = ordinary
@@ -60,7 +78,10 @@ def test_frozen_derivatives(tmp_path, mode):
         torch.testing.assert_close(actual, ref, atol=2e-6, rtol=3e-5)
     if magnetic:
         torch.testing.assert_close(
-            predicted_magnetic_forces, ordinary_magnetic_forces, atol=1e-9, rtol=3e-5
+            predicted_magnetic_forces,
+            ordinary_magnetic_forces,
+            atol=1e-9,
+            rtol=3e-5,
         )
 
 

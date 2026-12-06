@@ -1,4 +1,4 @@
-# Frozen inference uses the execution settings below without per-mode overrides.
+# Model settings for frozen no-parity inference.
 model:
   backend: triton
   edge_strategy: fused
@@ -10,3 +10,8 @@ model:
       block_f: 32
     shared_weight:
       shared_events: 32
+# Noncollinear inference inherits the magnetic Triton model settings.
+noncollinear:
+  first_layer_tile:
+    block_edges: 64
+    block_f: 32

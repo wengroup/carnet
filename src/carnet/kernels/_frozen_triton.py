@@ -85,7 +85,7 @@ def factory(plan, out, inputs):
     )
 
 
-def launch(slot, x, y, r, t, idx, pair, table, cutoff, g=None):
+def launch(slot, x, y, r, t, receiver, sender, pair, table, cutoff, g=None):
     atoms, f, _ = x.shape
     plan, inputs = table.for_slot(slot)
     width = len(plan)
@@ -96,7 +96,6 @@ def launch(slot, x, y, r, t, idx, pair, table, cutoff, g=None):
         return result
     # Select a divisor of F so every lane owns a valid channel.
     block = min(32, f & -f)
-    idx = idx.contiguous()
     pair = pair.contiguous()
     r = r.contiguous()
     factory(plan, slot, inputs)[(len(pair), f // block)](
@@ -106,8 +105,8 @@ def launch(slot, x, y, r, t, idx, pair, table, cutoff, g=None):
         g,
         r,
         t,
-        idx[0],
-        idx[1],
+        receiver,
+        sender,
         pair,
         table.coefficients,
         *x.stride(),
@@ -125,11 +124,12 @@ def launch(slot, x, y, r, t, idx, pair, table, cutoff, g=None):
 
 class Message(torch.autograd.Function):
     @staticmethod
-    def forward(ctx, x, y, r, t, idx, pair, table, cutoff):
-        ctx.save_for_backward(x, y, r, t, idx, pair)
+    def forward(ctx, x, y, r, t, receiver, sender, pair, table, cutoff):
+        receiver, sender = receiver.contiguous(), sender.contiguous()
+        ctx.save_for_backward(x, y, r, t, receiver, sender, pair)
         ctx.table = table
         ctx.cutoff = cutoff
-        return launch("g", x, y, r, t, idx, pair, table, cutoff)
+        return launch("g", x, y, r, t, receiver, sender, pair, table, cutoff)
 
     @staticmethod
     @once_differentiable
@@ -140,7 +140,7 @@ class Message(torch.autograd.Function):
                 launch(s, *data, ctx.table, ctx.cutoff, g) if need else None
                 for s, need in zip(("x", "y", "w"), ctx.needs_input_grad[:3])
             )
-            + (None,) * 5
+            + (None,) * 6
         )
 
 

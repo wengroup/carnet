@@ -151,21 +151,34 @@ def load_frozen(path, *, device="cpu"):
     _require_float32(payload["state"])
     config = payload["config"].copy()
     mode = config.get("mode", "no_parity")
-    if torch.device(device).type == "cuda":
+    cuda = torch.device(device).type == "cuda"
+    fuse_noncollinear = cuda and mode == "noncollinear"
+    if cuda:
+        preset = read_execution_preset("rtx5090-triton-frozen")
         if mode == "no_parity":
-            config.update(read_execution_preset("rtx5090-triton-frozen")["model"])
+            config.update(preset["model"])
         else:
             settings = execution_settings("rtx5090-triton", mode)
             for key in ("prune_final_sector", "radial_sharing"):
                 settings.pop(key, None)
             config.update(settings)
     model = build_potential(**config)
-    for layer in model.backbone.layers:
+    for index, layer in enumerate(model.backbone.layers):
         moment = layer.atomic_moment
         table = torch.empty(
             payload["intervals"], 4, _spatial_mlp(moment, mode).layers[-1].out_features
         )
         _install_table(layer, mode, table, float(config["r_cut"]))
+        if fuse_noncollinear:
+            product = moment.tp_pos
+            if index == 0:
+                if moment.tiled_first_layer:
+                    tile = preset[mode]["first_layer_tile"]
+                    product.first_layer_tile = (tile["block_edges"], tile["block_f"])
+                    product.inline = True
+            else:
+                product.op = _FrozenSpatialMessage(product.op.edge)
+                product.inline = True
     model.backbone.radial_module = nn.Identity()
     model.float()
     model.load_state_dict(payload["state"])
@@ -196,11 +209,56 @@ class _FrozenSpatialProduct(nn.Module):
     def __init__(self, op, channels):
         super().__init__()
         self.op = op
+        self.inline = False
+        self.first_layer_tile = None
         self.channels = channels
 
     def spatial_weights(self, radial_lookup, distances, mode):
-        # The magnetic layers use the same contraction with precomputed weights.
+        if self.inline:
+            from carnet.kernels._magnetic_pair import SpatialSpline
+
+            return SpatialSpline(
+                distances.clamp(max=radial_lookup.cutoff),
+                radial_lookup.coefficients,
+                radial_lookup.cutoff,
+                self.first_layer_tile,
+            )
+
         return radial_lookup(distances).unflatten(-1, (1, -1, self.channels))
+
+
+class _FrozenSpatialMessage(nn.Module):
+    """Evaluate later noncollinear spatial messages across both magnetic sectors."""
+
+    def __init__(self, edge):
+        super().__init__()
+        self.edge = edge
+
+    def forward(self, x, y, spline, sender, receiver, num_receivers, *, weight_rows):
+        from carnet.kernels._frozen_triton import Message
+
+        r, coefficients, cutoff = spline.distances, spline.coefficients, spline.cutoff
+        rows = (
+            weight_rows.for_kernel(len(sender), len(r), r.device)
+            if weight_rows is not None
+            else torch.arange(len(sender), device=r.device)
+        )
+        sectors = x.shape[1]
+        table = self.edge.generated_arithmetic(sectors, 1, x)
+        features = x.transpose(1, 2).flatten(2)
+        out = Message.apply(
+            features,
+            y,
+            r,
+            coefficients,
+            receiver,
+            sender,
+            rows,
+            table,
+            cutoff,
+        )
+
+        return out.unflatten(-1, (sectors, -1)).transpose(1, 2)
 
 
 class _FrozenRadial(nn.Module):
@@ -264,7 +322,8 @@ class _FrozenMoment(nn.Module):
                 harmonics,
                 distances,
                 self.coefficients,
-                edge_idx,
+                edge_idx[0],
+                edge_idx[1],
                 rows
                 if reciprocal is None
                 else rows.for_kernel(
