@@ -271,7 +271,7 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
             m_radial_mlp_hidden_layers: Hidden-layer sizes for the magmom radial MLPs.
             atomic_energy_shift: Mapping from atomic number to fitted coefficients, or a tensor of shape
                 ``(max_Z+1, atomic_energy_shift_basis_degree+1)`` for a Chebyshev
-                expansion E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|/m_cut) via
+                expansion E_{0,z}(|m|) = Σ_n W[z,n] T_n(min((|m|/m_cut)^2, 1)) via
                 :class:`~carnet.model.readout.OneBodyMagneticEnergy`.
                 If ``None``, no shift is applied.
             atomic_energy_shift_basis_degree: Chebyshev degree for the one-body energy
@@ -401,7 +401,7 @@ class InteratomicPotentialMagnetic(PredictionHeadsMixin, nn.Module):
             num_atoms,
             batch,
             prediction_head,
-            magmom_magnitude=magmom.norm(dim=-1),
+            magmom_squared=magmom.square().sum(dim=-1),
         )
 
         if self.zbl is not None:
@@ -555,7 +555,6 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
             element_bias=element_bias,
             m_cut=m_cut,
             m_one_body_degree=atomic_energy_shift_basis_degree,
-            m_one_body_squared=True,
         )
         self._initialize_prediction_heads(num_prediction_heads)
 
@@ -621,7 +620,7 @@ class InteratomicPotentialCollinear(PredictionHeadsMixin, nn.Module):
             num_atoms,
             batch,
             prediction_head,
-            magmom_magnitude=magmom,
+            magmom_squared=magmom.square(),
         )
 
         if self.zbl is not None:

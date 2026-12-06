@@ -18,9 +18,9 @@ def test_OneBodyMagneticEnergy_output_shape():
     """Forward returns per-atom scalar, shape (n_atoms,)."""
     W = torch.zeros(10, 3)  # degree=2, max_Z=9
     module = OneBodyMagneticEnergy(degree=2, m_cut=torch.tensor(4.0), W=W)
-    magmom_magnitude = torch.tensor([0.5, 1.0, 2.0, 3.0])
+    magmom_squared = torch.tensor([0.5, 1.0, 2.0, 3.0])
     atomic_number = torch.tensor([0, 0, 1, 1])
-    out = module(magmom_magnitude, atomic_number)
+    out = module(magmom_squared, atomic_number)
     assert out.shape == (4,)
 
 
@@ -62,7 +62,7 @@ def test_OneBodyMagneticEnergy_degree2_magnitude_sensitive():
 
     out_low = module(mags_low, atomic_number)
     out_high = module(mags_high, atomic_number)
-    # T1 = x = m / m_cut, so different magnitudes → different outputs
+    # T1 = x = (m / m_cut)^2, so different magnitudes → different outputs
     assert not torch.allclose(out_low, out_high)
 
 
@@ -76,9 +76,9 @@ def test_OneBodyMagneticEnergy_per_species_m_cut():
     m_cut[8] = 4.0  # species 8 cutoff
     module = OneBodyMagneticEnergy(degree=1, m_cut=m_cut, W=W)
 
-    # magmom magnitude 2.0 for both: x = m/m_cut → 1.0 for species 1, 0.5 for species 8.
-    out = module(torch.tensor([2.0, 2.0]), torch.tensor([1, 8]))
-    assert torch.allclose(out, torch.tensor([1.0, 0.5]), atol=1e-6)
+    # magmom magnitude 2.0 for both: x = (m/m_cut)^2 gives 1.0 and 0.25.
+    out = module(torch.tensor([4.0, 4.0]), torch.tensor([1, 8]))
+    assert torch.allclose(out, torch.tensor([1.0, 0.25]), atol=1e-6)
 
 
 # ---------------------------------------------------------------------------
@@ -147,7 +147,7 @@ def test_StructureScalar_magnetic_forward_shape(batched_config_info):
     W = torch.zeros(10, 3)  # degree=2
     F, Nz, num_layers = 4, 2, 1
     atom_feats = [torch.zeros(total_num_atoms, Nz, F, 1)]
-    magmom_magnitude = torch.rand(total_num_atoms)
+    magmom_squared = torch.rand(total_num_atoms)
 
     module = StructureScalarMagnetic(
         num_layers=num_layers,
@@ -163,7 +163,7 @@ def test_StructureScalar_magnetic_forward_shape(batched_config_info):
         atom_feats,
         atom_type,
         num_atoms,
-        magmom_magnitude=magmom_magnitude,
+        magmom_squared=magmom_squared,
     )
     assert v.shape == (n_configs,)
     assert v_atom.shape == (total_num_atoms,)
@@ -196,13 +196,13 @@ def test_StructureScalar_magnetic_shift_applied_correctly(batched_config_info):
         p.data.zero_()
 
     atom_feats = [torch.zeros(total_num_atoms, Nz, F, 1)]
-    magmom_magnitude = torch.rand(total_num_atoms)  # values don't matter for degree=0
+    magmom_squared = torch.rand(total_num_atoms)  # values don't matter for degree=0
 
     _, v_atom = module(
         atom_feats,
         atom_type,
         num_atoms,
-        magmom_magnitude=magmom_magnitude,
+        magmom_squared=magmom_squared,
     )
 
     expected = torch.where(atomic_number == 1, torch.tensor(e_H), torch.tensor(e_O))

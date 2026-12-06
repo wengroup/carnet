@@ -84,7 +84,6 @@ def resolve_model_config(
             dataset,
             resolved_values={"m_cut": m_cut, "magmom_scale": magmom_scale},
             one_body_m_cut=m_cut,
-            one_body_squared=True,
         )
     else:
         allowed_model_keys = [
@@ -126,7 +125,6 @@ def resolve_model_config(
             base_config,
             resolved_values=resolved_values,
             one_body_m_cut=final_m_cut,
-            one_body_squared=True,
         )
 
 

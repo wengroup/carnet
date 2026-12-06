@@ -177,7 +177,7 @@ def test_zero_moment_one_body_curvature(compact):
     torch.testing.assert_close(curvature, moment.new_tensor([0.5, 0.0]))
 
 
-def test_vector_zero_moment_one_body_cusp():
+def test_vector_zero_moment_one_body_curvature():
     model = PotentialMagnetic(
         F=2,
         feature_max_L=1,
@@ -195,9 +195,9 @@ def test_vector_zero_moment_one_body_cusp():
         for parameter in model.parameters():
             parameter.zero_()
 
-    def energy(x):
-        m = torch.zeros(2, 3)
-        m[0, 0] = x
+    def energy(moment):
+        m = torch.stack((moment, torch.zeros_like(moment)))
+
         return model(
             torch.tensor([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]]),
             torch.tensor([[0, 1], [1, 0]]),
@@ -206,10 +206,11 @@ def test_vector_zero_moment_one_body_cusp():
             magmom=m,
         )[0].sum()
 
-    x = torch.tensor(0.0, requires_grad=True)
-    e = energy(x)
-    h = 1e-5
-    # E(x)=|x|/2: autograd's zero gradient at the cusp is a convention.
-    torch.testing.assert_close(torch.autograd.grad(e, x)[0], x.new_tensor(0.0))
-    torch.testing.assert_close((energy(h) - e) / h, x.new_tensor(0.5))
-    torch.testing.assert_close((e - energy(-h)) / h, x.new_tensor(-0.5))
+    for moment in (torch.zeros(3), torch.tensor([-0.1, 0.2, 0.3])):
+        moment.requires_grad_()
+        value = energy(moment)
+        torch.testing.assert_close(value, moment.dot(moment) / 4)
+        torch.testing.assert_close(torch.autograd.grad(value, moment)[0], moment / 2)
+        torch.testing.assert_close(
+            torch.autograd.functional.hessian(energy, moment), torch.eye(3) / 2
+        )

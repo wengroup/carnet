@@ -86,8 +86,8 @@ model:
   # data determine the scale and the fitted per-species energy shifts.
   atomic_energy_scale: auto
   atomic_energy_shift: auto
-  # Fit the one-body energy E_0,z(m) = sum_n W[z,n] T_n(||m|| / m_cut).
-  # Degree 0 gives a constant shift; degree 1 also includes a linear term.
+  # Fit the one-body energy E_0,z(m) = sum_n W[z,n] T_n((||m|| / m_cut)^2).
+  # Degree 0 gives a constant shift; degree 1 also includes a quadratic term in the moment.
   atomic_energy_shift_basis_degree: 1 # Chebyshev degree
   element_bias: false
 

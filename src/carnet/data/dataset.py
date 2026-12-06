@@ -525,7 +525,6 @@ class DatasetIPMagnetic(DatasetIP):
         self,
         degree: int,
         m_cut: Tensor,
-        squared: bool = False,
     ) -> tuple[dict[int, list[float]], Tensor]:
         """Fit the one-body magnetic energy E_{0,z}(|m|) via Chebyshev linear regression.
 
@@ -538,30 +537,31 @@ class DatasetIPMagnetic(DatasetIP):
                 ``(max_Z+1,)`` tensor indexed by atomic number; per-species values keep
                 the fit's normalization consistent with the model's
                 :class:`OneBodyMagneticEnergy`.
-            squared: If True, expand in ``(|m|/m_cut)^2`` instead of ``|m|/m_cut``, which
-                makes the energy smooth at ``m = 0``. Must match the ``squared`` setting
-                of the model's :class:`OneBodyMagneticEnergy`.
 
         Returns:
             W: Lists of degree+1 coefficients keyed by observed atomic number.
             fitted_energies: Fitted total energy for each configuration.
                 Shape (n_configs,).
         """
-        atomic_numbers, magmom_magnitudes, energies = [], [], []
-        for config in self:
-            atomic_numbers.append(config["atomic_number"].tolist())
-            magnitude = _magmom_magnitude(config.magmom)
-            magmom_magnitudes.append(magnitude**2 if squared else magnitude)
-            energies.append(config.y["energy"].item())
+        species = self.get_atomic_number()
+        species_map = SpeciesMap(species)
+        dtype = torch.get_default_dtype()
+        basis = ChebyshevBasis(degree=degree, r_max=m_cut.to(dtype).square())
+        design = torch.zeros(len(self), len(species), degree + 1, dtype=dtype)
+        energies = torch.empty(len(self), dtype=dtype)
 
-        # Expanding |m|^2 over [0, m_cut^2] is the same as expanding (|m|/m_cut)^2
-        # over [0, 1].
-        if squared:
-            m_cut = m_cut**2
+        # Sum the per-atom basis values into each configuration's species rows.
+        for i, graph in enumerate(self):
+            z = graph.atomic_number
+            squared = _squared_moment(graph.magmom.to(dtype))
+            design[i].index_add_(0, species_map.to_atom_type(z), basis(squared, idx=z))
+            energies[i] = graph.y["energy"].item()
 
-        return linear_fit_atomic_energy_magnetic(
-            atomic_numbers, magmom_magnitudes, energies, degree, m_cut
-        )
+        design = design.flatten(start_dim=1)
+        weights = torch.linalg.lstsq(design, energies).solution
+        coefficients = weights.reshape(len(species), degree + 1).tolist()
+
+        return dict(zip(species, coefficients, strict=True)), design @ weights
 
     def get_magmom_rms(self) -> Tensor:
         """Global RMS ||magmom|| as a scalar, averaged across all atoms and species.
@@ -574,11 +574,8 @@ class DatasetIPMagnetic(DatasetIP):
         sq_sum = torch.tensor(0.0)
         count = 0
         for config in self:
-            magmom = config.magmom  # (Na, 3)
-            sq_sum += magmom.pow(
-                2
-            ).sum()  # sum of all squared components = sum of ||m_i||^2
-            count += magmom.shape[0]
+            sq_sum += config.magmom.square().sum()
+            count += len(config.magmom)
         rms = (sq_sum / count).sqrt()
         _check_nonzero_magmom_rms(rms)
 
@@ -613,7 +610,7 @@ class DatasetIPMagnetic(DatasetIP):
         sq_sum = torch.zeros(max_z + 1)
         counts = torch.zeros(max_z + 1)
         for config in self:
-            norms_sq = _magmom_magnitude(config.magmom) ** 2  # (Na,)
+            norms_sq = _squared_moment(config.magmom)
             atomic_number = config["atomic_number"]
             sq_sum.scatter_add_(0, atomic_number, norms_sq)
             counts.scatter_add_(0, atomic_number, torch.ones(len(atomic_number)))
@@ -658,7 +655,7 @@ class DatasetIPMagnetic(DatasetIP):
         per_species_min = torch.full((max_z + 1,), float("inf"))
         per_species_max = torch.full((max_z + 1,), float("-inf"))
         for config in self:
-            vals = _magmom_magnitude(config.magmom)  # (Na,)
+            vals = config.magmom.reshape(len(config.magmom), -1).norm(dim=-1)
             per_species_min.scatter_reduce_(
                 0, config["atomic_number"], vals, reduce="amin", include_self=True
             )
@@ -925,7 +922,7 @@ def _get_std_residual_atomic_energy(self, fitted_energies: Tensor) -> Tensor:
         self: A dataset whose items expose ``y["energy"]`` and ``pos``.
         fitted_energies: Fitted total energy for each configuration, as returned by
             :func:`linear_fit_atomic_energy` or
-            :func:`linear_fit_atomic_energy_magnetic`. Shape (n_configs,).
+            :meth:`DatasetIPMagnetic.get_linear_fit_atomic_energy_magnetic`. Shape (n_configs,).
 
     Returns:
         Scalar tensor with the std of residual per-atom energies.
@@ -996,70 +993,6 @@ def linear_fit_atomic_energy(
     return atomic_energy, fitted_energies
 
 
-def linear_fit_atomic_energy_magnetic(
-    atomic_number: list[list[int]],
-    magmom_magnitude: list[Tensor],
-    energy: list[float],
-    degree: int,
-    m_cut: Tensor,
-) -> tuple[dict[int, list[float]], Tensor]:
-    """Fit the one-body magnetic energy E_{0,z}(|m|) = Σ_n W[z,n] T_n(|m|).
-
-    Uses ChebyshevBasis (normalized over [0, m_cut]) to compute per-atom features,
-    accumulates them per species per configuration, then solves the linear system
-    via torch.linalg.lstsq.
-
-    Args:
-        atomic_number: Per-config lists of atomic numbers.
-        magmom_magnitude: Per-config 1D tensors of ||m_i|| for each atom.
-        energy: Total energy per configuration.
-        degree: Max Chebyshev polynomial degree; number of basis functions = degree+1.
-        m_cut: Magnitude cutoff for Chebyshev normalization (r_min=0, r_max=m_cut).
-            A 0-D tensor or a per-species ``(max_Z+1,)`` tensor indexed by atomic
-            number. Per-species values match the model's
-            :class:`~carnet.model.readout.OneBodyMagneticEnergy`.
-
-    Returns:
-        W: Lists of degree+1 coefficients keyed by observed atomic number.
-        fitted_energies: Fitted total energy for each configuration. Shape (n_configs,).
-    """
-    basis = ChebyshevBasis(degree=degree, r_max=m_cut)
-    # Per-species cutoff is indexed by atomic number; pass each atom's Z as idx.
-    per_species_cutoff = m_cut.ndim > 0
-
-    species = sorted({z for atoms in atomic_number for z in atoms})
-    z_to_idx = {z: i for i, z in enumerate(species)}
-    n_species = len(species)
-    n_basis = degree + 1
-
-    # Feature matrix X: shape (n_configs, n_species * n_basis)
-    # Column layout: [species0·T0, species0·T1, ..., species1·T0, ...]
-    # X[c, s*n_basis + n] = Σ_{i: z_i=z_s} T_n(|m_i|) for config c
-    X = []
-    with torch.no_grad():
-        for am_list, mags in zip(atomic_number, magmom_magnitude):
-            z_idx = (
-                torch.tensor(am_list, dtype=torch.long) if per_species_cutoff else None
-            )
-            cheb = basis(mags.float(), idx=z_idx)  # (Na, n_basis)
-            species_idx = torch.tensor([z_to_idx[z] for z in am_list], dtype=torch.long)
-            row = torch.zeros(n_species, n_basis)
-            row.index_add_(0, species_idx, cheb)
-            X.append(row.view(-1))
-
-    X = torch.stack(X)  # (n_configs, n_species * n_basis)
-    y = torch.tensor(energy, dtype=torch.float32)
-
-    # Solve X @ w = y in least-squares sense (no intercept)
-    result = torch.linalg.lstsq(X, y)
-    coefs = result.solution.reshape(n_species, n_basis)
-
-    W = dict(zip(species, coefs.tolist(), strict=True))
-    fitted_energies = (X @ result.solution).to(torch.get_default_dtype())
-
-    return W, fitted_energies
-
-
 def _get_tensor_shifts_and_scales(self, name):
     """
     Each tensor in self.y[name] has shape (B, F, T), where:
@@ -1113,13 +1046,11 @@ def _get_tensor_shifts_and_scales(self, name):
     return shifts, scales
 
 
-def _magmom_magnitude(magmom: Tensor) -> Tensor:
-    """Per-atom moment magnitude for vector (Na, 3) or collinear scalar (Na,) moments.
+def _squared_moment(magmom: Tensor) -> Tensor:
+    """Return the squared moment per atom for scalar or vector inputs."""
+    squares = magmom.square()
 
-    Returns:
-        Tensor of shape (Na,).
-    """
-    return magmom.reshape(magmom.shape[0], -1).norm(dim=-1)
+    return squares.sum(dim=-1) if squares.ndim == 2 else squares
 
 
 def _check_nonzero_magmom_rms(rms: Tensor) -> None:

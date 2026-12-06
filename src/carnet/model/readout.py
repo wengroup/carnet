@@ -119,8 +119,8 @@ class StructureScalarMagnetic(StructureScalarBase):
     """Sum atomic energies with an optional moment-dependent one-body shift.
 
     Here `atomic_shift` holds one row of Chebyshev coefficients per species.
-    The basis uses the moment magnitude for a vector model or the squared signed
-    moment for a collinear model.
+    Both magnetic modes use the squared moment magnitude normalized by the
+    squared species cutoff, with the basis argument capped at one.
     """
 
     def __init__(
@@ -135,7 +135,6 @@ class StructureScalarMagnetic(StructureScalarBase):
         *,
         m_cut: Tensor | None = None,
         m_one_body_degree: int = 0,
-        m_one_body_squared: bool = False,
     ):
         super().__init__(
             num_layers,
@@ -150,19 +149,16 @@ class StructureScalarMagnetic(StructureScalarBase):
                 degree=m_one_body_degree,
                 m_cut=m_cut,
                 W=atomic_shift,
-                squared=m_one_body_squared,
             )
             if atomic_shift is not None
             else None
         )
 
-    def forward(
-        self, atom_feats, atom_type, num_atoms, batch=None, *, magmom_magnitude
-    ):
+    def forward(self, atom_feats, atom_type, num_atoms, batch=None, *, magmom_squared):
         """Return per-structure and per-atom energies including the one-body shift."""
         v_atom = self._atomic_energies(atom_feats, atom_type)
         if self.one_body_magnetic is not None:
-            v_atom += self.one_body_magnetic(magmom_magnitude, atom_type)
+            v_atom += self.one_body_magnetic(magmom_squared, atom_type)
 
         return self._sum_energies(v_atom, atom_type, num_atoms, batch)
 
@@ -171,24 +167,21 @@ class OneBodyMagneticEnergy(nn.Module):
     """One-body magnetic energy as a function of magnetic moment magnitude.
 
     Computes E_{0,z_i}(|m_i|) = Σ_n W[z_i, n] · T_n(x_i), where T_n are Chebyshev
-    polynomials and x_i = |m_i| / m_cut, or (|m_i| / m_cut)^2 when ``squared``.
+    polynomials and x_i = min((|m_i| / m_cut)^2, 1).
 
-    W is a frozen (non-trainable) buffer set from the result of
-    linear_fit_atomic_energy_magnetic() before training.
+    W holds the species coefficients fitted before training.
 
     Args:
         degree: Maximum Chebyshev polynomial degree. The basis has ``degree+1``
             functions T_0 … T_degree. Controls the :class:`ChebyshevBasis`.
-        m_cut: Magnitude cutoff for Chebyshev normalization (r_min=0, r_max=m_cut).
+        m_cut: Magnitude cutoff for Chebyshev normalization (r_min=0, r_max=m_cut^2).
             A 0-D tensor (shared by all species) or a per-species ``(num_atom_types,)`` tensor
             indexed by atom type (aligned with ``W``).
         W: Fitted coefficient tensor of shape ``(num_atom_types, degree+1)``.
            W[z, n] is the weight for species z and basis function T_n.
-        squared: If True, expand in ``(|m| / m_cut)^2``, which is smooth at ``m = 0``.
-            Must match the ``squared`` setting of the fit that produced ``W``.
     """
 
-    def __init__(self, degree: int, m_cut: Tensor, W: Tensor, squared: bool = False):
+    def __init__(self, degree: int, m_cut: Tensor, W: Tensor):
         super().__init__()
         if W.ndim != 2 or W.shape[1] != degree + 1:
             raise ValueError(
@@ -199,15 +192,14 @@ class OneBodyMagneticEnergy(nn.Module):
         # out of the state dict lets the value used to construct a restored model take
         # effect instead of being overwritten by the checkpoint.
         self.register_buffer("W", W, persistent=False)
-        self.squared = squared
         # Expanding |m|^2 over [0, m_cut^2] is the same as expanding (|m|/m_cut)^2
         # over [0, 1].
-        self.basis = ChebyshevBasis(degree=degree, r_max=m_cut**2 if squared else m_cut)
+        self.basis = ChebyshevBasis(degree=degree, r_max=m_cut**2)
 
-    def forward(self, magmom_magnitude: Tensor, atom_type: Tensor) -> Tensor:
+    def forward(self, magmom_squared: Tensor, atom_type: Tensor) -> Tensor:
         """
         Args:
-            magmom_magnitude: Moment magnitude, or signed collinear moment for the squared basis.
+            magmom_squared: Squared moment magnitude for each atom.
                 Shape (n_atoms,).
             atom_type: Compact type of each atom. Shape (n_atoms,). Also selects
                 the per-species cutoff when ``m_cut`` is a per-species tensor.
@@ -215,8 +207,7 @@ class OneBodyMagneticEnergy(nn.Module):
         Returns:
             Per-atom one-body energy. Shape (n_atoms,).
         """
-        x = magmom_magnitude**2 if self.squared else magmom_magnitude
-        T = self.basis(x, idx=atom_type)  # (n_atoms, degree+1)
+        T = self.basis(magmom_squared, idx=atom_type)  # (n_atoms, degree+1)
 
         return (self.W[atom_type] * T).sum(-1)
 

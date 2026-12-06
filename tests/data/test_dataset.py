@@ -223,6 +223,44 @@ class _FakeConfig:
         return self._atomic_number
 
 
+@pytest.mark.parametrize("collinear", [False, True])
+def test_magnetic_one_body_fit(tmp_path, collinear):
+    import json
+
+    # Known degree-one energies: oxygen 1 + 4x, iron -2 + 8x,
+    # where x is the squared moment in units of the species cutoff.
+    rows = []
+    for z, magnitude, energy in [
+        (8, 0, 1),
+        (8, 1, 2),
+        (8, 2, 5),
+        (26, 0, -2),
+        (26, 2, 0),
+        (26, 4, 6),
+    ]:
+        moment = -magnitude if collinear else [0.6 * magnitude, -0.8 * magnitude, 0]
+        rows.append(
+            dict(atomic_number=[z], coords=[[0, 0, 0]], magmom=[moment], energy=energy)
+        )
+    source = tmp_path / "moments.json"
+    source.write_text(json.dumps(rows))
+    dataset = DatasetIPMagnetic(
+        source,
+        ["energy"],
+        collinear=collinear,
+        magmom_format="scalar" if collinear else None,
+    )
+    cutoffs = torch.ones(27)
+    cutoffs[8], cutoffs[26] = 2, 4
+    weights, energies = dataset.get_linear_fit_atomic_energy_magnetic(1, cutoffs)
+
+    torch.testing.assert_close(torch.tensor(weights[8]), torch.tensor([1.0, 4.0]))
+    torch.testing.assert_close(torch.tensor(weights[26]), torch.tensor([-2.0, 8.0]))
+    torch.testing.assert_close(
+        energies, torch.tensor([row["energy"] for row in rows], dtype=energies.dtype)
+    )
+
+
 def test_get_magmom_value_range_vector():
     """Non-collinear (3-vector) magmom → range over the magnitude ‖m‖."""
     configs = [

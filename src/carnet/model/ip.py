@@ -334,7 +334,7 @@ class PotentialMagnetic(PotentialBase):
     readout_class = StructureScalarMagnetic
 
     def _component_options(self, **settings):
-        return _magnetic_options(self.species_map, squared=False, **settings)
+        return _magnetic_options(self.species_map, **settings)
 
     def forward(
         self,
@@ -389,7 +389,7 @@ class PotentialMagnetic(PotentialBase):
             batch,
             prediction_head,
             lammps_data,
-            magmom_magnitude=magmom.norm(dim=-1),
+            magmom_squared=magmom.square().sum(dim=-1),
         )
 
 
@@ -402,7 +402,7 @@ class PotentialCollinear(PotentialBase):
     readout_class = StructureScalarMagnetic
 
     def _component_options(self, **settings):
-        return _magnetic_options(self.species_map, squared=True, **settings)
+        return _magnetic_options(self.species_map, **settings)
 
     def forward(
         self,
@@ -459,7 +459,7 @@ class PotentialCollinear(PotentialBase):
             batch,
             prediction_head,
             lammps_data,
-            magmom_magnitude=magmom,
+            magmom_squared=magmom.square(),
         )
 
 
@@ -486,7 +486,6 @@ def build_potential(*, mode: str = "no_parity", **model_settings) -> PotentialBa
 def _magnetic_options(
     species_map,
     *,
-    squared,
     m_cut=None,
     magmom_scale=None,
     atomic_energy_shift_basis_degree=0,
@@ -500,7 +499,6 @@ def _magnetic_options(
         scale = scale.to(dtype=torch.get_default_dtype())
     readout_options = dict(
         m_cut=cutoff,
-        m_one_body_squared=squared,
         m_one_body_degree=atomic_energy_shift_basis_degree,
     )
 
