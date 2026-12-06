@@ -82,8 +82,8 @@ At `L = 2`, the scalar, vector, and rank-2 blocks occupy `0:1`, `1:4`, and `4:9`
 
 ### Data pipeline (`src/carnet/data/`)
 
-- Input: a pandas DataFrame file (JSON/CSV) with columns `coords`, `atomic_number`, `energy`, and optionally `cell`, `pbc`, `forces`, `stress`.
-- `DatasetIP` builds spatial IP graphs for no-parity and parity models. `DatasetIPMagnetic` adds atomic moments, magnetic-force labels, and magnetic statistics for collinear and noncollinear models. Both share neighbor construction and optional saving to a sibling `.pt` file. `DatasetTensor` handles tensor-property graphs.
+- Load structures and target columns from JSON, or load previously processed graphs from a `.pt` dataset. JSON inputs use `coords` and `atomic_number` for geometry and can include `cell`, `pbc`, and targets such as `energy`, `forces`, and `stress`.
+- `DatasetIP` builds spatial IP graphs for no-parity and parity models. `DatasetIPMagnetic` adds atomic moments, magnetic-force labels, and magnetic statistics for collinear and noncollinear models. Both share neighbor construction and optional saving to `./processed/<stem>_processed_<path_hash>.pt` by default, keyed by the resolved JSON path. `DatasetTensor` handles tensor-property graphs.
 - `SpeciesMap` assigns compact atom types once during dataset setup in ascending atomic-number order.
 
 ### Training (`src/carnet/training/`)

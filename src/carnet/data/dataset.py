@@ -1,5 +1,6 @@
 """PyG InMemoryDataset classes for interatomic potential and tensor property models."""
 
+import hashlib
 import os
 import tempfile
 from pathlib import Path
@@ -90,7 +91,9 @@ class BaseDataset(InMemoryDataset):
                 column names in the dataframe. For example,
                 ``{"magmom": "magmom_ddec6"}`` reads the source column
                 ``magmom_ddec6`` and stores it as ``magmom``.
-            save_processed: Save JSON preprocessing to a sibling .pt file when True.
+            save_processed: Save graphs in root/processed/<stem>_processed_<path_hash>.pt.
+                The hash identifies the resolved JSON path.
+                The default root is the current working directory.
                 Existing outputs are never overwritten. For .pt inputs, warn and
                 ignore this flag. Defaults to False.
         """
@@ -108,9 +111,15 @@ class BaseDataset(InMemoryDataset):
                 "ignoring save_processed=True for this file."
             )
             save_processed = False
-        output = Path(self.filename).with_suffix(".pt") if save_processed else None
-        if output is not None and output.exists():
-            raise FileExistsError(output)
+        output = None
+        if save_processed:
+            path_hash = hashlib.blake2s(
+                os.fsencode(self.filename), digest_size=8
+            ).hexdigest()
+            filename = f"{Path(self.filename).stem}_processed_{path_hash}.pt"
+            output = Path(root).expanduser() / "processed" / filename
+            if output.exists():
+                raise FileExistsError(output)
         # No process() override: PyG must not search for or write automatic caches.
         super().__init__(root, transform, pre_transform, pre_filter, log=log)
         if suffix == ".pt":

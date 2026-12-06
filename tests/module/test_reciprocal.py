@@ -83,7 +83,7 @@ def test_reciprocal_periodic_energy_and_derivatives(backend, symmetry):
     assert radial_counts == [len(mapping.representative_edge)]
 
 
-def test_batched_reciprocal_training(tmp_path, monkeypatch):
+def test_batched_reciprocal_training(tmp_path, monkeypatch, processed_file):
     import json
 
     from carnet.data.dataset import DatasetIP
@@ -116,27 +116,27 @@ def test_batched_reciprocal_training(tmp_path, monkeypatch):
         pytest.fail("stored graph was paired again")
 
     monkeypatch.setattr(ReciprocalEdges, "graph_indices", unexpected)
-    source = source.with_suffix(".pt")
+    processed = processed_file("structures")
     model_config = config(L=1, atomic_numbers=[14], r_cut=3.0)
     loader_args = dict(
         atomic_number=[14],
         r_cut=3.0,
-        trainset_filename=source,
-        valset_filename=source.with_suffix(".pt"),
-        testset_filename=source,
+        trainset_filename=processed,
+        valset_filename=processed,
+        testset_filename=processed,
         train_batch_size=3,
         val_batch_size=3,
         test_batch_size=3,
         target_names=["energy"],
     )
     unpaired_source = tmp_path / "unpaired.json"
-    unpaired_source.write_bytes(source.with_suffix(".json").read_bytes())
+    unpaired_source.write_bytes(source.read_bytes())
     DatasetIP(
         unpaired_source, ["energy"], r_cut=3.0, reciprocal=False, save_processed=True
     )
     with pytest.raises(ValueError, match="Missing reciprocal indices"):
         get_dataloaders(
-            **(loader_args | {"trainset_filename": unpaired_source.with_suffix(".pt")}),
+            **(loader_args | {"trainset_filename": processed_file("unpaired")}),
             radial_sharing="reciprocal",
         )
 

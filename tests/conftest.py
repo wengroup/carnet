@@ -22,6 +22,18 @@ def _cache_coupling_file():
     base._get_H_tensor_and_rule = original
 
 
+@pytest.fixture
+def processed_file(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+
+    def find(stem):
+        (path,) = (tmp_path / "processed").glob(f"{stem}_processed_*.pt")
+
+        return path
+
+    return find
+
+
 @pytest.fixture(scope="session")
 def T0():
     return get_T(0)

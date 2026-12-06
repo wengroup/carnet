@@ -258,7 +258,7 @@ def test_public_stress_prediction_does_not_require_labels(ema):
 
 @pytest.mark.parametrize("molecule_first", [False, True])
 def test_mixed_json_periodic_and_missing_cell_batches_and_trains(
-    tmp_path, molecule_first
+    tmp_path, molecule_first, processed_file
 ):
     import json
 
@@ -294,7 +294,7 @@ def test_mixed_json_periodic_and_missing_cell_batches_and_trains(
             save_processed=True,
             species_map=SpeciesMap([14]),
         )
-    processed = source.with_suffix(".pt")
+    processed = processed_file("mixed")
     loaded = DatasetIP(
         processed,
         ["energy", "forces", "stress"],

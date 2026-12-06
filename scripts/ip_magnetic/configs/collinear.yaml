@@ -19,7 +19,7 @@ data:
   valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/pbe_v2025.2/260805/matpes_with_bader_magmom_n20.json
   testset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/pbe_v2025.2/260805/matpes_with_bader_magmom_n20.json
 
-  # For JSON inputs, save the processed dataset beside the source (train.json -> train.pt).
+  # Save JSON inputs under ./processed/ in the working directory (train.json -> train_processed_<path_hash>.pt).
   # Existing files are preserved. For .pt inputs, `save_processed: true` is ignored with a warning.
   save_processed: false
 
