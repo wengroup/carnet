@@ -1,12 +1,18 @@
 # Finetune a pretrained model
 
-If you already have a CarNet potential for your elements, you can adapt it to new reference calculations. For example, you might have additional structures near a defect that was poorly represented in the original training data. Finetuning starts with the learned weights and produces a new potential that you can compare with the original.
+If you already have a CarNet potential for your elements, you can adapt it to new reference calculations. For example, you might have additional structures near a defect that was poorly represented in the original training data. Finetuning starts from the model’s learned weights and updates them using your new structures.
 
-You need the pretrained model’s checkpoint (`.ckpt`) and [labeled structures](prepare-data.md) containing elements it covers. The example below uses the [SiC quickstart](../getting-started/quickstart.md) files so you can try the procedure before bringing your own data.
+You need a pretrained checkpoint model (`.ckpt`) and [labeled structures](prepare-data.md) containing elements it covers.
 
-## Set up a new run
+## Configure finetuning
 
-From the repository root, make a separate directory for the new checkpoint and copy the example settings into it:
+Start from a training YAML and set `checkpoint_path` to the pretrained checkpoint. It supplies the learned weights, architecture, element mapping, and neighborhood cutoff. Use `model: {}`, omit `data.atomic_number`, and set `data.r_cut: null` to inherit those settings.
+
+Point the dataset paths to your new labeled structures and choose a separate output directory for the finetuned checkpoint. A smaller optimizer learning rate lets you adjust the pretrained weights gradually. Run `scripts/ip/finetune.py` with the edited YAML.
+
+## Example: finetune a SiC checkpoint
+
+This example uses a SiC checkpoint at `sic-run/carnet_model.ckpt` and the bundled training YAML. From the repository root, make a separate directory for the new checkpoint and copy the example settings into it:
 
 ```bash
 mkdir sic-finetune
@@ -14,22 +20,14 @@ cd sic-finetune
 cp ../docs/examples/sic.yaml finetune.yaml
 ```
 
-### What carries over from the pretrained model?
-
-The checkpoint supplies the learned weights, architecture, element mapping, and neighborhood cutoff. Your new reference calculations determine what the potential learns next. For example, to improve predictions near a defect, use structures that sample the defect and its surroundings.
-
-In the copied SiC settings, the following entries reuse the pretrained model. They are an excerpt from `finetune.yaml`. Keep the dataset and training settings, omit the explicit `atomic_number` list, and use an empty `model` section so the architecture comes from the checkpoint.
+In `finetune.yaml`, remove the explicit `atomic_number` list, set the learning rate to `0.0001`, and change the following entries, keeping the other data settings:
 
 ```yaml
-checkpoint_path: ../sic-run/best.ckpt
+checkpoint_path: ../sic-run/carnet_model.ckpt
 model: {}
 data:
   r_cut: null
 ```
-
-For your own fit, point the dataset paths to your labeled structures. A smaller learning rate lets you adjust the pretrained weights gradually. For this example, use `0.0001` as the optimizer learning rate.
-
-## Fit and compare the models
 
 From `sic-finetune/`, run:
 
@@ -37,6 +35,4 @@ From `sic-finetune/`, run:
 python ../scripts/ip/finetune.py finetune.yaml
 ```
 
-Training starts a new optimizer and learning-rate schedule. The script writes `best.ckpt` in this directory and prints the path to the checkpoint selected on validation data. Keep the pretrained checkpoint in its original directory so you can compare the two models.
-
-To measure the effect of finetuning, evaluate both models on the same held-out structures. Compare the energy error per atom and the force error per component. If you need the model to retain its performance under the original conditions, evaluate both there as well. [Evaluate a model with ASE](../simulation/ase.md)
+With these settings, the finetuned checkpoint selected on validation data is saved as `sic-finetune/carnet_model.ckpt`.

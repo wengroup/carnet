@@ -1,39 +1,43 @@
-# Run a potential in LAMMPS
+# Use in LAMMPS
 
-Before starting molecular dynamics, evaluate a single configuration to check that LAMMPS reads the model, the simulation cell, and the chemical elements correctly. This example takes the nonmagnetic potential from the [SiC quickstart](../getting-started/quickstart.md) and evaluates the first structure in the bundled silicon carbide dataset. You need a GPU-enabled LAMMPS installation with Python support for machine-learned interatomic potentials (ML-IAP). [Build LAMMPS for CarNet](build-lammps.md)
+CarNet provides an interatomic potential for LAMMPS through its machine-learned interatomic potential interface (ML-IAP). Once you select the exported model in your LAMMPS input, you can use it for energy minimization, molecular dynamics, or a single-point calculation.
+
+You need a nonmagnetic CarNet checkpoint model and a GPU-enabled LAMMPS build with Python support for ML-IAP. [Build LAMMPS for CarNet](build-lammps.md)
 
 ## Export the trained potential
 
-Start in the downloaded CarNet directory with the Python environment used for LAMMPS active. Copy the supplied export script into the directory containing the trained model:
+Start with the checkpoint model (`carnet_model.ckpt`). The export below creates the **LAMMPS ML-IAP model** that your LAMMPS input will load. For ASE, use the [frozen model export](frozen-inference.md).
 
-```bash
-cd sic-run
-cp ../examples/lammps_mliap/export_lammps_mliap.py .
-```
-
-Open the copy and set `model_path = "best.ckpt"` at the bottom. Then run:
+With the Python environment used for LAMMPS active, copy `examples/lammps_mliap/export_lammps_mliap.py` from the CarNet source tree into your run directory. Set `model_path` at the bottom of the copy to your checkpoint path, then run:
 
 ```bash
 python export_lammps_mliap.py
 ```
 
-The script writes `best-lammps_mliap.pt`, the model that LAMMPS will load. It exports the exponentially averaged model weights used by the ASE calculator by default.
+The script exports exponentially averaged weights by default and writes `<checkpoint stem>-lammps_mliap.pt` in the working directory.
 
-## Prepare a LAMMPS structure file
+## Select CarNet in your input script
 
-LAMMPS uses numeric atom types. Write the first SiC structure to a LAMMPS data file and choose an explicit element order: type 1 is carbon and type 2 is silicon. Run this Python example in `sic-run/`:
+After defining the simulation box and reading your structure, load the exported model with `pair_style`. The elements in `pair_coeff` correspond to LAMMPS atom types in order. For a data file where type 1 is carbon and type 2 is silicon:
 
-```python
-import pandas as pd
-from ase import Atoms
-from ase.io import write
-
-row = pd.read_json("../examples/dataset/SiC.json").iloc[0]
-atoms = Atoms(numbers=row.atomic_number, positions=row.coords, cell=row.cell, pbc=row.pbc)
-write("sic.data", atoms, format="lammps-data", specorder=["C", "Si"], masses=True)
+```text
+pair_style mliap unified carnet_model-lammps_mliap.pt 0
+pair_coeff * * C Si
 ```
 
-## Calculate the energy and forces
+Keep these lines in your input whether you use `minimize` for relaxation or `run` for dynamics.
+
+## Try the SiC example
+
+In the directory containing `carnet_model-lammps_mliap.pt`, build a cubic SiC crystal with ASE and write it to `sic.data`. The element order assigns carbon to LAMMPS type 1 and silicon to type 2.
+
+```python
+from ase.build import bulk
+from ase.io import write
+
+atoms = bulk("SiC", "zincblende", a=4.36, cubic=True)
+write("sic.data", atoms, format="lammps-data", specorder=["C", "Si"], masses=True)
+```
 
 Save the following LAMMPS input as `single-point.in` beside the exported model and `sic.data`. The element order after `pair_coeff` matches the one used above. The last command, `run 0`, evaluates the starting configuration.
 
@@ -44,7 +48,7 @@ atom_modify map yes
 newton on
 boundary p p p
 read_data sic.data
-pair_style mliap unified best-lammps_mliap.pt 0
+pair_style mliap unified carnet_model-lammps_mliap.pt 0
 pair_coeff * * C Si
 thermo_style custom step pe
 thermo_modify format float %.12g
@@ -53,15 +57,18 @@ dump_modify forces sort id
 run 0
 ```
 
-On a node with one allocated GPU, launch the calculation from `sic-run/`:
+On a node with one allocated GPU, launch the calculation from that directory:
 
 ```bash
 mpirun -np 1 lmp -k on g 1 -sf kk -pk kokkos newton on neigh half -in single-point.in
 ```
 
-## Check the results against ASE
+The thermodynamic output gives the total energy in eV, and `dump.forces` contains the forces in eV/Å ordered by atom ID. To check both outputs, attach the [CarNet ASE calculator](ase.md) to the same `atoms` object you wrote to `sic.data` above. Use the checkpoint from which you exported the LAMMPS model:
 
-Compare with an [ASE single-point calculation](../getting-started/quickstart.md) on the same geometry, before any atoms move. Both calculations should give the same energy and forces to numerical precision when they use the same weights, atom types, and cell.
+```python
+from carnet.ext.ase.calculator import CarnetCalculator
 
-- **Energy (eV).** Compare the total potential energy in the LAMMPS thermodynamic output with ASE’s `get_potential_energy()`.
-- **Forces (eV/Å).** Compare `fx`, `fy`, and `fz` in `dump.forces` with the rows from `get_forces()`. The dump is sorted by atom ID.
+atoms.calc = CarnetCalculator("carnet_model.ckpt", device="cpu", execution_preset="torch")
+print("Total energy (eV):", atoms.get_potential_energy())
+print("Forces (eV/Å):", atoms.get_forces())
+```

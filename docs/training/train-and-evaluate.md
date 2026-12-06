@@ -1,47 +1,31 @@
-# Train and evaluate a potential
+# Train and evaluate a model
 
 Training fits a potential to reference energies and, where available, reference values for derived quantities. Validation structures help you choose which training epoch to keep. A separate test set lets you measure how accurately that model predicts structures it has never seen.
 
-Start with your [prepared dataset](prepare-data.md). CarNet reads its training settings from a YAML file, a text file in which indentation groups related settings. The example supplied with CarNet already contains a working model and optimizer. You can copy it and edit the parts that describe your calculation.
+## Example: fit energies and forces for SiC
 
-## Connect your data
-
-Start in the CarNet source directory you downloaded during [installation](../getting-started/installation.md). Make a directory for this run and copy the silicon carbide (SiC) example settings into it:
+The bundled configuration fits ten silicon carbide structures from `examples/dataset/SiC.json`. It covers carbon and silicon (`atomic_number: [6, 14]`) and uses a 3.5 Å cutoff. From the CarNet repository root, run:
 
 ```bash
-mkdir my-fit
-cd my-fit
-cp ../docs/examples/sic.yaml train.yaml
+mkdir sic-run
+cd sic-run
+python ../scripts/ip/train.py ../docs/examples/sic.yaml
 ```
 
-Two things tie the template to silicon carbide: the dataset paths and the elements. In the `data` section, filenames are relative to the directory where you launch training. The `atomic_number` list describes the elements your potential covers, for example `[6, 14]` for SiC or `[26]` for iron.
+The example runs for 20 epochs on CPU and saves the checkpoint with the lowest validation force error as `carnet_model.ckpt` in the run directory. All three splits use the same ten structures to demonstrate the workflow. Use independent validation and test structures to measure accuracy on new data.
 
-## Choose what to fit
+## Configure a training run
 
-- **Training targets.** Energies distinguish more favorable structures from less favorable ones. Forces constrain how energy changes with atomic positions, and stress constrains how it changes with strain. Choose the reference quantities available in your dataset (`data.target_names`). The weights in `loss` control how much each quantity contributes to the fit.
-- **Atomic neighborhood.** The cutoff (`r_cut`, in Å) determines which neighbors an atom receives information from in each interaction layer. A larger cutoff includes more neighbors and increases memory use. The SiC example uses 3.5 Å.
-- **Batch size.** The trainer groups structures for each update. Smaller batches (`train_batch_size`) use less memory. See [Using PyTorch, Triton, or TileLang](../backends-and-devices.md) for device and backend choices.
-- **Training duration.** One epoch is one pass over the training set. The example reduces the learning rate over 20 epochs. To stretch that schedule over a longer run, increase both the number of epochs (`max_epochs`) and the duration of the cosine schedule (`T_max`).
+For your own fit, copy `docs/examples/sic.yaml` and edit its training settings. In the `data` section, set `trainset_filename`, `valset_filename`, and `testset_filename` to your [prepared datasets](prepare-data.md). Relative paths are resolved from the directory where you launch training. List the atomic numbers of your elements under `atomic_number`.
 
-For an **energy-only fit**, select `target_names: [energy]` and set `forces_ratio: 0.0` in the SiC template. Choose the best epoch by validation energy error: in the `ModelCheckpoint` callback, use `monitor: val_ema/mae_e`. A dataset without force labels cannot provide the template’s usual force error.
+- **Training targets.** Select the available reference quantities with `target_names`. The weights in `loss` control how much energies, forces, and stress contribute to the fit. For an energy-only fit, select `[energy]`, set the force and stress weights to zero, and monitor a validation energy metric such as `val_ema/mae_e` when selecting a checkpoint.
+- **Atomic neighborhood.** The cutoff (`r_cut`, in Å) determines which neighbors contribute within each interaction layer. A larger cutoff includes more neighbors and increases memory use.
+- **Batch size.** Smaller training batches (`train_batch_size`) use less memory. See [Using PyTorch, Triton, or TileLang](../backends-and-devices.md) for device and backend choices.
+- **Training duration.** Set `max_epochs` in the trainer. If you want a cosine learning-rate schedule to span the whole run, set its `T_max` to the same number of epochs.
 
-## Run training and read the errors
+Launch `scripts/ip/train.py` with your YAML file as its argument. The checkpoint callback selects the epoch to save according to its validation metric. The script prints the selected checkpoint path.
 
-From `my-fit/`, run:
-
-```bash
-python ../scripts/ip/train.py train.yaml
-```
-
-The trainer writes metrics to a CSV file under `logs/lightning_logs/`. The example selects the epoch with the smallest validation error in the forces. Look for these quantities in the output:
-
-| Metric | How to read it with the example settings |
-|---|---|
-| `val_ema/mae_f` | Mean absolute error per Cartesian force component, in eV/Å, on the validation structures. The `ema` in the metric name identifies the model with exponentially averaged weights. |
-| `test_ema/mae_e` | Mean absolute error in energy per atom, in eV/atom, for the selected model on the test structures. |
-| `test_ema/mae_f` | Mean absolute force-component error on those same test structures. |
-
-## Which checkpoint should I use?
+## Which checkpoint model should I use?
 
 | Goal | What to use |
 |---|---|

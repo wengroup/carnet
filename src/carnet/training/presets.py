@@ -16,7 +16,9 @@ def execution_settings(name: str, mode: str) -> dict:
         Resolved compact operator settings.
     """
     if name == "rtx5090-triton-frozen":
-        raise ValueError(f"{name!r} requires a frozen artifact. Use load_frozen().")
+        raise ValueError(
+            f"{name!r} requires a frozen artifact. Use load_potential_frozen()."
+        )
 
     preset = read_execution_preset(name)
     settings = preset["model"]

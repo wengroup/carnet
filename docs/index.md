@@ -1,16 +1,16 @@
 # CarNet user guide
 
-CarNet (Cartesian Natural Tensor Networks) learns interatomic potentials and material properties from atomic structures. For a first calculation, [install CarNet](getting-started/installation.md) and train a potential on the bundled silicon carbide dataset in the [SiC quickstart](getting-started/quickstart.md).
+CarNet (Cartesian Natural Tensor Networks) learns interatomic potentials and material properties from atomic structures. See [Installation](installation.md) for setup.
 
 ## Models
 
-- **Interatomic potentials** predict energies and derived quantities such as forces and stress. [Train and evaluate a potential](training/train-and-evaluate.md)
+- **Interatomic potentials** predict energies and derived quantities such as forces and stress. [Train and evaluate a model](training/train-and-evaluate.md)
 - **Magnetic interatomic potentials** take atomic positions and magnetic moments as inputs. Use collinear or noncollinear moments to compare the energies of different spin arrangements. [Train and use a magnetic potential](magnetic-potentials.md)
 - **Structure–property models** predict scalar or tensor properties directly from a structure. The elastic tensor example predicts how a crystal responds to strain. [Predict an elastic tensor](properties/elastic-tensors.md)
 
 ## Simulators
 
-Use ASE to relax a structure with a trained potential, or export the potential to LAMMPS for molecular dynamics. [Use a potential with ASE](simulation/ase.md) · [Run a potential in LAMMPS](simulation/lammps.md)
+Use a trained potential as an ASE calculator or load it in LAMMPS through ML-IAP. [Use in ASE](simulation/ase.md) · [Use in LAMMPS](simulation/lammps.md)
 
 ## Backends and devices
 

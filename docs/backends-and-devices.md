@@ -39,8 +39,6 @@ CarNet provides named **execution presets** that select a backend together with 
 | Triton on an RTX 5090 | `rtx5090-triton` | `gpu` |
 | TileLang on an RTX 5090 | `rtx5090-tilelang` | `gpu` |
 
-The RTX 5090 training presets use FP32. For an FP64 accuracy baseline, use the `torch` preset with `default_dtype: float64` and `trainer.accelerator: cpu`. On resume, Lightning takes device placement from the current trainer settings.
-
 For the single-GPU configurations, set `devices: 1`. Both specialized backends require CUDA and their respective compiler packages. For TileLang, install the `tilelang` package in your CarNet environment before selecting its preset. You can check that the compiler is available with `python -c "import tilelang"`.
 
 ### Configure operators manually
@@ -50,11 +48,13 @@ If you want to choose individual operator settings, omit `execution_preset`. The
 (ase-gpu)=
 ## Choose an inference backend in ASE
 
-Pass the preset to `CarnetCalculator` when loading a trained nonmagnetic potential. Use the calculator’s `device` argument to choose the hardware. For example, if `atoms` is your ASE structure and `best.ckpt` is your checkpoint, this calculates its energy with Triton on an RTX 5090. For a complete calculation, see [Use a potential with ASE](simulation/ase.md).
+Pass the preset to `CarnetCalculator` when loading a trained nonmagnetic potential. Use the calculator’s `device` argument to choose the hardware. For example, if `atoms` is your ASE structure and `carnet_model.ckpt` is your checkpoint model, this calculates its energy with Triton on an RTX 5090. For a complete calculation, see [Use in ASE](simulation/ase.md).
 
 ```python
 from carnet.ext.ase.calculator import CarnetCalculator
 
-atoms.calc = CarnetCalculator("best.ckpt", device="cuda", execution_preset="rtx5090-triton")
+atoms.calc = CarnetCalculator("carnet_model.ckpt", device="cuda", execution_preset="rtx5090-triton")
 energy = atoms.get_potential_energy()
 ```
+
+For faster inference on an NVIDIA GPU, [export a frozen model](simulation/frozen-inference.md).

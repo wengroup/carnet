@@ -7,7 +7,7 @@ import pytest
 import torch
 from torch_geometric.data import Batch
 
-from carnet.model.frozen import _publish, export_frozen, load_frozen
+from carnet.model.frozen import _publish, export_frozen, load_potential_frozen
 from carnet.model.ip import build_potential
 from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.pl_ip import PotentialLightningModule
@@ -16,22 +16,10 @@ from tests.integration.test_acceptance import _config, _data
 pytestmark = pytest.mark.usefixtures("float64_default")
 
 
-@pytest.mark.parametrize(
-    ("mode", "device"),
-    [
-        ("parity", "cpu"),
-        ("collinear", "cpu"),
-        ("noncollinear", "cpu"),
-        pytest.param(
-            "noncollinear",
-            "cuda",
-            marks=pytest.mark.skipif(
-                not torch.cuda.is_available(), reason="requires CUDA"
-            ),
-        ),
-    ],
-)
-def test_frozen_derivatives(tmp_path, mode, device):
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+@pytest.mark.parametrize("mode", ["parity", "collinear", "noncollinear"])
+def test_frozen_derivatives(tmp_path, mode):
+    device = "cuda"
     torch.set_default_dtype(torch.float32)
     torch.manual_seed(17)
     config = dict(_config(), mode=mode, tp_path_polar_only=False)
@@ -58,7 +46,7 @@ def test_frozen_derivatives(tmp_path, mode, device):
         checkpoint,
     )
     export_frozen(checkpoint, artifact)
-    frozen = load_frozen(artifact, device=device)
+    frozen = load_potential_frozen(artifact, device=device)
     batch = Batch.from_data_list([_data(1, displacement=0.15)])
     if magnetic:
         batch.magmom = torch.randn(
@@ -171,13 +159,18 @@ def test_frozen_dtype_contract(tmp_path):
         torch.set_default_dtype(torch.float64)
         export_frozen(checkpoint, artifact, intervals=4)
         assert torch.load(artifact, weights_only=True)["inference_dtype"] == "float32"
+        for device, preset in (("cpu", None), ("cuda", "torch")):
+            with pytest.raises(ValueError):
+                load_potential_frozen(artifact, device=device, execution_preset=preset)
+        if not torch.cuda.is_available():
+            return
         for dtype in (torch.float64, torch.float32):
             torch.set_default_dtype(dtype)
-            restored = load_frozen(artifact)
+            restored = load_potential_frozen(artifact)
             assert {p.dtype for p in restored.parameters()} == {torch.float32}
             torch.testing.assert_close(
                 restored.state_dict()[key.removeprefix("model.")],
-                original,
+                original.to(restored.state_dict()[key.removeprefix("model.")].device),
                 atol=0,
                 rtol=0,
             )

@@ -41,7 +41,7 @@ python ../scripts/ip_magnetic/train.py train.yaml
 
 ## 3. Calculate energies for new magnetic configurations
 
-Supply the new geometries and moments in the same format used for training. From the run directory, enter the best checkpoint path printed by training and calculate one total energy per structure:
+Supply the new geometries and moments in the same format used for training. From the run directory, use the checkpoint path printed at the end of training to calculate one total energy per structure:
 
 ```python
 from pathlib import Path

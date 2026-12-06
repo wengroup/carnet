@@ -96,7 +96,7 @@ main(config)
 
 ## Predict and inspect the matrix
 
-Use the path printed after `Best checkpoint path` to predict the first test crystal’s stiffness matrix. The prediction helper reads a labeled file containing `elastic_tensor_natural`. The trained model must cover all elements in that file.
+Load the checkpoint model from the path printed after `Best checkpoint path` to predict the first test crystal’s stiffness matrix. The prediction helper reads a labeled file containing `elastic_tensor_natural`. The trained model must cover all elements in that file.
 
 ```python
 from pathlib import Path

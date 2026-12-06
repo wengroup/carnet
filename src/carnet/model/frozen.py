@@ -133,16 +133,22 @@ def _publish(payload, destination):
 
 
 @torch.inference_mode(False)
-def load_frozen(path, *, device="cpu"):
+def load_potential_frozen(path, *, device="cuda", execution_preset=None):
     """Load a frozen potential with the usual compact energy forward signature.
 
     Args:
         path: Artifact created by export_frozen.
-        device: CPU for the PyTorch reference or CUDA for Triton lookup.
+        device: CUDA device for frozen inference.
+        execution_preset: Frozen Triton preset. Defaults to "rtx5090-triton-frozen".
 
     Returns:
         Evaluation-mode potential with coordinate, strain, and magnetic-moment gradients.
     """
+    if execution_preset not in (None, "rtx5090-triton-frozen"):
+        raise ValueError("Frozen inference requires the rtx5090-triton-frozen preset.")
+    if torch.device(device).type != "cuda":
+        raise ValueError("Frozen inference requires a CUDA device.")
+
     payload = torch.load(path, map_location="cpu", weights_only=True)
     if payload["format"] != _FORMAT:
         raise ValueError("Unrecognized frozen artifact")
@@ -151,17 +157,14 @@ def load_frozen(path, *, device="cpu"):
     _require_float32(payload["state"])
     config = payload["config"].copy()
     mode = config.get("mode", "no_parity")
-    cuda = torch.device(device).type == "cuda"
-    fuse_noncollinear = cuda and mode == "noncollinear"
-    if cuda:
-        preset = read_execution_preset("rtx5090-triton-frozen")
-        if mode == "no_parity":
-            config.update(preset["model"])
-        else:
-            settings = execution_settings("rtx5090-triton", mode)
-            for key in ("prune_final_sector", "radial_sharing"):
-                settings.pop(key, None)
-            config.update(settings)
+    preset = read_execution_preset("rtx5090-triton-frozen")
+    if mode == "no_parity":
+        config.update(preset["model"])
+    else:
+        settings = execution_settings("rtx5090-triton", mode)
+        for key in ("prune_final_sector", "radial_sharing"):
+            settings.pop(key, None)
+        config.update(settings)
     model = build_potential(**config)
     for index, layer in enumerate(model.backbone.layers):
         moment = layer.atomic_moment
@@ -169,7 +172,7 @@ def load_frozen(path, *, device="cpu"):
             payload["intervals"], 4, _spatial_mlp(moment, mode).layers[-1].out_features
         )
         _install_table(layer, mode, table, float(config["r_cut"]))
-        if fuse_noncollinear:
+        if mode == "noncollinear":
             product = moment.tp_pos
             if index == 0:
                 if moment.tiled_first_layer:
@@ -180,6 +183,7 @@ def load_frozen(path, *, device="cpu"):
                 product.op = _FrozenSpatialMessage(product.op.edge)
                 product.inline = True
     model.backbone.radial_module = nn.Identity()
+    model.frozen_r_cut = float(config["r_cut"])
     model.float()
     model.load_state_dict(payload["state"])
 
@@ -270,13 +274,11 @@ class _FrozenRadial(nn.Module):
         self.cutoff = cutoff
 
     def forward(self, distances):
+        from carnet.kernels._frozen_triton import RadialLookup
+
         q = distances.clamp(max=self.cutoff) * (len(self.coefficients) / self.cutoff)
-        if q.is_cuda:
-            from carnet.kernels._frozen_triton import RadialLookup
 
-            return RadialLookup.apply(q, self.coefficients)
-
-        return _interpolate_cubic(q, self.coefficients)
+        return RadialLookup.apply(q, self.coefficients)
 
     def train(self, mode=True):
         if mode:
@@ -291,9 +293,7 @@ class _FrozenMoment(nn.Module):
         self.register_buffer("coefficients", coefficients)
         self.register_buffer("scale", moment.inv_sqrt_num_average_neigh.clone())
         self.op = moment.tp.op
-        self.inline = moment.backend == "triton"
         self.cutoff = cutoff
-        self.channels = moment.F
 
     def train(self, mode=True):
         if mode:
@@ -305,60 +305,26 @@ class _FrozenMoment(nn.Module):
         # Beyond cutoff the basis input to the MLP is identically zero.
         distances = distances.clamp(max=self.cutoff)
         rows = reciprocal.weight_rows if reciprocal is not None else None
-        if self.inline != atom_feats.is_cuda:
-            raise RuntimeError(
-                f"Reload the frozen artifact with load_frozen(path, device='{atom_feats.device}') "
-                "to select its execution backend"
-            )
-        if self.inline:
-            from carnet.kernels._frozen_triton import Message
+        from carnet.kernels._frozen_triton import Message
 
-            x = atom_feats[:, 0]
-            if rows is None:
-                rows = torch.arange(len(distances), device=x.device)
-            table = self.op.edge.generated_arithmetic(1, 1, x)
-            out = Message.apply(
-                x,
-                harmonics,
-                distances,
-                self.coefficients,
-                edge_idx[0],
-                edge_idx[1],
-                rows
-                if reciprocal is None
-                else rows.for_kernel(
-                    len(edge_idx[0]), len(distances), distances.device
-                ),
-                table,
-                self.cutoff,
-            )
-            return out[:, None] * self.scale
-        q = distances * (len(self.coefficients) / self.cutoff)
-        w = _interpolate_cubic(q, self.coefficients)
-        w = w.reshape(
-            len(q), 1, self.coefficients.shape[-1] // self.channels, self.channels
+        x = atom_feats[:, 0]
+        if rows is None:
+            rows = torch.arange(len(distances), device=x.device)
+        table = self.op.edge.generated_arithmetic(1, 1, x)
+        out = Message.apply(
+            x,
+            harmonics,
+            distances,
+            self.coefficients,
+            edge_idx[0],
+            edge_idx[1],
+            rows
+            if reciprocal is None
+            else rows.for_kernel(len(edge_idx[0]), len(distances), distances.device),
+            table,
+            self.cutoff,
         )
-
-        return (
-            self.op(
-                atom_feats,
-                harmonics,
-                w,
-                edge_idx[1],
-                edge_idx[0],
-                len(atom_feats),
-                weight_rows=rows,
-            )
-            * self.scale
-        )
-
-
-def _interpolate_cubic(q, coefficients):
-    cell = q.long().clamp(0, len(coefficients) - 1)
-    h = (q - cell)[:, None]
-    a, b, c, d = coefficients[cell].unbind(dim=1)
-
-    return a + h * (b + h * (c + h * d))
+        return out[:, None] * self.scale
 
 
 if __name__ == "__main__":

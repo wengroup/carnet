@@ -13,6 +13,7 @@ from carnet.model.force_stress import (
     compute_forces,
     compute_forces_stress_single_config,
 )
+from carnet.model.frozen import load_potential_frozen
 from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.utils import load_potential_checkpoint
 
@@ -22,21 +23,20 @@ class CarnetCalculator(Calculator):
     ASE calculator for nonmagnetic compact CarNet potentials (ordinary and parity).
 
     Args:
-        model_path: Path to the trained model.
-        use_ema_params: Whether to use the exponential moving average (EMA) parameters
-            of the model. If False, the parameters at a single checkpoint are used.
-            Typically, this should be "True".
-        device: Device to run the model on. Options: "cpu", "cuda", "mps" etc.
+        model_path: Training checkpoint (.ckpt) or exported frozen potential (.pt).
+        use_ema_params: Use EMA weights for a checkpoint. Frozen exports use the
+            weights selected at export.
+        device: Device on which to evaluate the potential.
         need_stress: This calculator can compute stress. But if you don't need stress,
             you can set this to `False` to save some computation time.
-        execution_preset: Override the checkpoint execution settings.
+        execution_preset: Select the execution backend for the checkpoint or frozen model.
     """
 
     implemented_properties = ["energy", "forces", "stress"]
 
     def __init__(
         self,
-        model_path: Path,
+        model_path: str | Path,
         use_ema_params: bool = True,
         device: str = "cpu",
         need_stress: bool = True,
@@ -45,34 +45,41 @@ class CarnetCalculator(Calculator):
     ):
         super().__init__(**kwargs)
         self.model_path = model_path
-        self.use_ema_params = use_ema_params
-        self.device = torch.device(device)
         self.need_stress = need_stress
+        self.device = torch.device(device)
+        self.use_ema_params = use_ema_params
 
-        lit_model = load_potential_checkpoint(
-            model_path,
-            map_location=device,
-            execution_preset=execution_preset,
-        )
+        suffix = Path(model_path).suffix.lower()
+        if suffix == ".ckpt":
+            lit_model = load_potential_checkpoint(
+                model_path, map_location=self.device, execution_preset=execution_preset
+            )
+            if use_ema_params:
+                lit_model.ema.copy_params_from_ema_to_model()
 
-        if use_ema_params:
-            lit_model.ema.copy_params_from_ema_to_model()
-        self.model = lit_model.model
-        self.model.to(self.device)
-
-        # Eval mode: no-op for the current IP backbone (no dropout / BatchNorm /
-        # other train-vs-eval modules), but protects inference against any such
-        # module added later. Orthogonal to autograd — force computation still
-        # works via `compute_forces` / `compute_forces_stress_single_config`.
-        self.model.eval()
-
-        self.r_cut = lit_model.hparams["other_hparams"]["data"]["r_cut"]
+            # Eval mode: no-op for the current IP backbone (no dropout / BatchNorm /
+            # other train-vs-eval modules), but protects inference against any such
+            # module added later. Orthogonal to autograd — force computation still
+            # works via `compute_forces` / `compute_forces_stress_single_config`.
+            self.model = lit_model.model.to(self.device).eval()
+            self.r_cut = lit_model.hparams["other_hparams"]["data"]["r_cut"]
+        elif suffix == ".pt":
+            self.model = load_potential_frozen(
+                model_path, device=self.device, execution_preset=execution_preset
+            )
+            self.r_cut = self.model.frozen_r_cut
+        else:
+            raise ValueError(
+                "Expected a .ckpt training checkpoint or .pt frozen potential."
+            )
 
         backbone = self.model.backbone
         self.dtype = backbone.atom_embedding.weight.dtype
         self.use_reciprocal = backbone.radial_sharing == "reciprocal"
         if self.model.mode not in ("no_parity", "parity"):
-            raise ValueError("CarnetCalculator requires a nonmagnetic checkpoint.")
+            raise ValueError(
+                "CarnetCalculator requires a nonmagnetic checkpoint or frozen potential."
+            )
         self.results = {}
 
     def calculate(self, atoms=None, properties=["energy"], system_changes=all_changes):

@@ -2,7 +2,7 @@ seed_everything: 35
 default_dtype: float32
 
 # Supply the pretrained checkpoint. Its model mode and architecture carry over.
-checkpoint_path: ../pretrained/best.ckpt
+checkpoint_path: ../pretrained/carnet_model.ckpt
 
 # To fine-tune a CUDA checkpoint on CPU, select the PyTorch operators.
 # execution_preset: torch

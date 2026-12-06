@@ -6,20 +6,11 @@ kernelspec:
 
 # Prepare your data
 
-To train an interatomic potential, pair each atomic configuration with its reference energy and any derived quantities you want to include as training targets. For example, one snapshot from a reference calculation can supply the positions of 64 atoms, one total energy, and 64 force vectors. CarNet reads these together as one row of a JSON dataset.
+Each structure in a training dataset represents one reference calculation. A 64-atom snapshot, for example, can have one total energy, 64 force vectors, and a stress tensor for the cell. CarNet keeps the geometry and its reference values together in one JSON record.
 
-## Look inside a structure record
+## Structure record fields
 
-The following example reads the first structure in the bundled SiC file. To run the cell yourself, start Python in `docs/training/` inside the downloaded CarNet directory. In the table below, `N` is the number of atoms in that structure.
-
-```{code-cell} python
-import numpy as np
-import pandas as pd
-
-row = pd.read_json("../../examples/dataset/SiC.json").iloc[0]
-for field in row.index:
-    print(field, np.shape(row[field]))
-```
+In the table below, `N` is the number of atoms in one structure.
 
 | Field | One structure | Meaning |
 |---|---|---|
@@ -31,9 +22,20 @@ for field in row.index:
 | `forces` | `(N, 3)` | Cartesian forces in eV/Å, equal to the negative energy gradient. Include when fitting forces. |
 | `stress` | `(3, 3)` | Optional Cartesian stress in eV/Å³. Positive diagonal stress denotes tension. A labeled structure needs a finite-volume cell. |
 
+For example, inspect the fields and shapes in the first bundled silicon carbide (SiC) record. Start Python in `docs/training/` inside the CarNet repository:
+
+```{code-cell} python
+import numpy as np
+import pandas as pd
+
+row = pd.read_json("../../examples/dataset/SiC.json").iloc[0]
+for field in row.index:
+    print(field, np.shape(row[field]))
+```
+
 ### If your dataset includes stress
 
-The SiC example contains energies and forces. When adding stress to your own records, check three details:
+When adding stress to a structure record, check three details:
 
 - **Shape and units.** Store a full $3\times3$ matrix in eV/Å³. In ASE, use `atoms.get_stress(voigt=False)`.
 - **Sign.** Positive diagonal stress denotes tension. If your source gives the virial under the convention $W=-V\sigma$, divide the negative virial by the cell volume.
@@ -75,3 +77,7 @@ data:
 ```
 
 The [training guide](train-and-evaluate.md) shows how to connect your files to a run and choose which quantities to fit.
+
+## Reuse a dataset across training runs
+
+CarNet can save the processed dataset as a `.pt` file for later training runs (`data.save_processed: true`). Regenerate it if the source data or preprocessing settings change, for example if you change the cutoff.

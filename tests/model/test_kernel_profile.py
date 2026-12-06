@@ -27,5 +27,5 @@ def test_explicit_schedule_overrides_model_preset():
 
 
 def test_frozen_preset_requires_frozen_loader():
-    with pytest.raises(ValueError, match="load_frozen"):
+    with pytest.raises(ValueError, match="load_potential_frozen"):
         execution_settings("rtx5090-triton-frozen", "no_parity")

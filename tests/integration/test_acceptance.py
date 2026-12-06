@@ -23,7 +23,7 @@ from carnet.data.species import SpeciesMap
 from carnet.ext.ase.calculator import CarnetCalculator
 from carnet.legacy.ip import InteratomicPotential as FullIP
 from carnet.model.force_stress import apply_strain, compute_forces_stress
-from carnet.model.frozen import export_frozen, load_frozen
+from carnet.model.frozen import export_frozen, load_potential_frozen
 from carnet.model.ip import build_potential
 from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.pl_ip import PotentialLightningModule
@@ -192,12 +192,12 @@ def test_training_checkpoint_ase(tmp_path, backend, strategy):
     after = restored(batch.clone())[:3]
     for actual, expected in zip(after, before):
         torch.testing.assert_close(actual, expected, rtol=1e-5, atol=1e-5)
-    if backend == "dense" or (backend == "triton" and strategy == "fused"):
+    if backend == "triton" and strategy == "fused":
         artifact = tmp_path / "frozen.pt"
         with torch.inference_mode():
             export_frozen(checkpoint, artifact, weights="ema")
         with torch.inference_mode():
-            frozen = load_frozen(artifact, device=device)
+            frozen = load_potential_frozen(artifact, device=device)
         reciprocal = ReciprocalEdges.from_graph(
             batch.edge_index, batch.shift_vector.long()
         )
@@ -207,12 +207,30 @@ def test_training_checkpoint_ase(tmp_path, backend, strategy):
         predicted = restored._forward(
             batch.clone(), partial(frozen, reciprocal=reciprocal)
         )[:3]
-        if device == "cuda":
-            moved = load_frozen(artifact).cuda()
-            with pytest.raises(RuntimeError, match="load_frozen"):
-                restored._forward(batch.clone(), moved)
         for actual, reference in zip(predicted, expected):
             torch.testing.assert_close(actual, reference, rtol=3e-5, atol=2e-6)
+
+        atoms = _atoms(repeat=2)
+        atoms.calc = CarnetCalculator(
+            artifact,
+            device=device,
+            execution_preset="rtx5090-triton-frozen",
+        )
+        for actual, reference in zip(
+            (
+                atoms.get_potential_energy(),
+                atoms.get_forces(),
+                atoms.get_stress(voigt=False),
+            ),
+            expected,
+            strict=True,
+        ):
+            np.testing.assert_allclose(
+                actual,
+                reference.detach().cpu().numpy().squeeze(),
+                rtol=1e-4,
+                atol=1e-5,
+            )
 
     for use_ema in (False, True):
         expected = restored.forward_ema(batch.clone())[:3] if use_ema else after

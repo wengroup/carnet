@@ -1,6 +1,6 @@
 # Build LAMMPS for CarNet
 
-LAMMPS calls CarNet through its machine-learned interatomic potential interface (ML-IAP). If your cluster provides a LAMMPS installation with Python-enabled ML-IAP and GPU acceleration through Kokkos, go directly to [Run a potential in LAMMPS](lammps.md). Use this page to build those features when you need your own executable.
+LAMMPS calls CarNet through its machine-learned interatomic potential interface (ML-IAP). If your cluster provides a LAMMPS installation with Python-enabled ML-IAP and GPU acceleration through Kokkos, go directly to [Use in LAMMPS](lammps.md). Use this page to build those features when you need your own executable.
 
 ## Prepare the build environment
 
@@ -61,7 +61,7 @@ cmake --install .
 make install-python
 ```
 
-LAMMPS also needs to import CarNet when it loads the model. In the same Python environment, run `python -m pip install -e .` from the CarNet source directory you downloaded during [installation](../getting-started/installation.md).
+LAMMPS also needs to import CarNet when it loads the model. In the same Python environment, run `python -m pip install -e .` from the CarNet source directory you downloaded during [installation](../installation.md).
 
 ## Check the installation
 

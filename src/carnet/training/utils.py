@@ -135,7 +135,7 @@ def load_model(
             overrides["other_hparams"]["model"] = model_hparams
 
     # Create model
-    if execution_preset:
+    if execution_preset is not None:
         from carnet.training.presets import execution_settings
 
         if not is_potential:

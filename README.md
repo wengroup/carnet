@@ -12,13 +12,13 @@ CarNet (Cartesian Natural Tensor Networks) learns interatomic potentials and mat
 - **Magnetic potentials** also take atomic moments as inputs, so they can distinguish spin arrangements at the same geometry. Both collinear and noncollinear moments are supported.
 - **Structure–property models** predict scalar and tensor properties directly from a structure, including polarizability and elastic stiffness tensors.
 
-**Simulators.** Load a trained potential into ASE to calculate energies and relax structures, or export it to LAMMPS through ML-IAP for molecular dynamics.
+**Simulators.** Load a trained potential into ASE to calculate energies and relax structures, or use it in LAMMPS through ML-IAP for energy minimization and molecular dynamics.
 
 **Backends.** Run training and inference with PyTorch on a CPU or GPU. On NVIDIA GPUs, Triton and TileLang provide specialized kernels for CarNet’s tensor operations.
 
 ## Get started
 
-[Install CarNet](docs/getting-started/installation.md), then train your first potential on the bundled silicon carbide dataset with the [SiC quickstart](docs/getting-started/quickstart.md).
+[Installation](docs/installation.md) · [Train and evaluate a model](docs/training/train-and-evaluate.md)
 
 ## Citation
 

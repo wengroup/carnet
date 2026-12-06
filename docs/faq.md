@@ -14,11 +14,16 @@ PyTorch can run the potential on the GPU, so a configuration with `execution_pre
 
 ## 2. Do I need stress labels to train a potential?
 
-No. You can fit a potential to energies and forces alone. Include stress when you also want to fit the response to strain and have reference stresses for that purpose. [Prepare your data](training/prepare-data.md) · [Choose what to fit](training/train-and-evaluate.md#choose-what-to-fit)
+No. You can fit a potential to energies and forces alone. Include stress when you also want to fit the response to strain and have reference stresses for that purpose. [Prepare your data](training/prepare-data.md) · [Configure a training run](training/train-and-evaluate.md#configure-a-training-run)
 
 ## 3. Which model can I use with ASE or LAMMPS?
 
-Both interfaces support nonmagnetic potentials. [ASE](simulation/ase.md) loads the checkpoint (`.ckpt`) saved during training. For [LAMMPS](simulation/lammps.md), first export that checkpoint to a machine-learned interatomic potential (ML-IAP) file. To calculate energies from atomic positions and magnetic moments, use the [magnetic prediction workflow](magnetic-potentials.md).
+For a nonmagnetic potential, choose the file for your simulator:
+
+- **ASE:** Use a [frozen model](simulation/frozen-inference.md) (`carnet_frozen.pt`) on an NVIDIA GPU. The checkpoint model (`carnet_model.ckpt`) works on CPU or GPU. [ASE guide](simulation/ase.md)
+- **LAMMPS:** Export `carnet_model.ckpt` as a LAMMPS ML-IAP model and load the resulting `carnet_model-lammps_mliap.pt`. [LAMMPS guide](simulation/lammps.md)
+
+For structures with magnetic moments, use the [magnetic prediction workflow](magnetic-potentials.md).
 
 ## 4. Can I train an elastic tensor model on energies and forces?
 

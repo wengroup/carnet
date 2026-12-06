@@ -59,7 +59,7 @@ trainer:
     - class_path: lightning.pytorch.callbacks.ModelCheckpoint
       init_args:
         dirpath: .
-        filename: best
+        filename: carnet_model
         enable_version_counter: false
         monitor: val_ema/mae_f
         mode: min
