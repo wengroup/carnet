@@ -21,9 +21,9 @@ from torch_geometric.loader import DataLoader
 from carnet.data.data import Config, get_edge_vec_batch
 from carnet.data.species import SpeciesMap
 from carnet.ext.ase.calculator import CarnetCalculator
+from carnet.inference.export import export_frozen, load_potential_frozen
 from carnet.legacy.ip import InteratomicPotential as FullIP
 from carnet.model.force_stress import apply_strain, compute_forces_stress
-from carnet.model.frozen import export_frozen, load_potential_frozen
 from carnet.model.ip import build_potential
 from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.pl_ip import PotentialLightningModule
@@ -214,7 +214,7 @@ def test_training_checkpoint_ase(tmp_path, backend, strategy):
         atoms.calc = CarnetCalculator(
             artifact,
             device=device,
-            execution_preset="rtx5090-triton-frozen",
+            backend="triton",
         )
         for actual, reference in zip(
             (

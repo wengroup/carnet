@@ -1,4 +1,4 @@
-# CarNet user guide
+# CarNet Documentation
 
 CarNet (Cartesian Natural Tensor Networks) learns interatomic potentials and material properties from atomic structures. See [Installation](installation.md) for setup.
 

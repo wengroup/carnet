@@ -11,6 +11,7 @@ from lightning import Trainer
 from torch.utils.data import DataLoader
 from torch_geometric.data import Batch
 
+from carnet.backends.profiles import execution_settings
 from carnet.data.dataset import (
     ConcatDatasetIP,
     ConcatDatasetIPMagnetic,
@@ -30,7 +31,6 @@ from carnet.utils import timer
 from . import config_ip, config_ip_collinear, config_ip_magnetic
 from .config import read_config
 from .pl_ip import PotentialLightningModule
-from .presets import execution_settings
 from .utils import instantiate_class
 
 
@@ -70,9 +70,14 @@ def load_checkpoint_settings(checkpoint_path: str) -> dict:
         "hyper_parameters"
     ]
 
-    return saved["other_hparams"] | {
-        key: saved[f"{key}_hparams"] for key in _TRAINING_SECTIONS
-    }
+    settings = saved["other_hparams"].copy()
+    if "execution_preset" in settings:
+        legacy = settings.pop("execution_preset")
+        settings.setdefault(
+            "backend", settings["model"].get("backend", "torch") if legacy else None
+        )
+
+    return settings | {key: saved[f"{key}_hparams"] for key in _TRAINING_SECTIONS}
 
 
 def resolve_training_settings(
@@ -88,9 +93,13 @@ def resolve_training_settings(
         Run settings with the species mapping, cutoff and requested backend resolved.
         On resume the model and training sections come from the saved run.
     """
+    if "execution_preset" in config:
+        raise ValueError(
+            "Replace execution_preset with backend: torch, triton or tilelang."
+        )
     training_settings = deepcopy(config)
     mode = training_settings["model"].get("mode", "no_parity")
-    preset = training_settings.get("execution_preset")
+    backend = training_settings.get("backend")
     if checkpoint_settings is not None:
         training_settings.update(
             {key: deepcopy(checkpoint_settings[key]) for key in _TRAINING_SECTIONS}
@@ -112,14 +121,12 @@ def resolve_training_settings(
                     f"Cannot resume with data.{key}={requested}; checkpoint uses {value}."
                 )
             training_settings["data"][key] = value
-        if not preset:
-            # Keep the resolved settings even if the bundled preset has changed.
-            training_settings["execution_preset"] = checkpoint_settings.get(
-                "execution_preset"
-            )
+        if backend is None:
+            # Keep the resolved settings even if the bundled profile has changed.
+            training_settings["backend"] = checkpoint_settings.get("backend")
 
-    if preset:
-        training_settings["model"].update(execution_settings(preset, mode))
+    if backend is not None:
+        training_settings["model"].update(execution_settings(backend, mode))
     _check_training_backend(training_settings["model"], training_settings["trainer"])
     torch.set_default_dtype(
         getattr(torch, training_settings.get("default_dtype", "float32"))
@@ -142,6 +149,10 @@ def resolve_finetune_settings(
     Returns:
         Resolved training settings and the backend options to apply to the resolved model.
     """
+    if "execution_preset" in config:
+        raise ValueError(
+            "Replace execution_preset with backend: torch, triton or tilelang."
+        )
     training_settings = deepcopy(config)
     torch.set_default_dtype(
         getattr(torch, training_settings.get("default_dtype", "float32"))
@@ -153,8 +164,9 @@ def resolve_finetune_settings(
     saved_model = checkpoint_settings["model"]
     mode = saved_model.get("mode", "no_parity")
     backend_options = {}
-    if preset := training_settings.get("execution_preset"):
-        backend_options = execution_settings(preset, mode)
+    backend = training_settings.get("backend")
+    if backend is not None:
+        backend_options = execution_settings(backend, mode)
     effective_model = saved_model | training_settings["model"] | backend_options
     _check_training_backend(effective_model, training_settings["trainer"])
     training_settings["model_storage"] = "compact"

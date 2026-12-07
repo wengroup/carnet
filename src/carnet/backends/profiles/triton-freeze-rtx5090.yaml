@@ -1,8 +1,11 @@
+# Kernel settings tuned on the NVIDIA GeForce RTX 5090. Performance on other GPUs may differ.
 # Model settings for frozen no-parity inference.
 model:
   backend: triton
   edge_strategy: fused
   atom_strategy: fused
+  path_weight_mode: folded
+  radial_silu: torch
   kernel_profile:
     base:
       contraction: generated

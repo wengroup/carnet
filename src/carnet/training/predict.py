@@ -48,7 +48,7 @@ def predict(
     map_location: str = "cpu",
     batch_size: int = 20,
     prediction_head: int = 0,
-    execution_preset: str | None = None,
+    backend: str | None = None,
     *,
     magmom_format: str | None = None,
     return_references: bool = False,
@@ -61,7 +61,7 @@ def predict(
         checkpoint: Path to the checkpoint file.
         map_location: Device to load the model on and run the predictions.
         batch_size: Number of structures per prediction batch.
-        execution_preset: Override the checkpoint execution settings.
+        backend: Override the checkpoint execution settings.
         prediction_head: Prediction head to use. Head 0 is the default target.
         magmom_format: Override the saved collinear input format for this dataset.
         return_references: Read and return energy labels and atom counts for evaluation.
@@ -76,9 +76,10 @@ def predict(
         load_potential_checkpoint(
             checkpoint,
             map_location,
-            execution_preset=execution_preset,
+            backend=backend,
         )
         .to(map_location)
+        .requires_grad_(False)
         .eval()
     )
     data_config = model.hparams["other_hparams"]["data"]
@@ -134,7 +135,7 @@ def predict_cli():
     parser.add_argument("filename")
     parser.add_argument("checkpoint")
     parser.add_argument("--device", default="cpu")
-    parser.add_argument("--execution-preset")
+    parser.add_argument("--backend")
     parser.add_argument("--magmom-format", metavar="{s,scalar,x,y,z}")
     args = parser.parse_args()
     filename, checkpoint, device = args.filename, args.checkpoint, args.device
@@ -143,7 +144,7 @@ def predict_cli():
         filename,
         checkpoint,
         map_location=device,
-        execution_preset=args.execution_preset,
+        backend=args.backend,
         magmom_format=args.magmom_format,
         return_references=True,
     )

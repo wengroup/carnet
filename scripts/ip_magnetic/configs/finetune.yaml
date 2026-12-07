@@ -5,7 +5,7 @@ default_dtype: float32
 checkpoint_path: ../pretrained/carnet_model.ckpt
 
 # To fine-tune a CUDA checkpoint on CPU, select the PyTorch operators.
-# execution_preset: torch
+# backend: torch
 
 data:
   # Use raw JSON or processed `.pt` files. This example uses one local sample

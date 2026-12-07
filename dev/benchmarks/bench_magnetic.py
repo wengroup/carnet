@@ -18,10 +18,10 @@ from bench_model import (
     time_step,
 )
 
+from carnet.backends.profiles import execution_settings
 from carnet.legacy.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
 from carnet.model.ip import build_potential
 from carnet.module.reciprocal import ReciprocalEdges
-from carnet.training.presets import execution_settings
 
 
 def main():
@@ -190,7 +190,7 @@ def main():
     for backend in ("full", "triton", "tilelang"):
         for workload in ("inference", "training"):
             train = workload == "training"
-            model = model_for(backend).train(train)
+            model = model_for(backend).train(train).requires_grad_(train)
             opt = torch.optim.Adam(model.parameters(), lr=1e-5) if train else None
             timing = time_step(
                 partial(step, model, train, opt), torch.device("cuda"), 5, 10
@@ -243,8 +243,7 @@ def _measure(args, row):
         evaluate = basis.forward
         basis.forward = lambda r, idx=None: evaluate(r.square(), idx)
     else:
-        preset = "torch" if args.backend == "torch" else "rtx5090-" + args.backend
-        settings = execution_settings(preset, args.mode)
+        settings = execution_settings(args.backend, args.mode)
         for name in ("atom_strategy", "moment_tp_strategy"):
             if getattr(args, name) is not None:
                 settings[name] = getattr(args, name)

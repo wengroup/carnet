@@ -6,7 +6,7 @@ You need a nonmagnetic CarNet checkpoint model and a GPU-enabled LAMMPS build wi
 
 ## Export the trained potential
 
-Start with the checkpoint model (`carnet_model.ckpt`). The export below creates the **LAMMPS ML-IAP model** that your LAMMPS input will load. For ASE, use the [frozen model export](frozen-inference.md).
+Start with the checkpoint model (`carnet_model.ckpt`). The export below creates the **LAMMPS ML-IAP model** that your LAMMPS input will load. For ASE, follow the [export instructions for ASE](../frozen-inference.md).
 
 With the Python environment used for LAMMPS active, copy `examples/lammps_mliap/export_lammps_mliap.py` from the CarNet source tree into your run directory. Set `model_path` at the bottom of the copy to your checkpoint path, then run:
 
@@ -68,7 +68,7 @@ The thermodynamic output gives the total energy in eV, and `dump.forces` contain
 ```python
 from carnet.ext.ase.calculator import CarnetCalculator
 
-atoms.calc = CarnetCalculator("carnet_model.ckpt", device="cpu", execution_preset="torch")
+atoms.calc = CarnetCalculator("carnet_model.ckpt", device="cpu", backend="torch")
 print("Total energy (eV):", atoms.get_potential_energy())
 print("Forces (eV/Å):", atoms.get_forces())
 ```

@@ -1,6 +1,6 @@
 seed_everything: 35
 default_dtype: float32
-execution_preset: torch
+backend: torch
 checkpoint_path: null
 
 data:
@@ -9,7 +9,7 @@ data:
   testset_filename: ../examples/dataset/SiC.json
   atomic_number: [6, 14]
   target_names: [energy, forces]
-  r_cut: 3.5
+  r_cut: 5.0
   train_batch_size: 2
   val_batch_size: 2
   test_batch_size: 2

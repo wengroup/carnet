@@ -18,7 +18,7 @@ class SpatialMessage(nn.Module):
 
     def forward(self, x, y, W, sender, receiver, num_receivers, *, weight_rows=None):
         """Sum weighted sender products into the specified receiver rows."""
-        rows = resolve_weight_rows(weight_rows, sender.numel(), len(W), W.device)
+        rows = resolve_weight_rows(weight_rows, sender.numel(), W.shape[0], W.device)
         if self.edge.supports_indexed:
             return self.edge.indexed(
                 x, y, W, sender, receiver, num_receivers, weight_rows=rows

@@ -1,44 +1,25 @@
-"""Export and load compact potentials for frozen radial inference."""
+"""Tabulate spatial radial networks as cubic splines for inference."""
 
-import argparse
 import copy
-import os
-import tempfile
-from pathlib import Path
 
 import torch
 from torch import nn
 
+from carnet.backends.profiles import (
+    frozen_first_layer_tile,
+    inference_settings,
+    read_execution_profile,
+)
 from carnet.model.ip import build_potential
-from carnet.training.presets import execution_settings, read_execution_preset
-
-_FORMAT = "carnet.model.frozen.v2"
 
 
 @torch.inference_mode(False)
-def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
-    """Export radial cubic tables and remaining weights from a Lightning checkpoint.
-
-    Args:
-        checkpoint: Compact energy checkpoint with float32 weights.
-        destination: New inference artifact path.
-        intervals: Number of uniform cubic intervals between zero and the cutoff.
-        weights: Parameter set to freeze, either running or ema.
-    """
-    if intervals < 1 or weights not in ("running", "ema"):
-        raise ValueError("Expected positive intervals and running or ema weights")
-    saved = torch.load(checkpoint, map_location="cpu", weights_only=True)
-    config = saved["hyper_parameters"]["other_hparams"]["model"].copy()
+def _spline_model(config, state, intervals):
+    if intervals < 1:
+        raise ValueError("Expected positive intervals")
     mode = config.get("mode", "no_parity")
-    prefix = "model." if weights == "running" else "ema.ema_model."
-    state = {
-        k.removeprefix(prefix): v
-        for k, v in saved["state_dict"].items()
-        if k.startswith(prefix)
-    }
-    if not state:
-        raise ValueError(f"Checkpoint has no {weights} model weights")
     _require_float32(state)
+    config = config.copy()
     config.update(
         kernel_profile=None,
         backend="torch",
@@ -104,90 +85,55 @@ def export_frozen(checkpoint, destination, *, intervals=512, weights="running"):
             raise ValueError("Nonfinite radial table")
         _install_table(layer, mode, coefficients, cutoff)
     backbone.radial_module = nn.Identity()
-    payload = dict(
-        format=_FORMAT,
-        inference_dtype="float32",
-        config=config,
-        weights=weights,
-        intervals=intervals,
-        state=model.state_dict(),
-    )
-    _publish(payload, Path(destination))
+    return model
 
 
-def _require_float32(state):
-    for name, tensor in state.items():
-        if tensor.is_floating_point() and tensor.dtype != torch.float32:
-            raise ValueError(
-                f"Frozen inference requires float32 weights; {name} has {tensor.dtype}"
-            )
-
-
-def _publish(payload, destination):
-    with tempfile.NamedTemporaryFile(dir=destination.parent) as temporary:
-        torch.save(payload, temporary)
-        temporary.flush()
-        os.fsync(temporary.fileno())
-        # A hard link publishes the complete file and fails if the name exists.
-        os.link(temporary.name, destination)
-
-
-@torch.inference_mode(False)
-def load_potential_frozen(path, *, device="cuda", execution_preset=None):
-    """Load a frozen potential with the usual compact energy forward signature.
-
-    Args:
-        path: Artifact created by export_frozen.
-        device: CUDA device for frozen inference.
-        execution_preset: Frozen Triton preset. Defaults to "rtx5090-triton-frozen".
-
-    Returns:
-        Evaluation-mode potential with coordinate, strain, and magnetic-moment gradients.
-    """
-    if execution_preset not in (None, "rtx5090-triton-frozen"):
-        raise ValueError("Frozen inference requires the rtx5090-triton-frozen preset.")
-    if torch.device(device).type != "cuda":
-        raise ValueError("Frozen inference requires a CUDA device.")
-
-    payload = torch.load(path, map_location="cpu", weights_only=True)
-    if payload["format"] != _FORMAT:
-        raise ValueError("Unrecognized frozen artifact")
+def _load_splines(payload, backend):
     if payload["inference_dtype"] != "float32":
         raise ValueError("Expected float32 frozen inference artifact")
     _require_float32(payload["state"])
-    config = payload["config"].copy()
+    return _restore_spline_model(
+        payload["config"],
+        payload["state"],
+        payload["intervals"],
+        backend,
+        payload.get("execution_profile"),
+    )
+
+
+def _restore_spline_model(config, state, intervals, backend, custom_profile=None):
+    config = config.copy()
     mode = config.get("mode", "no_parity")
-    preset = read_execution_preset("rtx5090-triton-frozen")
-    if mode == "no_parity":
-        config.update(preset["model"])
+    if custom_profile is not None:
+        operator_profile = custom_profile
+    elif backend == "triton" and mode == "no_parity":
+        operator_profile = read_execution_profile(backend, frozen=True)
     else:
-        settings = execution_settings("rtx5090-triton", mode)
-        for key in ("prune_final_sector", "radial_sharing"):
-            settings.pop(key, None)
-        config.update(settings)
+        operator_profile = read_execution_profile(backend)
+    settings = inference_settings(operator_profile, mode)
+    tile = frozen_first_layer_tile(settings, mode, custom_profile)
+    config.update(settings)
     model = build_potential(**config)
     for index, layer in enumerate(model.backbone.layers):
         moment = layer.atomic_moment
         table = torch.empty(
-            payload["intervals"], 4, _spatial_mlp(moment, mode).layers[-1].out_features
+            intervals, 4, _spatial_mlp(moment, mode).layers[-1].out_features
         )
-        _install_table(layer, mode, table, float(config["r_cut"]))
-        if mode == "noncollinear":
+        _install_table(layer, mode, table, float(config["r_cut"]), backend)
+        if backend == "triton" and mode == "noncollinear":
             product = moment.tp_pos
             if index == 0:
-                if moment.tiled_first_layer:
-                    tile = preset[mode]["first_layer_tile"]
-                    product.first_layer_tile = (tile["block_edges"], tile["block_f"])
+                if tile is not None:
+                    product.first_layer_tile = tile
                     product.inline = True
             else:
                 product.op = _FrozenSpatialMessage(product.op.edge)
                 product.inline = True
     model.backbone.radial_module = nn.Identity()
-    model.frozen_r_cut = float(config["r_cut"])
     model.float()
-    model.load_state_dict(payload["state"])
+    model.load_state_dict(state)
 
-    return model.to(device).requires_grad_(False).eval()
+    return model
 
 
 def _spatial_mlp(moment, mode):
@@ -196,14 +142,14 @@ def _spatial_mlp(moment, mode):
     return moment.radial_mlp
 
 
-def _install_table(layer, mode, table, cutoff):
+def _install_table(layer, mode, table, cutoff, backend="torch"):
     moment = layer.atomic_moment
     if mode == "no_parity":
-        layer.atomic_moment = _FrozenMoment(moment, table, cutoff)
+        layer.atomic_moment = _FrozenMoment(moment, table, cutoff, backend)
     elif mode == "parity":
-        moment.radial_mlp = _FrozenRadial(table, cutoff)
+        moment.radial_mlp = _FrozenRadial(table, cutoff, backend)
     else:
-        moment.pos_radial_mlp = _FrozenRadial(table, cutoff)
+        moment.pos_radial_mlp = _FrozenRadial(table, cutoff, backend)
         moment.tp_pos = _FrozenSpatialProduct(moment.tp_pos.op, moment.F)
 
 
@@ -219,7 +165,7 @@ class _FrozenSpatialProduct(nn.Module):
 
     def spatial_weights(self, radial_lookup, distances, mode):
         if self.inline:
-            from carnet.kernels._magnetic_pair import SpatialSpline
+            from carnet.backends.kernels._magnetic_pair import SpatialSpline
 
             return SpatialSpline(
                 distances.clamp(max=radial_lookup.cutoff),
@@ -239,7 +185,7 @@ class _FrozenSpatialMessage(nn.Module):
         self.edge = edge
 
     def forward(self, x, y, spline, sender, receiver, num_receivers, *, weight_rows):
-        from carnet.kernels._frozen_triton import Message
+        from carnet.backends.kernels._frozen_triton import Message
 
         r, coefficients, cutoff = spline.distances, spline.coefficients, spline.cutoff
         rows = (
@@ -268,15 +214,18 @@ class _FrozenSpatialMessage(nn.Module):
 class _FrozenRadial(nn.Module):
     """Spatial radial MLP sampled on a uniform distance grid."""
 
-    def __init__(self, coefficients, cutoff):
+    def __init__(self, coefficients, cutoff, backend):
         super().__init__()
+        self.backend = backend
         self.register_buffer("coefficients", coefficients)
         self.cutoff = cutoff
 
     def forward(self, distances):
-        from carnet.kernels._frozen_triton import RadialLookup
-
         q = distances.clamp(max=self.cutoff) * (len(self.coefficients) / self.cutoff)
+
+        if self.backend != "triton":
+            return _interpolate_cubic(q, self.coefficients)
+        from carnet.backends.kernels._frozen_triton import RadialLookup
 
         return RadialLookup.apply(q, self.coefficients)
 
@@ -288,8 +237,10 @@ class _FrozenRadial(nn.Module):
 
 
 class _FrozenMoment(nn.Module):
-    def __init__(self, moment, coefficients, cutoff):
+    def __init__(self, moment, coefficients, cutoff, backend):
         super().__init__()
+        self.backend = backend
+        self.channels = moment.F
         self.register_buffer("coefficients", coefficients)
         self.register_buffer("scale", moment.inv_sqrt_num_average_neigh.clone())
         self.op = moment.tp.op
@@ -305,11 +256,29 @@ class _FrozenMoment(nn.Module):
         # Beyond cutoff the basis input to the MLP is identically zero.
         distances = distances.clamp(max=self.cutoff)
         rows = reciprocal.weight_rows if reciprocal is not None else None
-        from carnet.kernels._frozen_triton import Message
+        if self.backend != "triton":
+            q = distances * (len(self.coefficients) / self.cutoff)
+            weights = _interpolate_cubic(q, self.coefficients).unflatten(
+                -1, (1, -1, self.channels)
+            )
+
+            return (
+                self.op(
+                    atom_feats,
+                    harmonics,
+                    weights,
+                    edge_idx[1],
+                    edge_idx[0],
+                    atom_feats.shape[0],
+                    weight_rows=rows,
+                )
+                * self.scale
+            )
+        from carnet.backends.kernels._frozen_triton import Message
 
         x = atom_feats[:, 0]
         if rows is None:
-            rows = torch.arange(len(distances), device=x.device)
+            rows = torch.arange(distances.shape[0], device=x.device)
         table = self.op.edge.generated_arithmetic(1, 1, x)
         out = Message.apply(
             x,
@@ -327,10 +296,17 @@ class _FrozenMoment(nn.Module):
         return out[:, None] * self.scale
 
 
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("checkpoint")
-    parser.add_argument("destination")
-    parser.add_argument("--weights", choices=("running", "ema"), default="running")
-    parser.add_argument("--intervals", type=int, default=argparse.SUPPRESS)
-    export_frozen(**vars(parser.parse_args()))
+def _interpolate_cubic(q, coefficients):
+    cell = q.long().clamp(0, len(coefficients) - 1)
+    h = (q - cell)[:, None]
+    a, b, c, d = coefficients[cell].unbind(dim=1)
+
+    return a + h * (b + h * (c + h * d))
+
+
+def _require_float32(state):
+    for name, tensor in state.items():
+        if tensor.is_floating_point() and tensor.dtype != torch.float32:
+            raise ValueError(
+                f"Frozen inference requires float32 weights; {name} has {tensor.dtype}"
+            )

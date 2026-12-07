@@ -6,10 +6,10 @@ checkpoint_path: null
 
 # Select how CarNet evaluates the tensor operations for the chosen model mode.
 #   `torch`            Use PyTorch operations on CPU or GPU.
-#   `rtx5090-triton`   Use fused Triton kernels tuned for the NVIDIA RTX 5090.
-#   `rtx5090-tilelang` Use fused TileLang kernels tuned for the NVIDIA RTX 5090.
-# Set `trainer.accelerator` to `gpu` for either RTX 5090 preset or to run `torch` on GPU.
-execution_preset: torch
+#   `triton`   Use fused Triton kernels tuned for the NVIDIA RTX 5090.
+#   `tilelang` Use fused TileLang kernels tuned for the NVIDIA RTX 5090.
+# Set `trainer.accelerator` to `gpu` for either CUDA backend or to run `torch` on GPU.
+backend: torch
 
 data:
   # Dataset files can be raw JSON or processed `.pt` files.

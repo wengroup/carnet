@@ -13,8 +13,8 @@ import torch
 from natto.ops import ExactBuffers
 from torch import Tensor, nn
 
-from carnet.kernels._collinear import mix_by_rank
-from carnet.kernels._silu import radial_activation
+from carnet.backends.kernels._collinear import mix_by_rank
+from carnet.backends.kernels._silu import radial_activation
 from carnet.module.mlp import MLP
 from carnet.module.product import (
     TensorProductWeighted1,
@@ -128,13 +128,13 @@ class _TPMagmomEdge(nn.Module):
                 harmonics,
                 self.tp.prepare_weights(R),
                 i_idx,
-                len(radial),
+                radial.shape[0],
                 y_rows=j_idx,
                 weight_rows=j_idx,
             )
         edge = self.tp(feats, harmonics[j_idx], R[j_idx])
 
-        return scatter(edge, i_idx, reduce="sum", dim=0, dim_size=len(radial))
+        return scatter(edge, i_idx, reduce="sum", dim=0, dim_size=radial.shape[0])
 
 
 class AtomicMomentMagneticFirst(ExactBuffers):
@@ -234,7 +234,7 @@ class AtomicMomentMagneticFirst(ExactBuffers):
             self.pos_radial_mlp, radial_basis, self.path_weight_mode
         )
         if self.tiled_first_layer:
-            from carnet.kernels._magnetic_pair import tiled_pair
+            from carnet.backends.kernels._magnetic_pair import tiled_pair
 
             moment = self.tp_mag_edge
             radial = moment.radial_mlp(magmom_radial).reshape(

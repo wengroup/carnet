@@ -6,6 +6,12 @@ from pathlib import Path
 import torch
 from lightning.pytorch.cli import instantiate_class as lit_instantiate_class
 
+from carnet.backends.profiles import (
+    inference_settings,
+    read_execution_profile,
+    warn_if_checkpoint_untuned,
+)
+
 
 def instantiate_class(d: dict | list[dict]):
     """Instantiate one or a list of LightningModule classes from a dictionary."""
@@ -47,7 +53,7 @@ def load_model(
     params_load_mode: str = "separate",
     reset_ema: bool = False,
     *,
-    execution_preset: str | None = None,
+    backend: str | None = None,
     dtype: torch.dtype | None = None,
 ):
     """
@@ -79,6 +85,7 @@ def load_model(
     Args:
         lit_model_cls: the Lightning model class, e.g. `PotentialLightningModule`
         model_cls: constructor for the PyTorch model. Use `build_potential` for IP checkpoints
+        backend: Optional backend override for compact interatomic potentials.
         checkpoint: path to the checkpoint
         map_location: device to load the model to
         overrides: additional hyperparameters to override these saved in the checkpoint.
@@ -135,15 +142,17 @@ def load_model(
             overrides["other_hparams"]["model"] = model_hparams
 
     # Create model
-    if execution_preset is not None:
-        from carnet.training.presets import execution_settings
-
+    if backend is not None:
         if not is_potential:
-            raise ValueError("Execution presets require compact storage")
-        settings = execution_settings(
-            execution_preset, model_hparams.get("mode", "no_parity")
+            raise ValueError("Backend overrides require compact storage")
+        settings = inference_settings(
+            read_execution_profile(backend), model_hparams.get("mode", "no_parity")
         )
         model_hparams = model_hparams | settings
+    if is_potential:
+        warn_if_checkpoint_untuned(
+            model_hparams, d["hyper_parameters"]["other_hparams"], backend, map_location
+        )
     previous_dtype = torch.get_default_dtype()
     try:
         if is_potential:

@@ -163,7 +163,7 @@ class BackboneBase(nn.Module):
         )
         harmonics = self.harmonics(directions)
         if share_angles:
-            from carnet.kernels._angular_triton import expand_harmonics
+            from carnet.backends.kernels._angular_triton import expand_harmonics
 
             harmonics = expand_harmonics(harmonics, reciprocal)
         radial = self.radial_module(torch.linalg.vector_norm(radial_vectors, dim=-1))

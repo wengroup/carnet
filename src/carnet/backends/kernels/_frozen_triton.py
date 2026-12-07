@@ -92,13 +92,13 @@ def launch(slot, x, y, r, t, receiver, sender, pair, table, cutoff, g=None):
     shapes = {"g": (atoms, f, width), "x": x.shape, "y": y.shape, "w": r.shape}
     result = x.new_zeros(shapes[slot])
     g = x if g is None else g
-    if not len(pair):
+    if pair.shape[0] == 0:
         return result
     # Select a divisor of F so every lane owns a valid channel.
     block = min(32, f & -f)
     pair = pair.contiguous()
     r = r.contiguous()
-    factory(plan, slot, inputs)[(len(pair), f // block)](
+    torch.library.wrap_triton(factory(plan, slot, inputs))[(pair.shape[0], f // block)](
         result,
         x,
         y,
@@ -187,7 +187,7 @@ class RadialLookup(torch.autograd.Function):
         output = q.new_empty((q.numel(), width))
         q = q.contiguous()
         if q.numel():
-            _radial_lookup[grid](
+            torch.library.wrap_triton(_radial_lookup)[grid](
                 q, coefficients, output, output, width, len(coefficients), 128, False
             )
         ctx.save_for_backward(q, coefficients)
@@ -202,7 +202,7 @@ class RadialLookup(torch.autograd.Function):
         grid = (q.numel(), triton.cdiv(width, 128))
         partial = q.new_empty(grid)
         if q.numel():
-            _radial_lookup[grid](
+            torch.library.wrap_triton(_radial_lookup)[grid](
                 q,
                 coefficients,
                 grad.contiguous(),

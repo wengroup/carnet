@@ -62,4 +62,4 @@ no_strict_optional = true
 
 [tool.setuptools.package-data]
 "carnet.legacy.core" = ["H_tensor_and_rule.json.gz", "H_unit_vector.json.gz"]
-"carnet.training" = ["execution/*.yaml"]
+"carnet.backends" = ["profiles/*.yaml"]

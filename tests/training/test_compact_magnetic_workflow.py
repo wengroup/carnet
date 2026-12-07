@@ -61,11 +61,11 @@ def test_training_device_precedence(tmp_path, monkeypatch):
 
     settings["model"].update(atomic_numbers=[14], r_cut=config["data"]["r_cut"])
     resumed = resolve_training_settings(
-        config | {"trainer": {}, "execution_preset": None}, checkpoint_settings=settings
+        config | {"trainer": {}, "backend": None}, checkpoint_settings=settings
     )
     assert resumed["trainer"] == {}
 
-    config["execution_preset"] = "rtx5090-triton"
+    config["backend"] = "triton"
     config["trainer"]["accelerator"] = "cpu"
     with pytest.raises(ValueError, match="requires CUDA"):
         resolve_training_settings(config)
@@ -75,7 +75,7 @@ def test_training_device_precedence(tmp_path, monkeypatch):
 def test_manual_backend_requires_cuda(tmp_path, monkeypatch, backend):
     monkeypatch.chdir(tmp_path)
     config = read_config(Path(train_ip.__file__).with_name("configs") / "train.yaml")
-    del config["execution_preset"]
+    del config["backend"]
     config["model"]["backend"] = backend
     monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
     for accelerator in ("cpu", "auto", "gpu"):
@@ -161,7 +161,7 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
         config["loss"]["magnetic_forces_ratio"] = 1.0
         config["loss"]["delta"]["magnetic_forces"] = 0.01
         config["model"]["atomic_energy_shift_basis_degree"] = 1
-    config["execution_preset"] = "torch" if backend == "torch" else f"rtx5090-{backend}"
+    config["backend"] = backend
     config["trainer"] = dict(
         max_epochs=1,
         accelerator="cpu" if device == "cpu" else "gpu",
@@ -192,7 +192,7 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
                 warm_start["default_dtype"] = "float32"
                 target_backend = "torch"
                 if mode == "collinear" and torch.cuda.is_available():
-                    warm_start["execution_preset"] = "rtx5090-triton"
+                    warm_start["backend"] = "triton"
                     warm_start["trainer"]["accelerator"] = "gpu"
                     target_backend = "triton"
                 finetune_script = finetune_magnetic if magnetic_mode else finetune_ip
@@ -208,8 +208,8 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
                     "cuda" if target_backend == "triton" else "cpu"
                 )
                 assert (
-                    reloaded.hparams["other_hparams"]["execution_preset"]
-                    == warm_start["execution_preset"]
+                    reloaded.hparams["other_hparams"]["backend"]
+                    == warm_start["backend"]
                 )
                 for network in (reloaded.model, reloaded.ema.ema_model):
                     assert network.backbone.atom_embedding.weight.dtype == torch.float32
@@ -293,16 +293,14 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
             cell=row["cell"],
             pbc=True,
         )
-        for preset in [None, "torch"] if device == "cuda" else [None]:
+        for override in [None, "torch"] if device == "cuda" else [None]:
             atoms.calc = CarnetCalculator(
-                checkpoint, use_ema_params=False, device=device, execution_preset=preset
+                checkpoint, use_ema_params=False, device=device, backend=override
             )
-            if preset == "torch":
+            if override == "torch":
                 reference = dict(restored.model.named_parameters())
                 for name, param in atoms.calc.model.named_parameters():
-                    torch.testing.assert_close(
-                        param, reference[name].cpu(), rtol=0, atol=0
-                    )
+                    torch.testing.assert_close(param, reference[name], rtol=0, atol=0)
             energy, forces, stress, _ = step.before
             observations = [
                 (atoms.get_potential_energy(), energy.squeeze()),
@@ -316,9 +314,9 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
                     ),
                     expected,
                     atol=1e-6,
-                    rtol=2e-5 if preset == "torch" else 1e-5,
+                    rtol=2e-5 if override == "torch" else 1e-5,
                     msg=lambda error: (
-                        f"{mode}, {backend}, ASE preset={preset}: {error}"
+                        f"{mode}, {backend}, ASE backend={override}: {error}"
                     ),
                 )
     finally:

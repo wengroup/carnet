@@ -13,6 +13,7 @@ from lightning.pytorch.cli import instantiate_class
 from torch import nn
 from torchmetrics import MeanAbsoluteError, MeanSquaredError
 
+from carnet.backends.profiles import warn_if_untuned
 from carnet.data.data import get_edge_vec_batch
 from carnet.data.sampler import ReplaySampler
 from carnet.model.force_stress import (
@@ -266,6 +267,9 @@ class PotentialLightningModule(LightningModule):
         Raises:
             ValueError: If stress is requested but no training structure is labeled.
         """
+        warn_if_untuned(
+            (self.hparams["other_hparams"] or {}).get("backend"), self.device
+        )
         if self.need_stress:
             loader = self.trainer.train_dataloader
             dataset = loader.dataset
@@ -474,7 +478,11 @@ class PotentialLightningModule(LightningModule):
             e_pred, e_ref, reduction="mean"
         )
 
-        f_norm = torch.repeat_interleave(num_atoms, num_atoms).sqrt().reshape(-1, 1)
+        f_norm = (
+            torch.repeat_interleave(num_atoms, num_atoms, output_size=f_pred.shape[0])
+            .sqrt()
+            .reshape(-1, 1)
+        )
         K = len(num_atoms)  # batch size
         f_loss = (
             self.loss_hparams["forces_ratio"]

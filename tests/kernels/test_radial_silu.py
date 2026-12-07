@@ -3,7 +3,7 @@
 import pytest
 import torch
 
-from carnet.kernels._silu import radial_activation
+from carnet.backends.kernels._silu import radial_activation
 
 pytestmark = pytest.mark.usefixtures("float64_default")
 

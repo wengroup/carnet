@@ -10,7 +10,7 @@ trainer:
   devices: 1
 ```
 
-PyTorch can run the potential on the GPU, so a configuration with `execution_preset: torch` can keep that setting. For Triton or TileLang options, see [Using PyTorch, Triton, or TileLang](backends-and-devices.md).
+PyTorch can run the potential on the GPU, so a configuration with `backend: torch` can keep that setting. For Triton or TileLang options, see [Using PyTorch, Triton, or TileLang](backends-and-devices.md).
 
 ## 2. Do I need stress labels to train a potential?
 
@@ -20,7 +20,7 @@ No. You can fit a potential to energies and forces alone. Include stress when yo
 
 For a nonmagnetic potential, choose the file for your simulator:
 
-- **ASE:** Use a [frozen model](simulation/frozen-inference.md) (`carnet_frozen.pt`) on an NVIDIA GPU. The checkpoint model (`carnet_model.ckpt`) works on CPU or GPU. [ASE guide](simulation/ase.md)
+- **ASE:** Use an [exported model](frozen-inference.md) (`.pt`) with a backend that supports your device. For example, choose PyTorch for a CPU or Triton for an NVIDIA GPU. You can also load a checkpoint model (`.ckpt`) directly. [ASE guide](simulation/ase.md)
 - **LAMMPS:** Export `carnet_model.ckpt` as a LAMMPS ML-IAP model and load the resulting `carnet_model-lammps_mliap.pt`. [LAMMPS guide](simulation/lammps.md)
 
 For structures with magnetic moments, use the [magnetic prediction workflow](magnetic-potentials.md).

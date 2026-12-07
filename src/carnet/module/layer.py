@@ -6,7 +6,7 @@ import torch
 from natto.ops import GENERAL_STRATEGY, ExactBuffers, slice_sizes, width
 from torch import Tensor, nn
 
-from carnet.kernels._silu import radial_activation
+from carnet.backends.kernels._silu import radial_activation
 from carnet.module.linear import (
     SlicedLinearCombination,
     SlicedLinearCombination2,
@@ -157,7 +157,7 @@ class AtomicMoment(ExactBuffers):
         )
         if mode == "original":
             radial = self.radial_mlp(radial_basis).reshape(
-                len(radial_basis), self.num_paths, self.F
+                radial_basis.shape[0], self.num_paths, self.F
             )
             W = self.tp.prepare_weights(radial)
         else:

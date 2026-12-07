@@ -1,29 +1,62 @@
 """Frozen radial interpolation and artifact publication regressions."""
 
+import sys
 from functools import partial
 
 import lightning
+import numpy as np
 import pytest
 import torch
+import yaml
 from torch_geometric.data import Batch
 
-from carnet.model.frozen import _publish, export_frozen, load_potential_frozen
+from carnet.backends.profiles import read_execution_profile
+from carnet.ext.ase.calculator import CarnetCalculator
+from carnet.inference.export import (
+    _main,
+    _publish,
+    export_frozen,
+    export_potential,
+    load_potential,
+    load_potential_frozen,
+)
 from carnet.model.ip import build_potential
 from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.pl_ip import PotentialLightningModule
-from tests.integration.test_acceptance import _config, _data
+from tests.integration.test_acceptance import _atoms, _config, _data
 
 pytestmark = pytest.mark.usefixtures("float64_default")
 
 
+@pytest.mark.parametrize(
+    ("mode", "backend", "freeze"),
+    [
+        ("no_parity", "torch", False),
+        ("no_parity", "torch", True),
+        ("noncollinear", "torch", True),
+        ("no_parity", "tilelang", True),
+        ("parity", "triton", True),
+        ("collinear", "triton", True),
+        ("noncollinear", "triton", True),
+    ],
+)
+def test_export_derivatives(tmp_path, mode, backend, freeze):
+    device = "cpu" if backend == "torch" else "cuda"
+    if device == "cuda" and not torch.cuda.is_available():
+        pytest.skip("requires CUDA")
+    _compare_export(tmp_path, mode, backend, freeze, device)
+
+
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
-@pytest.mark.parametrize("mode", ["parity", "collinear", "noncollinear"])
-def test_frozen_derivatives(tmp_path, mode):
-    device = "cuda"
+def test_compiled_frozen_derivatives(tmp_path):
+    _compare_export(tmp_path, "noncollinear", "triton", True, "cuda", compiled=True)
+
+
+def _compare_export(tmp_path, mode, backend, freeze, device, compiled=False):
     torch.set_default_dtype(torch.float32)
     torch.manual_seed(17)
     config = dict(_config(), mode=mode, tp_path_polar_only=False)
-    magnetic = mode != "parity"
+    magnetic = mode in ("collinear", "noncollinear")
     if magnetic:
         config.update(m_cut=5.0, magmom_scale=1.5)
     model = build_potential(**config).eval()
@@ -45,8 +78,8 @@ def test_frozen_derivatives(tmp_path, mode):
         dict(hyper_parameters=dict(module.hparams), state_dict=module.state_dict()),
         checkpoint,
     )
-    export_frozen(checkpoint, artifact)
-    frozen = load_potential_frozen(artifact, device=device)
+    export_potential(checkpoint, artifact, backend=backend, freeze=freeze)
+    frozen = load_potential(artifact, device=device, compile=compiled)
     batch = Batch.from_data_list([_data(1, displacement=0.15)])
     if magnetic:
         batch.magmom = torch.randn(
@@ -73,11 +106,155 @@ def test_frozen_derivatives(tmp_path, mode):
         )
 
 
+@pytest.mark.parametrize("sharing", ["directed", "reciprocal"])
+def test_export_preserves_radial_sharing(tmp_path, sharing):
+    torch.set_default_dtype(torch.float32)
+    config = dict(_config(), radial_sharing=sharing)
+    _, module = _model(config)
+    checkpoint = tmp_path / "model.ckpt"
+    hparams = dict(module.hparams)
+    hparams["other_hparams"]["data"] = dict(
+        atomic_number=config["atomic_numbers"], r_cut=config["r_cut"]
+    )
+    torch.save(
+        {
+            "hyper_parameters": hparams,
+            "state_dict": module.state_dict(),
+            "pytorch-lightning_version": lightning.__version__,
+        },
+        checkpoint,
+    )
+    for backend in (None, "torch"):
+        calculator = CarnetCalculator(checkpoint, backend=backend)
+        assert calculator.model.backbone.radial_sharing == sharing
+        assert calculator.use_reciprocal == (sharing == "reciprocal")
+    for freeze in (False, True):
+        artifact = export_potential(checkpoint, backend="torch", freeze=freeze)
+        assert torch.load(artifact, weights_only=True)["config"] == config
+        calculator = CarnetCalculator(artifact)
+        assert calculator.model.backbone.radial_sharing == sharing
+        assert calculator.use_reciprocal == (sharing == "reciprocal")
+
+
+def test_incomplete_custom_profile_rejected_before_export(tmp_path):
+    _, module = _model(_config())
+    checkpoint = tmp_path / "model.ckpt"
+    torch.save(
+        dict(hyper_parameters=dict(module.hparams), state_dict=module.state_dict()),
+        checkpoint,
+    )
+    profile = tmp_path / "incomplete.yaml"
+    profile.write_text("model: {backend: torch, atom_strategy: dense}")
+    destination = tmp_path / "export.pt"
+    with pytest.raises(ValueError, match="kernel_profile"):
+        export_potential(checkpoint, destination, backend=profile)
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize(
+    ("mode", "backend", "extra", "tile"),
+    [
+        ("no_parity", "torch", {"tiled_first_layer": True}, None),
+        ("parity", "torch", {"collinear_mixing": None}, None),
+        ("parity", "torch", {"path_weight_mode": "folded"}, None),
+        ("collinear", "triton", {"moment_tp_strategy": "dense"}, None),
+        ("noncollinear", "triton", {}, None),
+        ("noncollinear", "triton", {}, {"block_edges": 64}),
+        ("noncollinear", "triton", {}, {"block_edges": 0, "block_f": 32}),
+    ],
+)
+def test_invalid_custom_profile_never_published(tmp_path, mode, backend, extra, tile):
+    config = dict(_config(), mode=mode, tp_path_polar_only=False)
+    if mode in ("collinear", "noncollinear"):
+        config.update(m_cut=5.0, magmom_scale=1.5)
+    _, module = _model(config)
+    checkpoint = tmp_path / "model.ckpt"
+    torch.save(
+        dict(hyper_parameters=dict(module.hparams), state_dict=module.state_dict()),
+        checkpoint,
+    )
+    profile = read_execution_profile(backend)
+    profile["modes"].setdefault(mode, {}).update(extra)
+    if tile is not None:
+        profile["noncollinear"] = {"first_layer_tile": tile}
+    path = tmp_path / "custom.yaml"
+    path.write_text(yaml.safe_dump(profile))
+    destination = tmp_path / "export.pt"
+    with pytest.raises(ValueError):
+        export_potential(checkpoint, destination, backend=path)
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize(
+    ("freeze", "tiled"), [(False, True), (True, False), (True, True)]
+)
+def test_custom_triton_tile_only_needed_for_frozen_tiled_layer(tmp_path, freeze, tiled):
+    config = dict(_config(), mode="noncollinear", m_cut=5.0, magmom_scale=1.5)
+    _, module = _model(config)
+    checkpoint = tmp_path / "model.ckpt"
+    torch.save(
+        dict(hyper_parameters=dict(module.hparams), state_dict=module.state_dict()),
+        checkpoint,
+    )
+    profile = read_execution_profile("triton")
+    profile["modes"]["noncollinear"]["tiled_first_layer"] = tiled
+    if freeze and tiled:
+        profile["noncollinear"] = {
+            "first_layer_tile": {"block_edges": 32, "block_f": 16}
+        }
+    path = tmp_path / "custom.yaml"
+    path.write_text(yaml.safe_dump(profile))
+    artifact = export_potential(checkpoint, backend=path, freeze=freeze)
+    assert artifact.is_file()
+    if freeze and torch.cuda.is_available():
+        path.unlink()
+        model = load_potential(artifact, device="cuda")
+        tile = model.backbone.layers[0].atomic_moment.tp_pos.first_layer_tile
+        assert tile == ((32, 16) if tiled else None)
+
+
+@pytest.mark.parametrize("freeze", [False, True])
+def test_custom_profile_cli_round_trip(tmp_path, monkeypatch, freeze):
+    torch.set_default_dtype(torch.float32)
+    _, module = _model(dict(_config(), radial_sharing="directed"))
+    checkpoint = tmp_path / "model.ckpt"
+    torch.save(
+        dict(hyper_parameters=dict(module.hparams), state_dict=module.state_dict()),
+        checkpoint,
+    )
+    reference = export_potential(checkpoint, backend="torch", freeze=freeze)
+    profile = read_execution_profile("torch")
+    profile["modes"]["no_parity"]["path_weight_mode"] = "packed"
+    path = tmp_path / "my_profile.yaml"
+    path.write_text(yaml.safe_dump(profile))
+    flag = "yes" if freeze else "no"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["export", str(checkpoint), "--backend", str(path), "--freeze", flag],
+    )
+    _main()
+    path.unlink()
+    output = tmp_path / f"model_backend-my_profile_freeze-{flag}.pt"
+    calculator = CarnetCalculator(output)
+    assert not calculator.use_reciprocal
+    if not freeze:
+        assert (
+            calculator.model.backbone.layers[0].atomic_moment.path_weight_mode
+            == "packed"
+        )
+    atoms = _atoms(1)
+    atoms.calc = CarnetCalculator(reference)
+    energy, forces = atoms.get_potential_energy(), atoms.get_forces()
+    atoms.calc = calculator
+    np.testing.assert_allclose(atoms.get_potential_energy(), energy, atol=2e-6)
+    np.testing.assert_allclose(atoms.get_forces(), forces, atol=2e-6)
+
+
 def test_bessel_first_interval(tmp_path):
     config = dict(_config(), radial_basis_type="bessel")
     model, module = _model(config)
     checkpoint = tmp_path / "bessel.ckpt"
-    artifact = tmp_path / "bessel.pt"
     torch.save(
         {
             "hyper_parameters": dict(module.hparams),
@@ -87,7 +264,8 @@ def test_bessel_first_interval(tmp_path):
         checkpoint,
     )
     with torch.inference_mode():
-        export_frozen(checkpoint, artifact)
+        artifact = export_frozen(checkpoint)
+    assert artifact == tmp_path / "bessel_backend-triton_freeze-yes.pt"
     model.double()
     payload = torch.load(artifact, weights_only=True)
     step = config["r_cut"] / payload["intervals"]
@@ -161,7 +339,7 @@ def test_frozen_dtype_contract(tmp_path):
         assert torch.load(artifact, weights_only=True)["inference_dtype"] == "float32"
         for device, preset in (("cpu", None), ("cuda", "torch")):
             with pytest.raises(ValueError):
-                load_potential_frozen(artifact, device=device, execution_preset=preset)
+                load_potential_frozen(artifact, device=device, backend=preset)
         if not torch.cuda.is_available():
             return
         for dtype in (torch.float64, torch.float32):

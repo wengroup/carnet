@@ -1,6 +1,6 @@
 version: 1
 project:
-  title: CarNet user guide
+  title: CarNet Documentation
   toc:
     - file: index.md
     - file: installation.md
@@ -14,11 +14,11 @@ project:
         - file: simulation/ase.md
         - file: simulation/lammps.md
         - file: simulation/build-lammps.md
-        - file: simulation/frozen-inference.md
     - file: magnetic-potentials.md
     - title: Structure–property prediction
       children:
         - file: properties/elastic-tensors.md
+    - file: frozen-inference.md
     - file: backends-and-devices.md
     - file: faq.md
     - file: development.md

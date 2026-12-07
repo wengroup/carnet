@@ -300,7 +300,7 @@ class TensorProductWeighted1(_EdgeTensorProduct):
         paths = projection.out_features // self.F
         if mode == "original":
             return self.prepare_weights(
-                radial_mlp(basis).reshape(len(basis), paths, self.F)
+                radial_mlp(basis).reshape(basis.shape[0], paths, self.F)
             )
         factors = self.packed_path_weights(projection.weight).flatten()
         if mode == "packed":
@@ -313,7 +313,7 @@ class TensorProductWeighted1(_EdgeTensorProduct):
         else:
             raise ValueError(f"Unknown path weight mode {mode!r}")
 
-        return weights.reshape(len(basis), 1, paths, self.F)
+        return weights.reshape(basis.shape[0], 1, paths, self.F)
 
     def packed_path_weights(self, like: Tensor) -> Tensor:
         """Collect single-sector weights in radial path order.

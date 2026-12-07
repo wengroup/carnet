@@ -1,3 +1,4 @@
+# Kernel settings tuned on the NVIDIA GeForce RTX 5090. Performance on other GPUs may differ.
 model:
   backend: triton
   edge_strategy: fused

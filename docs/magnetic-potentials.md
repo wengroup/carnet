@@ -11,7 +11,7 @@ Add a `magmom` column to your [structure records](training/prepare-data.md). Lis
 | Collinear: both moments lie along a common axis. The sign gives the orientation. | `[2.1, -2.1]` | `collinear.yaml` |
 | Noncollinear: each moment has its own direction. | `[[0, 0, 2.1], [2.1, 0, 0]]` | `noncollinear.yaml` |
 
-The templates map `data.column_names.magmom` to the sample dataset’s Bader column. If your column is named `magmom`, remove the template’s `column_names` block. If you use another name, set `data.column_names.magmom` to that name.
+The templates read moments from the sample dataset’s Bader columns. Set `data.column_names.magmom` to your moment column, or omit that mapping if the column is already named `magmom`.
 
 For collinear data, the sign of the moment matters. The `magmom_format` setting tells CarNet whether to read a signed scalar (`scalar`) or one component of a stored vector (`x`, `y`, or `z`).
 
@@ -31,7 +31,7 @@ loss:
   magnetic_forces_ratio: 0.0
 ```
 
-To include magnetic-force labels in the fit, add `magnetic_forces` to `data.target_names`, set `loss.magnetic_forces_ratio` to a positive weight (for example, `1.0`), and add `magnetic_forces: 0.01` to the existing `loss.delta` mapping for the template’s Huber loss. For signed scalar magnetic-force labels, also set `data.magnetic_forces_format: scalar` in the collinear template.
+To fit magnetic forces as well, enable the magnetic-force target and its loss settings together. Both templates include commented examples. For collinear data, choose the label format that matches your magnetic forces.
 
 Save the edited template as `train.yaml` in a run directory directly inside the CarNet source directory and launch training there:
 
@@ -48,7 +48,7 @@ from pathlib import Path
 from carnet.training.predict import predict
 
 checkpoint = Path(input("Best checkpoint path: ").strip())
-energies = predict(Path("new_structures.json"), checkpoint)
+energies = predict(Path("new_structures.json"), checkpoint, backend="torch")
 print(energies)
 ```
 

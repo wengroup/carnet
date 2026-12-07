@@ -1,3 +1,4 @@
+from copy import deepcopy
 from pathlib import Path
 
 import torch
@@ -8,12 +9,12 @@ from ase.calculators.calculator import (
 )
 
 from carnet.data.data import Config, get_edge_vec_single
+from carnet.inference.export import load_potential
 from carnet.model.force_stress import (
     apply_strain_single_config,
     compute_forces,
     compute_forces_stress_single_config,
 )
-from carnet.model.frozen import load_potential_frozen
 from carnet.module.reciprocal import ReciprocalEdges
 from carnet.training.utils import load_potential_checkpoint
 
@@ -23,13 +24,14 @@ class CarnetCalculator(Calculator):
     ASE calculator for nonmagnetic compact CarNet potentials (ordinary and parity).
 
     Args:
-        model_path: Training checkpoint (.ckpt) or exported frozen potential (.pt).
-        use_ema_params: Use EMA weights for a checkpoint. Frozen exports use the
+        model_path: Training checkpoint (.ckpt) or exported inference potential (.pt).
+        use_ema_params: Use EMA weights for a checkpoint. Inference exports use the
             weights selected at export.
         device: Device on which to evaluate the potential.
         need_stress: This calculator can compute stress. But if you don't need stress,
             you can set this to `False` to save some computation time.
-        execution_preset: Select the execution backend for the checkpoint or frozen model.
+        compile: Use runtime torch.compile for energy and force evaluation.
+        backend: Select the execution backend for the checkpoint or validate the exported backend.
     """
 
     implemented_properties = ["energy", "forces", "stress"]
@@ -40,9 +42,13 @@ class CarnetCalculator(Calculator):
         use_ema_params: bool = True,
         device: str = "cpu",
         need_stress: bool = True,
-        execution_preset: str | None = None,
+        backend: str | None = None,
+        *,
+        compile: bool = False,
         **kwargs,
     ):
+        if "execution_preset" in kwargs:
+            raise TypeError("Use backend to select the calculator implementation.")
         super().__init__(**kwargs)
         self.model_path = model_path
         self.need_stress = need_stress
@@ -52,7 +58,7 @@ class CarnetCalculator(Calculator):
         suffix = Path(model_path).suffix.lower()
         if suffix == ".ckpt":
             lit_model = load_potential_checkpoint(
-                model_path, map_location=self.device, execution_preset=execution_preset
+                model_path, map_location=self.device, backend=backend
             )
             if use_ema_params:
                 lit_model.ema.copy_params_from_ema_to_model()
@@ -61,16 +67,14 @@ class CarnetCalculator(Calculator):
             # other train-vs-eval modules), but protects inference against any such
             # module added later. Orthogonal to autograd — force computation still
             # works via `compute_forces` / `compute_forces_stress_single_config`.
-            self.model = lit_model.model.to(self.device).eval()
+            self.model = lit_model.model.to(self.device).requires_grad_(False).eval()
             self.r_cut = lit_model.hparams["other_hparams"]["data"]["r_cut"]
         elif suffix == ".pt":
-            self.model = load_potential_frozen(
-                model_path, device=self.device, execution_preset=execution_preset
-            )
-            self.r_cut = self.model.frozen_r_cut
+            self.model = load_potential(model_path, device=self.device, backend=backend)
+            self.r_cut = self.model.inference_r_cut
         else:
             raise ValueError(
-                "Expected a .ckpt training checkpoint or .pt frozen potential."
+                "Expected a .ckpt training checkpoint or .pt inference potential."
             )
 
         backbone = self.model.backbone
@@ -78,8 +82,11 @@ class CarnetCalculator(Calculator):
         self.use_reciprocal = backbone.radial_sharing == "reciprocal"
         if self.model.mode not in ("no_parity", "parity"):
             raise ValueError(
-                "CarnetCalculator requires a nonmagnetic checkpoint or frozen potential."
+                "CarnetCalculator requires a nonmagnetic checkpoint or inference potential."
             )
+        if compile:
+            self.model.compile()
+        self._cpu_species_map = deepcopy(self.model.species_map).cpu()
         self.results = {}
 
     def calculate(self, atoms=None, properties=["energy"], system_changes=all_changes):
@@ -95,6 +102,7 @@ class CarnetCalculator(Calculator):
 
         # prepare data
         data = Config.from_ase(atoms, r_cut=self.r_cut, geometry_dtype=self.dtype)
+        data.atom_type = self._cpu_species_map.to_atom_type(data.atomic_number)
         compute_stress = self.need_stress and data.has_input_volume.item()
         reciprocal = None
         if self.use_reciprocal:
@@ -103,10 +111,6 @@ class CarnetCalculator(Calculator):
             ).to(self.device)
         data.to(self.device)
         data.pos.requires_grad_(True)
-
-        # convert atomic numbers to consecutive integer code starting from 0, which
-        # is what the model internally expects
-        data.atom_type = self.model.species_map.to_atom_type(data.atomic_number)
 
         if "stress" in properties and not compute_stress:
             raise PropertyNotImplementedError(
