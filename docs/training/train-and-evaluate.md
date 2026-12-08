@@ -35,3 +35,5 @@ The SiC example uses PyTorch on CPU. For training on NVIDIA GPUs, we recommend T
 |---|---|
 | [Export a model for inference](../frozen-inference.md) or [finetune the model](fine-tuning.md) | The file printed after `Best checkpoint path` contains the model selected on validation data. |
 | Resume training | Set the top-level `checkpoint_path` to the saved checkpoint from which you want to resume, then run the same training command. |
+
+To evaluate new structures with the selected checkpoint, see [batch prediction from Python](../backends-and-devices.md#batch-prediction-from-python).

@@ -31,3 +31,26 @@ To use PyTorch on the same GPU, change only `backend` to `torch`. For CPU traini
 ## Choose a backend for inference
 
 Choose the backend when you [export a model](frozen-inference.md). For a checkpoint model, you can select the backend when you [load it in ASE](simulation/ase.md).
+
+### Batch prediction from Python
+
+Use the same device and backend arguments in both prediction scripts. From the CarNet source directory, import `predict` from `scripts.ip` for nonmagnetic structures or from `scripts.ip_magnetic` for magnetic structures.
+
+| Model file | When you omit `backend` | What you can pass explicitly |
+|---|---|---|
+| Training checkpoint (`.ckpt`) | Reuse the checkpoint's saved execution settings. | `"torch"`, `"triton"`, `"tilelang"`, or the path to a custom execution profile ending in `.yaml` or `.yml`. |
+| Exported potential (`.pt`) | Use the backend and profile selected at export. | The recorded backend name, to check that the file uses the backend you expect. |
+
+`map_location` defaults to `"cpu"`. To evaluate a checkpoint on CPU, select `backend="torch"` explicitly if it was trained with a CUDA backend. For Triton or TileLang, set `map_location="cuda"` or a device index such as `"cuda:1"`.
+
+```python
+from pathlib import Path
+from scripts.ip import predict
+
+structures = Path("structures.json")
+cpu = predict.main(structures, Path("best.ckpt"), map_location="cpu", backend="torch")
+gpu = predict.main(structures, Path("best.ckpt"), map_location="cuda", backend="triton")
+
+# For a potential exported with Triton, select the device and use the embedded profile.
+exported = predict.main(structures, Path("best_backend-triton_freeze-yes.pt"), map_location="cuda")
+```

@@ -10,17 +10,19 @@ from ase import Atoms
 from lightning import Callback
 from scripts.ip import finetune as finetune_ip
 from scripts.ip import train as train_ip
+from scripts.ip.predict import main as predict_ip
 from scripts.ip_magnetic import finetune as finetune_magnetic
 from scripts.ip_magnetic import train as train_magnetic
+from scripts.ip_magnetic.predict import main as predict_magnetic
 
 from carnet.ext.ase.calculator import CarnetCalculator
+from carnet.inference.export import export_potential
 from carnet.model.ip import (
     Potential,
     PotentialCollinear,
     PotentialMagnetic,
 )
 from carnet.training.config import read_config
-from carnet.training.predict import predict
 from carnet.training.run import resolve_training_settings
 from carnet.training.utils import load_potential_checkpoint
 
@@ -45,7 +47,10 @@ class CheckStep(Callback):
             x.detach().clone() if x is not None else None
             for x in module(self.batch.clone())
         ]
-        self.ema_energy = module.forward_ema(self.batch.clone())[0].detach().clone()
+        self.ema_outputs = [
+            x.detach().cpu() if x is not None else None
+            for x in module.forward_ema(self.batch.clone())
+        ]
         module.train()
 
 
@@ -268,20 +273,46 @@ def test_train_reload_predict(tmp_path, monkeypatch, mode, backend):
             source.write_text(
                 json.dumps([{k: v for k, v in row.items() if k != "initial_moments"}])
             )
-        predicted, reference, counts = predict(
-            source, checkpoint, map_location=device, return_references=True
+        predict = predict_magnetic if magnetic_mode else predict_ip
+        predicted = predict(source, checkpoint, map_location=device)
+        artifact = export_potential(
+            checkpoint, backend=backend, freeze=False, weights="ema"
         )
+        dataset_options = {"column_names": config["data"]["column_names"]}
+        if mode == "collinear":
+            dataset_options["magmom_format"] = "s"
+        exported = predict(
+            source,
+            artifact,
+            map_location=device,
+            **dataset_options,
+        )
+        torch.testing.assert_close(exported, predicted, **reload_tol)
+        assert predicted["num_atoms"].tolist() == [len(row["atomic_number"])]
         unlabeled = tmp_path / "unlabeled.json"
         unlabeled.write_text(
-            json.dumps([{k: v for k, v in row.items() if k != "dft_energy"}])
+            json.dumps(
+                [
+                    {
+                        k: v
+                        for k, v in row.items()
+                        if k
+                        not in ("dft_energy", "forces", "stress", "magnetic_forces")
+                    }
+                ]
+            )
         )
         torch.testing.assert_close(
             predict(unlabeled, checkpoint, map_location=device), predicted, **reload_tol
         )
-        assert reference.tolist() == [row["dft_energy"]]
-        assert counts.tolist() == [len(row["atomic_number"])]
         assert torch.get_default_dtype() == torch.float32
-        torch.testing.assert_close(predicted, step.ema_energy, **reload_tol)
+        for name, expected in zip(
+            ("energy", "forces", "stress", "magnetic_forces"),
+            step.ema_outputs,
+            strict=True,
+        ):
+            if expected is not None:
+                torch.testing.assert_close(predicted[name], expected, **reload_tol)
         if magnetic_mode:
             with pytest.raises(ValueError, match="nonmagnetic checkpoint"):
                 CarnetCalculator(checkpoint, device=device)

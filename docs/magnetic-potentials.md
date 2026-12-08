@@ -39,17 +39,21 @@ Save the edited template as `train.yaml` in a run directory directly inside the 
 python ../scripts/ip_magnetic/train.py train.yaml
 ```
 
-## 3. Calculate energies for new magnetic configurations
+## 3. Predict energies, forces, and stress for new magnetic configurations
 
-Supply the new geometries and moments in the same format used for training. From the run directory, use the checkpoint path printed at the end of training to calculate one total energy per structure:
+Supply the new geometries and moments in the same format used for training. From the CarNet source directory, use the paths to your dataset and checkpoint to calculate energies, forces, stress, and magnetic forces:
 
 ```python
 from pathlib import Path
-from carnet.training.predict import predict
+from scripts.ip_magnetic import predict
 
 checkpoint = Path(input("Best checkpoint path: ").strip())
-energies = predict(Path("new_structures.json"), checkpoint, backend="torch")
-print(energies)
+predictions = predict.main(Path("new_structures.json"), checkpoint, backend="torch")
+print(predictions["energy"], predictions["magnetic_forces"])
 ```
+
+The example runs on CPU with PyTorch. For GPU prediction or a custom checkpoint profile, see [prediction backend options and examples](backends-and-devices.md#batch-prediction-from-python).
+
+You can also pass an exported `.pt` potential to `predict.main()`. A checkpoint uses EMA weights. An exported potential uses the weights and backend selected at export. Pass any custom dataset column mapping as `column_names` to `predict.main()`. For a collinear export, also pass `magmom_format` for the input dataset.
 
 For example, to compare two spin arrangements at fixed geometry, write two records with the same coordinates and different moments. Their predicted energy difference gives the model’s preference between the arrangements. Use this prediction workflow for magnetic checkpoints. The ASE calculator and LAMMPS interface currently support nonmagnetic potentials.
