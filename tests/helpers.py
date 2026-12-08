@@ -103,3 +103,38 @@ def rotate(T: torch.Tensor, R: torch.Tensor, n: int) -> torch.Tensor:
         T = torch.movedim(torch.tensordot(T, R, dims=([axis], [1])), -1, axis)
 
     return T
+
+
+def potential_config(L=2, mode="no_parity", **kwargs):
+    """Small potential configuration for full and compact model comparisons."""
+    base = dict(
+        F=4,
+        feature_max_L=L,
+        polyadics_max_L=L,
+        atomic_numbers=[1, 6, 8],
+        num_layers=2,
+        num_average_neigh=5.0,
+        max_degree=3,
+        tp_path_mode="full",
+        mode=mode,
+        use_linear_channel_input=True,
+        use_linear_channel_hyper=True,
+    )
+    base.update(kwargs)
+    return base
+
+
+def matched_potentials(r_cut=4.0, **kwargs):
+    """Construct full and compact potentials with identical weights."""
+    from carnet.legacy.ip import InteratomicPotential
+    from carnet.model.ip import build_potential
+
+    full_config = kwargs.copy()
+    mode = full_config.pop("mode")
+    a = InteratomicPotential(
+        r_cut=r_cut, z2_sym_mode="none" if mode == "no_parity" else mode, **full_config
+    )
+    b = build_potential(r_cut=r_cut, **kwargs)
+    scramble(a)
+    b.load_state_dict(a.state_dict(), strict=True)
+    return a, b

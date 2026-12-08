@@ -1,9 +1,17 @@
+from pathlib import Path
+
 import pytest
 import torch
 from lightning.fabric.utilities.data import sized_len
+from scripts.ip import train as train_ip
 from torch_geometric.data import Data
 
-from carnet.training.run import build_dataloader, get_dataloaders
+from carnet.training.config import read_config
+from carnet.training.run import (
+    build_dataloader,
+    get_dataloaders,
+    resolve_training_settings,
+)
 
 
 def _dataset():
@@ -66,6 +74,8 @@ def test_build_dataloader_dynamic_mode_has_no_usable_length(batch_size_mode):
     # epoch runs to StopIteration and validation fires on the real last batch.
     loader = build_dataloader(_dataset(), batch_size=4, batch_size_mode=batch_size_mode)
 
+    with pytest.raises(NotImplementedError):
+        len(loader.batch_sampler)
     assert sized_len(loader) is None
 
 
@@ -128,3 +138,38 @@ def test_get_dataloaders_replay_mode_uses_separate_files_and_exact_quotas(
     assert all(batch.num_edges <= 3 for batch in batches)
     assert save_options["primary"] is False
     assert save_options["replay"] is False
+
+
+def test_training_device_precedence(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    config = read_config(Path(train_ip.__file__).with_name("configs") / "train.yaml")
+    config["data"]["atomic_number"] = [14]
+    config["trainer"].update(accelerator="gpu", devices=[1])
+    settings = resolve_training_settings(config)
+    assert settings["model"]["backend"] == "torch"
+    assert settings["trainer"]["accelerator"] == "gpu"
+    assert settings["trainer"]["devices"] == [1]
+
+    settings["model"].update(atomic_numbers=[14], r_cut=config["data"]["r_cut"])
+    resumed = resolve_training_settings(
+        config | {"trainer": {}, "backend": None}, checkpoint_settings=settings
+    )
+    assert resumed["trainer"] == {}
+
+    config["backend"] = "triton"
+    config["trainer"]["accelerator"] = "cpu"
+    with pytest.raises(ValueError, match="requires CUDA"):
+        resolve_training_settings(config)
+
+
+@pytest.mark.parametrize("backend", ["triton", "tilelang"])
+def test_manual_backend_requires_cuda(tmp_path, monkeypatch, backend):
+    monkeypatch.chdir(tmp_path)
+    config = read_config(Path(train_ip.__file__).with_name("configs") / "train.yaml")
+    del config["backend"]
+    config["model"]["backend"] = backend
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    for accelerator in ("cpu", "auto", "gpu"):
+        config["trainer"]["accelerator"] = accelerator
+        with pytest.raises(ValueError, match="requires CUDA"):
+            resolve_training_settings(config)

@@ -5,15 +5,14 @@ import torch
 from natto.ops import width
 
 import carnet.module.product as compact
+from carnet.legacy import product as full
+from carnet.legacy.core.unit_vector import Polyadics
 from carnet.legacy.layout import to_compact
 from carnet.module.harmonics import Harmonics
 from tests.helpers import random_ict, scramble
 
-pytestmark = pytest.mark.usefixtures("float64_default")
+pytestmark = pytest.mark.usefixtures("float64_default", "legacy_couplings")
 
-
-full = pytest.importorskip("carnet.legacy.product")
-Polyadics = pytest.importorskip("carnet.legacy.core.unit_vector").Polyadics
 
 E, F = 5, 3
 

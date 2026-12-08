@@ -6,16 +6,18 @@ from torch_geometric.data import Data
 
 from carnet.model.ip import Potential
 from carnet.training.pl_ip import PotentialLightningModule
-from tests.helpers import cluster
-from tests.model.test_ip import config, models
+from tests.helpers import cluster, matched_potentials, potential_config
 
 pytestmark = pytest.mark.usefixtures("float64_default")
 
 
 @pytest.mark.parametrize("mode", ["no_parity", "parity"])
 @pytest.mark.parametrize("use_zbl", [False, True])
+@pytest.mark.usefixtures("legacy_couplings")
 def test_mixed_heads(mode, use_zbl):
-    full, compact = models(**config(1, mode, num_prediction_heads=2, use_zbl=use_zbl))
+    full, compact = matched_potentials(
+        **potential_config(1, mode, num_prediction_heads=2, use_zbl=use_zbl)
+    )
     p0, i0 = cluster(3, seed=4)
     p1, i1 = cluster(2, seed=8)
     pos = torch.cat([p0, p1])
@@ -86,8 +88,8 @@ def test_mixed_heads(mode, use_zbl):
 
 
 def test_explicit_single_head_preserves_default_state():
-    model = Potential(r_cut=4.0, **config(1))
-    explicit = Potential(r_cut=4.0, **config(1, num_prediction_heads=1))
+    model = Potential(r_cut=4.0, **potential_config(1))
+    explicit = Potential(r_cut=4.0, **potential_config(1, num_prediction_heads=1))
     explicit.load_state_dict(model.state_dict(), strict=True)
     pos, idx = cluster(3)
     args = (pos[idx[1]] - pos[idx[0]], idx, torch.tensor([0, 1, 2]), torch.tensor([3]))

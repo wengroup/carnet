@@ -9,13 +9,6 @@ from carnet.legacy.product1 import TensorProduct as TensorProduct1
 from carnet.legacy.product2 import TensorProduct as TensorProduct2
 
 
-def _make_feature(NT0, NT1, NT2, NT3, B, F):
-    """Return a (B, F, T) feature tensor built from natural tensors."""
-    return torch.cat(
-        [NT0.view(-1), NT1.view(-1), NT2.view(-1), NT3.view(-1)], dim=-1
-    ).repeat(B, F, 1)
-
-
 def test_TensorProduct(NT0, NT1, NT2, NT3):
     """Test standard TensorProduct."""
     B, F, L = 3, 2, 3

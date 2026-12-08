@@ -10,8 +10,7 @@ from carnet.legacy.atomic_moment import (
 from carnet.legacy.core.unit_vector import Polyadics
 from carnet.module.radial import ChebyshevBasis, RadialBasis
 from carnet.utils import smooth_norm, smooth_normalize
-
-from ..conftest import create_feature_tensors
+from tests.legacy.helpers import create_feature_tensors
 
 
 def test_AtomicMoment(config_info):

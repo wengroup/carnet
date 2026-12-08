@@ -7,21 +7,32 @@ from carnet.legacy.ip import InteratomicPotentialCollinear, InteratomicPotential
 from carnet.model.ip import PotentialCollinear, PotentialMagnetic
 from carnet.module.reciprocal import ReciprocalEdges
 from tests.helpers import periodic, scramble
-
-from .test_magnetic import squared_radial_input
+from tests.legacy.helpers import squared_radial_input
 
 pytestmark = pytest.mark.usefixtures("float64_default")
 
 
+# Only vector moments have a tiled first layer.
+BACKENDS = ("dense", "so2", "triton", "tilelang")
+VECTOR_BACKENDS = (*BACKENDS, "triton_tiled", "tilelang_tiled")
+
+
 @pytest.mark.parametrize(
-    "backend", ["dense", "so2", "triton", "tilelang", "triton_tiled", "tilelang_tiled"]
+    ("case", "backend"),
+    [
+        (case, backend)
+        for case, backends in (
+            ("collinear", BACKENDS),
+            ("vector_constant", VECTOR_BACKENDS),
+            ("vector_squared", VECTOR_BACKENDS),
+        )
+        for backend in backends
+    ],
 )
-@pytest.mark.parametrize("case", ["collinear", "vector_constant", "vector_squared"])
+@pytest.mark.usefixtures("legacy_couplings")
 def test_magnetic_energy_and_force_loss(backend, case):
     tiled = backend.endswith("_tiled")
     backend = backend.removesuffix("_tiled")
-    if tiled and case == "collinear":
-        pytest.skip("tiled first layer applies to vector moments")
     gpu = backend in ("triton", "tilelang")
     if gpu:
         if not torch.cuda.is_available():
@@ -141,6 +152,7 @@ def test_magnetic_energy_and_force_loss(backend, case):
 
 
 @pytest.mark.parametrize("compact", [False, True], ids=["full", "compact"])
+@pytest.mark.usefixtures("legacy_couplings")
 def test_zero_moment_one_body_curvature(compact):
     config = dict(
         F=2,

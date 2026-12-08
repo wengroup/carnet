@@ -11,6 +11,7 @@ from tests.helpers import scramble
 
 @pytest.mark.parametrize("model_cls", [FullIP, CompactIP])
 @pytest.mark.parametrize("mode", ["none", "parity"])
+@pytest.mark.usefixtures("legacy_couplings")
 def test_spatial_cutoff(model_cls, mode):
     previous = torch.get_default_dtype()
     torch.set_default_dtype(torch.float64)

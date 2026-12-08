@@ -7,8 +7,7 @@ import torch
 
 from carnet.model.ip import build_potential
 from carnet.module.reciprocal import ReciprocalEdges
-from tests.helpers import energy_forces_stress, periodic
-from tests.model.test_ip import config
+from tests.helpers import energy_forces_stress, periodic, potential_config
 
 pytestmark = pytest.mark.usefixtures("float64_default")
 
@@ -41,7 +40,7 @@ def test_reciprocal_periodic_energy_and_derivatives(backend, symmetry):
         shifts.to(device, dtype),
     )
     types = torch.tensor([0, 1, 2, 0, 1], device=device)
-    kwargs = config(
+    kwargs = potential_config(
         mode=symmetry,
         backend=backend,
         edge_strategy="fused",
@@ -117,7 +116,7 @@ def test_batched_reciprocal_training(tmp_path, monkeypatch, processed_file):
 
     monkeypatch.setattr(ReciprocalEdges, "graph_indices", unexpected)
     processed = processed_file("structures")
-    model_config = config(L=1, atomic_numbers=[14], r_cut=3.0)
+    model_config = potential_config(L=1, atomic_numbers=[14], r_cut=3.0)
     loader_args = dict(
         atomic_number=[14],
         r_cut=3.0,

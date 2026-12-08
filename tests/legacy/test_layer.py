@@ -5,8 +5,7 @@ from carnet.legacy.core.unit_vector import Polyadics
 from carnet.legacy.layer import Layer, LayerMagnetic
 from carnet.module.radial import RadialBasis
 from carnet.utils import smooth_norm, smooth_normalize
-
-from ..conftest import create_feature_tensors
+from tests.legacy.helpers import create_feature_tensors
 
 
 def test_Layer(config_info):

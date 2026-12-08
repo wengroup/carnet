@@ -14,16 +14,6 @@ from carnet.model.readout import (
 # ---------------------------------------------------------------------------
 
 
-def test_OneBodyMagneticEnergy_output_shape():
-    """Forward returns per-atom scalar, shape (n_atoms,)."""
-    W = torch.zeros(10, 3)  # degree=2, max_Z=9
-    module = OneBodyMagneticEnergy(degree=2, m_cut=torch.tensor(4.0), W=W)
-    magmom_squared = torch.tensor([0.5, 1.0, 2.0, 3.0])
-    atomic_number = torch.tensor([0, 0, 1, 1])
-    out = module(magmom_squared, atomic_number)
-    assert out.shape == (4,)
-
-
 def test_OneBodyMagneticEnergy_wrong_W_shape_raises():
     """W with wrong shape[1] must raise ValueError."""
     with pytest.raises(ValueError, match="degree\\+1"):
@@ -50,20 +40,16 @@ def test_OneBodyMagneticEnergy_degree0_constant_shift():
         assert torch.allclose(out, expected, atol=1e-6), f"Failed at mags={mags}"
 
 
-def test_OneBodyMagneticEnergy_degree2_magnitude_sensitive():
-    """degree=2: output changes when magmom magnitude changes (m-dependent terms)."""
-    W = torch.zeros(10, 3)
-    W[1, 1] = 1.0  # non-zero T1 coefficient for species 1
-    module = OneBodyMagneticEnergy(degree=2, m_cut=torch.tensor(4.0), W=W)
-
-    atomic_number = torch.tensor([1, 1])
-    mags_low = torch.tensor([0.0, 0.0])
-    mags_high = torch.tensor([2.0, 2.0])
-
-    out_low = module(mags_low, atomic_number)
-    out_high = module(mags_high, atomic_number)
-    # T1 = x = (m / m_cut)^2, so different magnitudes → different outputs
-    assert not torch.allclose(out_low, out_high)
+def test_one_body_degree_two_energy():
+    weights = torch.tensor([[0.0, 0.0, 0.0], [0.5, 1.0, 2.0]])
+    module = OneBodyMagneticEnergy(degree=2, m_cut=torch.tensor(4.0), W=weights)
+    squared_moments = torch.tensor([0.0, 0.0, 8.0, 16.0])
+    species = torch.tensor([0, 1, 1, 1])
+    # For species 1, E = 0.5 + x + 2(2x² - 1), with x = |m|² / 16.
+    expected = torch.tensor([0.0, -1.5, 0.0, 3.5])
+    actual = module(squared_moments, species)
+    assert actual.shape == expected.shape
+    torch.testing.assert_close(actual, expected)
 
 
 def test_OneBodyMagneticEnergy_per_species_m_cut():
@@ -84,41 +70,6 @@ def test_OneBodyMagneticEnergy_per_species_m_cut():
 # ---------------------------------------------------------------------------
 # StructureScalar — magnetic mode
 # ---------------------------------------------------------------------------
-
-
-def test_StructureScalar_magnetic_shift_registers_one_body():
-    """When mode='magnetic' and shift is 2D, one_body_magnetic is created with W."""
-    W = torch.zeros(10, 3)  # degree=2 → shape[1]=3
-    module = StructureScalarMagnetic(
-        num_layers=1,
-        in_features=4,
-        hidden_features=1,
-        num_atom_types=2,
-        element_bias=False,
-        atomic_shift=W,
-        m_cut=torch.tensor(4.0),
-        m_one_body_degree=2,
-    )
-    assert module.one_body_magnetic is not None
-    assert module.one_body_magnetic.W is not None
-    assert module.atomic_shift is None  # W stored inside one_body_magnetic
-
-
-def test_StructureScalar_magnetic_shift_none():
-    """When mode='magnetic' and shift is None, one_body_magnetic is not created
-    (no shift is applied) and atomic_shift buffer is also None."""
-    module = StructureScalarMagnetic(
-        num_layers=1,
-        in_features=4,
-        hidden_features=1,
-        num_atom_types=2,
-        element_bias=False,
-        atomic_shift=None,
-        m_cut=torch.tensor(4.0),
-        m_one_body_degree=0,
-    )
-    assert module.one_body_magnetic is None
-    assert module.atomic_shift is None
 
 
 def test_StructureScalar_magnetic_shift_wrong_degree_raises():
@@ -169,7 +120,10 @@ def test_StructureScalar_magnetic_forward_shape(batched_config_info):
     assert v_atom.shape == (total_num_atoms,)
 
 
-def test_StructureScalar_magnetic_shift_applied_correctly(batched_config_info):
+@pytest.mark.parametrize("use_shift", [False, True])
+def test_StructureScalar_magnetic_shift_applied_correctly(
+    batched_config_info, use_shift
+):
     """With zero MLP weights and no element_bias, the output equals the magnetic shift sum."""
     _, atom_type, _, _, num_atoms, num_atom_types = batched_config_info
     total_num_atoms = int(num_atoms.sum())
@@ -188,7 +142,7 @@ def test_StructureScalar_magnetic_shift_applied_correctly(batched_config_info):
         hidden_features=1,
         num_atom_types=num_atom_types,
         element_bias=False,
-        atomic_shift=W,
+        atomic_shift=W if use_shift else None,
         m_cut=torch.tensor(4.0),
     )
     # Zero out the MLP so it contributes nothing
@@ -206,6 +160,8 @@ def test_StructureScalar_magnetic_shift_applied_correctly(batched_config_info):
     )
 
     expected = torch.where(atomic_number == 1, torch.tensor(e_H), torch.tensor(e_O))
+    if not use_shift:
+        expected = torch.zeros_like(expected)
     assert torch.allclose(v_atom, expected, atol=1e-6)
 
 

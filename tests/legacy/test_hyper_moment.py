@@ -2,8 +2,7 @@ import torch
 from natt.utils import is_symmetric, is_traceless
 
 from carnet.legacy.hyper_moment import HyperMoment
-
-from ..conftest import create_feature_tensors
+from tests.legacy.helpers import create_feature_tensors
 
 
 def test_HyperMoment(config_info):

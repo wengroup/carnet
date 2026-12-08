@@ -1,3 +1,4 @@
+import pytest
 import torch
 from natt.utils import is_symmetric, is_traceless
 
@@ -174,7 +175,8 @@ class TestBackbone:
         assert len(out) == num_layers
         assert out[0].shape == (total_num_atoms, 2, F, T_out)
 
-    def test_parity_equivariance(self, batched_config_info):
+    @pytest.mark.parametrize("weight_mode", ["species_none", "species_full"])
+    def test_parity_equivariance(self, batched_config_info, weight_mode):
         """Backbone with z2_sym_mode='parity' is equivariant under spatial inversion.
 
         Under r → -r:
@@ -207,6 +209,7 @@ class TestBackbone:
             num_layers=num_layers,
             num_average_neigh=1.0,
             z2_sym_mode="parity",
+            hyper_moment_weight_mode=weight_mode,
         )
         module.eval()
 
@@ -221,47 +224,6 @@ class TestBackbone:
             "Even sector changed under spatial inversion"
         )
         # Odd sector (sector 1) must negate under inversion.
-        assert torch.allclose(out[:, 1], -out_inv[:, 1], atol=1e-5), (
-            "Odd sector did not negate under spatial inversion"
-        )
-
-    def test_species_full_hyper_parity_equivariance(self, batched_config_info):
-        """species_full hyper weights stay parity-equivariant for Nz=2.
-
-        Threads ``hyper_moment_weight_mode="species_full"`` through the whole
-        backbone and checks the Z2 sector algebra of the per-species hyper-path
-        tensor product still holds: even sector invariant, odd sector negates
-        under spatial inversion.
-        """
-        (
-            coords,
-            atom_type,
-            edge_vector,
-            edge_idx,
-            num_atoms,
-            num_atom_types,
-        ) = batched_config_info
-
-        module = Backbone(
-            F=4,
-            feature_max_L=2,
-            polyadics_max_L=2,
-            num_atom_types=num_atom_types,
-            r_cut=torch.tensor(5.0),
-            num_layers=2,
-            num_average_neigh=1.0,
-            z2_sym_mode="parity",
-            hyper_moment_weight_mode="species_full",
-        )
-        module.eval()
-
-        with torch.no_grad():
-            out = module(edge_vector, edge_idx, atom_type, num_atoms)[0]
-            out_inv = module(-edge_vector, edge_idx, atom_type, num_atoms)[0]
-
-        assert torch.allclose(out[:, 0], out_inv[:, 0], atol=1e-5), (
-            "Even sector changed under spatial inversion"
-        )
         assert torch.allclose(out[:, 1], -out_inv[:, 1], atol=1e-5), (
             "Odd sector did not negate under spatial inversion"
         )
@@ -373,7 +335,8 @@ class TestBackboneMagnetic:
         ]
         assert not nan_params, f"NaN in parameter gradients: {nan_params}"
 
-    def test_time_reversal_equivariance(self, batched_config_info):
+    @pytest.mark.parametrize("weight_mode", ["species_none", "species_full"])
+    def test_time_reversal_equivariance(self, batched_config_info, weight_mode):
         """BackboneMagnetic is equivariant under time reversal.
 
         Under time-reversal (m → -m, positions unchanged):
@@ -408,6 +371,7 @@ class TestBackboneMagnetic:
             num_layers=num_layers,
             num_average_neigh=1.0,
             m_cut=m_cut,
+            hyper_moment_weight_mode=weight_mode,
         )
         module.eval()
 
@@ -424,51 +388,6 @@ class TestBackboneMagnetic:
             "Time-even sector changed under time reversal"
         )
         # Time-odd sector (sector 1) must negate under TR.
-        assert torch.allclose(out[:, 1], -out_tr[:, 1], atol=1e-5), (
-            "Time-odd sector did not negate under time reversal"
-        )
-
-    def test_species_full_hyper_time_reversal_equivariance(self, batched_config_info):
-        """species_full hyper weights stay time-reversal equivariant (Nz=2).
-
-        Threads ``hyper_moment_weight_mode="species_full"`` through the magnetic
-        backbone and checks the per-species hyper-path tensor product preserves
-        the time-reversal sector algebra: time-even sector invariant, time-odd
-        sector negates under m -> -m.
-        """
-        (
-            coords,
-            atom_type,
-            edge_vector,
-            edge_idx,
-            num_atoms,
-            num_atom_types,
-        ) = batched_config_info
-        total_num_atoms = num_atoms.sum()
-
-        module = BackboneMagnetic(
-            F=4,
-            feature_max_L=2,
-            polyadics_max_L=2,
-            num_atom_types=num_atom_types,
-            r_cut=torch.tensor(5.0),
-            num_layers=2,
-            num_average_neigh=1.0,
-            m_cut=torch.tensor(3.0),
-            hyper_moment_weight_mode="species_full",
-        )
-        module.eval()
-
-        torch.manual_seed(42)
-        magmom = torch.randn(total_num_atoms, 3) * 0.5
-
-        with torch.no_grad():
-            out = module(edge_vector, edge_idx, atom_type, num_atoms, magmom)[0]
-            out_tr = module(edge_vector, edge_idx, atom_type, num_atoms, -magmom)[0]
-
-        assert torch.allclose(out[:, 0], out_tr[:, 0], atol=1e-5), (
-            "Time-even sector changed under time reversal"
-        )
         assert torch.allclose(out[:, 1], -out_tr[:, 1], atol=1e-5), (
             "Time-odd sector did not negate under time reversal"
         )

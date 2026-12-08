@@ -3,14 +3,13 @@
 import pytest
 import torch
 
+from carnet.legacy import backbone as full
 from carnet.legacy.layout import to_compact
 from carnet.model.backbone import BackboneCollinear, BackboneMagnetic
 from tests.helpers import cluster, periodic, rotation, scramble
+from tests.legacy.helpers import squared_radial_input
 
-pytestmark = pytest.mark.usefixtures("float64_default")
-
-
-full = pytest.importorskip("carnet.legacy.backbone")
+pytestmark = pytest.mark.usefixtures("float64_default", "legacy_couplings")
 
 
 def config(L=2, **kwargs):
@@ -36,13 +35,6 @@ SCALES = {
     "by_dataset": torch.tensor(1.5),
     "by_species": torch.tensor([1.0, 1.5, 2.0, 1.2]),
 }
-
-
-def squared_radial_input(model):
-    """Give a full-array magnetic model the |m|^2 radial input of the compact model."""
-    basis = model.magmom_radial_module
-    forward = basis.forward
-    basis.forward = lambda r, idx=None: forward(r**2, idx)
 
 
 def magnetic(mode, strategies=None, **kwargs):

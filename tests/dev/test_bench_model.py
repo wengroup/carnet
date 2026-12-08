@@ -68,10 +68,8 @@ def test_source_state_outside_git(tmp_path):
     assert state["dirty"] is None
 
 
-@pytest.mark.parametrize("system", ["si:8"])
-def test_record(tmp_path, system):
-    pytest.importorskip("ase")
-    pytest.importorskip("matscipy")
+def test_record(tmp_path):
+    system = "si:8"
     out = tmp_path / "records.jsonl"
     status = bench.main(
         f"--system {system} --F 4 --L 1 --layers 1 --steps energy --warmup 0 --repeats 1 "
@@ -101,8 +99,6 @@ TINY = "--system si:8 --F 4 --L 1 --layers 1 --warmup 0 --repeats 1 --device cpu
 
 def test_failed_step_exits_nonzero(tmp_path):
     # the real process status, with the record of the failure still written
-    pytest.importorskip("ase")
-    pytest.importorskip("matscipy")
     out = tmp_path / "records.jsonl"
     done = subprocess.run(
         [sys.executable, str(SCRIPT), *TINY.split()]
@@ -120,8 +116,6 @@ def test_failed_step_exits_nonzero(tmp_path):
 def test_failed_setup_is_recorded(tmp_path, monkeypatch):
     # out of memory in the strategy check, which builds a second model: every step
     # is still recorded, with the failure
-    pytest.importorskip("ase")
-    pytest.importorskip("matscipy")
 
     def out_of_memory(*args):
         raise torch.OutOfMemoryError("injected")
@@ -140,8 +134,6 @@ def test_failed_setup_is_recorded(tmp_path, monkeypatch):
 def test_reference_oom_still_times_the_candidate(tmp_path, monkeypatch):
     # capacity: only the dense reference does not fit; the candidate is timed and
     # its records say that agreement was not checked
-    pytest.importorskip("ase")
-    pytest.importorskip("matscipy")
 
     def reference_out_of_memory(*args):
         raise bench.ReferenceOutOfMemory("injected")
@@ -157,8 +149,6 @@ def test_reference_oom_still_times_the_candidate(tmp_path, monkeypatch):
 
 
 def test_unsupported_step_is_recorded_and_passes(tmp_path, monkeypatch):
-    pytest.importorskip("ase")
-    pytest.importorskip("matscipy")
 
     def no_double_backward():
         raise RuntimeError("torch.compile does not support double backward")
@@ -185,8 +175,6 @@ def test_unsupported_step_is_recorded_and_passes(tmp_path, monkeypatch):
     ],
 )
 def test_check_status(tmp_path, monkeypatch, tolerance, strategies, expected):
-    pytest.importorskip("ase")
-    pytest.importorskip("matscipy")
     if tolerance is not None:
         monkeypatch.setattr(
             bench, "TOLERANCES", {"float64": tolerance, "float32": tolerance}
@@ -249,8 +237,6 @@ def test_md_step_rebuilds_neighbors(monkeypatch):
 
 
 def test_profile_only_excludes_timing(tmp_path, monkeypatch):
-    pytest.importorskip("ase")
-    pytest.importorskip("matscipy")
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
 
     def unexpected_timing(*args, **kwargs):
@@ -329,8 +315,6 @@ def test_sweep_profiles_after_all_timing_trials(tmp_path, monkeypatch, steps):
 
 
 def test_profile_failure_exits_nonzero(tmp_path, monkeypatch):
-    pytest.importorskip("ase")
-    pytest.importorskip("matscipy")
     monkeypatch.syspath_prepend(str(SCRIPT.parent))
     from profiling import stages as profiling
 

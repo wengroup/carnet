@@ -1,6 +1,9 @@
+from pathlib import Path
+
 import pytest
 import torch
 
+import carnet
 from carnet.data.dataset import (
     DatasetIP,
     DatasetIPMagnetic,
@@ -10,7 +13,16 @@ from carnet.data.dataset import (
 from carnet.data.species import SpeciesMap
 
 
-def test_get_atomic_number(dataset):
+def test_sic_dataset_statistics():
+    filename = Path(carnet.__file__).parents[2] / "examples" / "dataset" / "SiC.json"
+
+    dataset = DatasetIP(
+        filename=filename,
+        target_names=("energy", "forces"),
+        species_map=SpeciesMap([14, 6]),
+        log=False,
+    )
+
     assert dataset.get_atomic_number() == [6, 14]
 
     assert torch.allclose(dataset.get_mean_atomic_energy(), torch.tensor(-4.2591))
