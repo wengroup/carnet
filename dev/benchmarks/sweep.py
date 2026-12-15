@@ -32,7 +32,7 @@ def main(argv=None):
         "--implementations",
         nargs="+",
         choices=["full", "dense", "triton", "tilelang"],
-        default=["full", "dense", "triton", "tilelang"],
+        default=["full", "dense", "triton"],
     )
     parser.add_argument("--task-index", type=int)
     parser.add_argument("--out", type=Path, default=Path("results"))

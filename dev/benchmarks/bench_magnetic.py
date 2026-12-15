@@ -34,6 +34,11 @@ def main():
     parser.add_argument(
         "--frozen", action="store_true", help="Time exported compact force inference"
     )
+    parser.add_argument(
+        "--include-tilelang",
+        action="store_true",
+        help="Add TileLang to the default magnetic comparison",
+    )
     parser.add_argument("--model", choices=("full", "compact"))
     parser.add_argument(
         "--backend", choices=("torch", "triton", "tilelang"), default="torch"
@@ -50,7 +55,9 @@ def main():
     parser.add_argument("--moment-tp-strategy", choices=("sparse", "dense"))
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
-    if args.model is None and len(sys.argv) > 2:
+    if args.model and args.include_tilelang:
+        parser.error("use --backend tilelang for a single model")
+    if args.model is None and len(sys.argv) > 2 + int(args.include_tilelang):
         parser.error(
             "select --model full or compact for configurable single-model runs"
         )
@@ -172,7 +179,10 @@ def main():
         )
 
     expected = {}
-    for backend in ("full", "triton", "tilelang"):
+    backends = ["full", "triton"]
+    if args.include_tilelang:
+        backends.append("tilelang")
+    for backend in backends:
         model = model_for(backend)
         outputs = step(model, True)
         outputs.update({f"grad/{n}": p.grad for n, p in model.named_parameters()})
@@ -208,7 +218,7 @@ def main():
         gc.collect()
         torch.cuda.empty_cache()
 
-    for backend in ("full", "triton", "tilelang"):
+    for backend in backends:
         for workload in ("inference", "training"):
             train = workload == "training"
             model = model_for(backend).train(train).requires_grad_(train)

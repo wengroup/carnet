@@ -12,6 +12,11 @@ environment’s Python interpreter.
 | `sweep.py` | Compare implementations across a model matrix. Use `--list` to preview it. |
 | `capacity.py` | Double the atom count to CUDA OOM and refine the capacity bracket for one workload. |
 
+TileLang is opt-in. Include it only when explicitly requested. Use
+`--implementations full dense triton tilelang` for the sweep,
+`--include-tilelang` for the magnetic comparison, or `--backend tilelang`
+for a single compact model.
+
 ## Capacity and timing
 
 Use the CarNet environment's interpreter from the repository root. These examples
