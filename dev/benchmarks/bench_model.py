@@ -7,8 +7,8 @@ Workloads
     ``model``: production MatPES settings (F=128, L=2 or 3, 2 or 3 layers,
     max_degree 3, full polar paths, Chebyshev 8, r_cut 5 A, radial and output
     MLPs 128x128, ZBL on).
-    ``system``: diamond Si supercells of 8, 512, 1000, 1024, 4096 or 8000 atoms
-    (28 neighbors per atom at 5 A), or a batch of jittered small cells.
+    ``system``: perturbed bcc Fe or diamond Si supercells with 58 or 28
+    directed neighbors per atom, respectively, at 5 Angstrom.
 
 Steps
     ``energy``: forward under ``no_grad``.
@@ -69,6 +69,7 @@ import platform
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import nullcontext
 from pathlib import Path
@@ -80,6 +81,7 @@ import torch
 TOLERANCES = {"float64": 1e-12, "float32": 1e-4}
 
 SYSTEMS = {
+    "fe:1024": 8,
     "si:8": 1,
     "si:512": 4,
     "si:1000": 5,
@@ -87,6 +89,10 @@ SYSTEMS = {
     "si:4096": 8,
     "si:8000": 10,
 }
+FE_LATTICE_A = 2.87
+# Keep the outer Fe shell inside 5 A even at maximum relative displacement.
+# sqrt(3) * (2.87 + 2 * 0.0075) < 5.
+FE_JITTER = 0.0075
 SI_LATTICE_A = 5.43
 JITTER = 0.05
 
@@ -153,7 +159,10 @@ def resolved_config(kind: str, config: dict) -> dict:
 def build_system(
     name: str, r_cut: float = 5.0, seed: int = 0, *, strained: bool = False
 ) -> dict:
-    """A periodic system with its neighbor list, as tensors.
+    """Build a periodic system with its neighbor list.
+
+    Use fe:1024 or fe:AxBxC for bcc iron at 2.87 Angstrom with
+    independent uniform coordinate offsets in [-0.0075, 0.0075] Angstrom.
 
     ``si:N`` selects a registered size; ``si:AxBxC`` gives positive integer
     conventional-cell repeats for capacity studies. Diamond Si uses a = 5.43 A
@@ -165,14 +174,47 @@ def build_system(
     from matscipy.neighbours import neighbour_list
 
     repeats = _supercell_repeats(name)
-    atoms = bulk("Si", "diamond", a=SI_LATTICE_A, cubic=True).repeat(repeats)
-    rng = np.random.default_rng(seed)
-    atoms.positions += rng.normal(scale=JITTER, size=atoms.positions.shape)
+    iron = name.startswith("fe:")
+    if iron:
+        atoms = bulk("Fe", "bcc", a=FE_LATTICE_A, cubic=True).repeat(repeats)
+        # Stream zero is reserved for moment directions in the magnetic worker.
+        rng = np.random.default_rng([seed, 1])
+        atoms.positions += rng.uniform(
+            -FE_JITTER, FE_JITTER, size=atoms.positions.shape
+        )
+    else:
+        atoms = bulk("Si", "diamond", a=SI_LATTICE_A, cubic=True).repeat(repeats)
+        rng = np.random.default_rng(seed)
+        atoms.positions += rng.normal(scale=JITTER, size=atoms.positions.shape)
     if strained:
         deformation = np.array([[0.85, 0.06, 0], [0.06, 0.88, 0], [0, 0, 0.90]])
         atoms.set_cell(atoms.cell.array @ deformation, scale_atoms=True)
-    i, j, S = neighbour_list("ijS", atoms, r_cut)
     numbers = atoms.get_atomic_numbers()
+    count = (2 if iron else 8) * math.prod(repeats)
+    if (
+        len(atoms) != count
+        or not np.all(numbers == (26 if iron else 14))
+        or not np.all(atoms.pbc)
+        or np.linalg.det(atoms.cell.array) <= 0
+        or not np.isfinite(atoms.get_scaled_positions()).all()
+    ):
+        raise ValueError("Invalid benchmark supercell")
+    i, j, S, dist = neighbour_list("ijSd", atoms, r_cut)
+    if not strained:
+        a = FE_LATTICE_A if iron else SI_LATTICE_A
+        if not np.allclose(atoms.cell.array, np.diag(repeats) * a) or not np.isclose(
+            atoms.get_volume() / count, a**3 / (2 if iron else 8)
+        ):
+            raise ValueError("Unexpected benchmark cell")
+        if r_cut == 5.0 and (
+            not np.all(np.bincount(i, minlength=count) == (58 if iron else 28))
+            or (
+                dist.min() < np.sqrt(3) * (a / 2 - 2 * FE_JITTER)
+                if iron
+                else dist.min() < 1.7
+            )
+        ):
+            raise ValueError("Unexpected neighbor list for the 5 Angstrom workload")
     return dict(
         pos=torch.as_tensor(atoms.positions),
         cell=torch.as_tensor(np.asarray(atoms.cell)),
@@ -189,11 +231,11 @@ def _supercell_repeats(name):
         rep = SYSTEMS[name]
 
         return (rep, rep, rep) if isinstance(rep, int) else rep
-    if name.startswith("si:"):
+    if name.startswith(("si:", "fe:")):
         parts = name[3:].split("x")
         if len(parts) == 3 and all(p.isdecimal() and int(p) > 0 for p in parts):
             return tuple(map(int, parts))
-    raise ValueError("system must be a registered Si size or si:AxBxC")
+    raise ValueError("system must be a registered size, si:AxBxC or fe:AxBxC")
 
 
 def evaluate(model, system: dict, create_graph: bool, with_stress: bool = True):
@@ -487,8 +529,11 @@ def measurement(args) -> dict:
 def system_spec(args, r_cut: float) -> dict:
     return dict(
         name=args.system,
-        lattice_a=SI_LATTICE_A,
-        jitter=JITTER,
+        lattice_a=FE_LATTICE_A if args.system.startswith("fe:") else SI_LATTICE_A,
+        jitter=FE_JITTER if args.system.startswith("fe:") else JITTER,
+        jitter_distribution="uniform_half_width"
+        if args.system.startswith("fe:")
+        else "gaussian_std",
         r_cut=r_cut,
         seed=args.seed,
     )
@@ -505,7 +550,13 @@ def benchmark(args, emit) -> None:
     device = torch.device(args.device)
     dtype = getattr(torch, args.dtype)
     torch.manual_seed(args.seed)
-    if args.model == "compact":
+    if args.frozen or args.backend_preset:
+        from carnet.backends.profiles import execution_settings
+
+        config = model_config(args.L, args.layers, args.F) | execution_settings(
+            args.backend, "no_parity"
+        )
+    elif args.model == "compact":
         config = compact_config(args)
     else:
         config = model_config(args.L, args.layers, args.F)
@@ -542,6 +593,8 @@ def benchmark(args, emit) -> None:
             args.model, config, model_config(args.L, args.layers, args.F)
         )
         base["initial_parameters_sha256"] = _parameter_digest(model)
+        if args.frozen:
+            model = _load_frozen(model, config, device, base)
         model = model.to(device=device, dtype=dtype)
         graph = build_system(args.system, config["r_cut"], args.seed)
         system = {
@@ -559,7 +612,9 @@ def benchmark(args, emit) -> None:
             base["path_weight_mode"] = config[
                 "path_weight_mode"
             ] or default_path_weight_mode(args.backend, device)
-        if args.model == "compact" and args.skip_strategy_check:
+        if args.frozen:
+            base["reference_check"] = "not run for exported model"
+        elif args.model == "compact" and args.skip_strategy_check:
             base["reference_check"] = "skipped by request"
         elif args.model == "compact":
             try:
@@ -669,18 +724,78 @@ def benchmark(args, emit) -> None:
                 if "profile_error" in record
                 else "ok"
             )
-        except torch.OutOfMemoryError:
-            record.update(status="oom", stage=stage)
         except Exception as error:
             message = f"{type(error).__name__}: {error}"[:500]
-            if args.compile and step == "train" and "double backward" in message:
-                record["status"] = "unsupported"
-                record["reason"] = f"torch.compile has no double backward: {message}"
+            if _allocation_failure(error, record, stage, device):
+                record.update(status="oom", stage=stage)
+            elif args.compile and step == "train" and "double backward" in message:
+                record.update(
+                    status="unsupported",
+                    reason=f"torch.compile has no double backward: {message}",
+                )
             else:
-                record["status"] = f"error: {message}"
+                record.update(status=f"error: {message}", stage=stage)
         if device.type == "cuda":
             torch.cuda.empty_cache()
         emit(record)
+
+
+def _allocation_failure(error, row, stage, device):
+    if isinstance(error, torch.OutOfMemoryError):
+        return True
+    if (
+        stage not in ("timing", "validation")
+        or device.type != "cuda"
+        or "CUBLAS_STATUS_ALLOC_FAILED" not in str(error)
+    ):
+        return False
+    free, total = torch.cuda.mem_get_info(device)
+    peak = torch.cuda.max_memory_allocated(device)
+    row.update(
+        allocation_error=str(error), free_mib=free / 2**20, allocated_mib=peak / 2**20
+    )
+
+    # A handle failure alone can also indicate a broken CUDA environment.
+    return free < 64 * 2**20 and peak > 0.8 * total
+
+
+def _load_frozen(model, config, device, row):
+    from carnet.backends.profiles import (
+        frozen_first_layer_tile,
+        inference_settings,
+        read_execution_profile,
+    )
+    from carnet.inference.export import export_frozen, load_potential_frozen
+
+    backend = config["backend"]
+    mode = config["mode"]
+    settings = inference_settings(
+        read_execution_profile(
+            backend, frozen=backend == "triton" and mode == "no_parity"
+        ),
+        mode,
+    )
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "source.pt"
+        artifact = Path(folder) / "frozen.pt"
+        torch.save(
+            dict(
+                hyper_parameters=dict(other_hparams=dict(model=config)),
+                state_dict={"model." + k: v for k, v in model.state_dict().items()},
+            ),
+            source,
+        )
+        export_frozen(
+            source, artifact, backend=backend, intervals=512, weights="running"
+        )
+        row["frozen"] = dict(
+            intervals=512,
+            weights="running",
+            execution=settings,
+            first_layer_tile=frozen_first_layer_tile(settings, mode),
+        )
+
+        return load_potential_frozen(artifact, device=device)
 
 
 def _build_benchmark_model(kind: str, config: dict, full_config: dict):
@@ -935,12 +1050,24 @@ def main(argv=None) -> int:
         The exit status: 1 if a requested step or check failed, otherwise 0.
     """
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument(
+        "--backend-preset",
+        action="store_true",
+        help="Use bundled compact settings for the selected backend",
+    )
+    parser.add_argument(
+        "--frozen",
+        action="store_true",
+        help="Time an exported compact FP32 model with the bundled backend profile",
+    )
     parser.add_argument("--model", default="compact", choices=["compact", "full"])
     parser.add_argument("--L", type=int, default=2)
     parser.add_argument("--layers", type=int, default=2)
     parser.add_argument("--F", type=int, default=128)
     parser.add_argument(
-        "--system", default="si:1024", help="registered si:N size or si:AxBxC repeats"
+        "--system",
+        default="si:1024",
+        help="registered size, si:AxBxC or fe:AxBxC repeats",
     )
     parser.add_argument(
         "--skip-strategy-check",
@@ -1005,6 +1132,37 @@ def main(argv=None) -> int:
         help="explicit calibration only; save a new profile and candidate JSONL",
     )
     args = parser.parse_args(argv)
+    if args.backend_preset and (args.model != "compact" or args.check):
+        parser.error("--backend-preset requires compact timing")
+    if (args.backend_preset or args.frozen) and any(
+        opt.split("=")[0]
+        in {
+            "--edge-strategy",
+            "--atom-strategy",
+            "--radial-sharing",
+            "--path-weight-mode",
+            "--radial-silu",
+        }
+        for opt in (sys.argv[1:] if argv is None else argv)
+    ):
+        parser.error(
+            "bundled profiles cannot be combined with manual strategy settings"
+        )
+    if args.frozen and (
+        args.steps != "forces"
+        or args.model != "compact"
+        or args.dtype != "float32"
+        or args.check
+        or args.compile
+        or args.tune_gpu
+        or args.gpu_schedule
+        or args.gpu_profile
+        or args.profile
+        or args.backend == "tilelang"
+    ):
+        parser.error(
+            "--frozen requires compact FP32 forces with the torch or triton profile"
+        )
     if args.model == "full" and args.radial_silu != "torch":
         parser.error("GPU radial SiLU requires --model compact")
     if args.model == "full" and args.path_weight_mode not in (None, "original"):

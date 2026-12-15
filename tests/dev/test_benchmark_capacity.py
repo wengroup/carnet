@@ -1,7 +1,10 @@
 """Capacity bounds use measured GPU outcomes and preserve the requested atom count."""
 
 import importlib.util
+import json
 import math
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -44,3 +47,72 @@ def test_measured_capacity_bracket():
 def test_unmeasured_records_cannot_set_bounds(record, code):
     with pytest.raises(RuntimeError):
         capacity._measured_success(dict(record, atoms=256), "forces", code)
+
+
+def test_first_oom_stops_without_smaller_cells():
+    attempts = []
+
+    def fail(n, short):
+        attempts.append((n, short))
+
+        return False
+
+    result = capacity._confirmed_search(fail, 1024, 256, 8)
+    assert attempts == [(1024, False)]
+    assert result["largest_timed_success"] is None
+    assert result["smallest_oom"] == 1024
+
+
+def test_short_success_can_fail_longer_confirmation():
+    def probe(n, short):
+        return n <= (7168 if short else 5120)
+
+    result = capacity._confirmed_search(probe, 1024, 1024, 2)
+    assert result["largest_success"] == 7168
+    assert result["largest_timed_success"] == 5120
+    assert result["smallest_timed_oom"] == 6144
+
+
+def test_resume_fe_after_interrupted_worker(tmp_path, monkeypatch):
+    out = tmp_path / "run.jsonl"
+    argv = [
+        "capacity.py",
+        "--mode",
+        "noncollinear",
+        "--structure",
+        "fe",
+        "--step",
+        "forces",
+        "--out",
+        str(out),
+    ]
+    calls = []
+
+    def run(cmd):
+        system = cmd[cmd.index("--system") + 1]
+        n = 2 * math.prod(map(int, system[3:].split("x")))
+        calls.append(n)
+        if len(calls) == 2:
+            raise InterruptedError
+        row = dict(step="forces", system=system, atoms=n, edges=n * 58)
+        if n == 1024:
+            row.update(
+                status="ok", stage="timing", median_ms=1, peak_mib=1, samples_ms=[1] * 8
+            )
+        else:
+            row.update(status="oom", stage="validation")
+        Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps(row))
+
+        return subprocess.CompletedProcess(cmd, int(n != 1024))
+
+    monkeypatch.setattr(capacity.subprocess, "run", run)
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(InterruptedError):
+        capacity.main()
+    monkeypatch.setattr(sys, "argv", argv + ["--resume"])
+    capacity.main()
+    assert calls == [1024, 2048, 2048]
+    assert json.loads(out.read_text().splitlines()[-1])["largest_timed_success"] == 1024
+    monkeypatch.setattr(sys, "argv", argv + ["--resume", "--", "--layers", "3"])
+    with pytest.raises(SystemExit):
+        capacity.main()

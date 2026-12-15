@@ -558,3 +558,67 @@ def test_check_uses_selected_radial_rows(monkeypatch, mode, system_name):
         for strained in (False, True)
     ]
     assert observed == [n // 2 if mode == "reciprocal" else n for n in edges] * 2
+
+
+def test_iron_benchmark_geometry():
+    graph = bench.build_system("fe:1024")
+    assert graph["pos"].shape == (1024, 3)
+    assert (graph["atomic_number"] == 26).all()
+    assert (graph["atom_type"] == 25).all()
+    assert torch.bincount(graph["edge_idx"][0]).eq(58).all()
+    assert torch.linalg.det(graph["cell"]).item() / 1024 == pytest.approx(2.87**3 / 2)
+
+
+def test_handle_failure_requires_memory_pressure(monkeypatch):
+    error = RuntimeError("CUBLAS_STATUS_ALLOC_FAILED")
+    device = torch.device("cuda")
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda device: (2**20, 32 * 2**30))
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda device: 29 * 2**30)
+    assert bench._allocation_failure(error, {}, "timing", device)
+    assert not bench._allocation_failure(error, {}, "setup", device)
+    monkeypatch.setattr(torch.cuda, "max_memory_allocated", lambda device: 2**30)
+    assert not bench._allocation_failure(error, {}, "timing", device)
+
+
+def test_perturbed_iron_passes_force_comparison(tmp_path):
+    out = tmp_path / "forces.jsonl"
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float32)
+    try:
+        status = bench.main(
+            [
+                "--system",
+                "fe:1024",
+                "--F",
+                "8",
+                "--layers",
+                "2",
+                "--device",
+                "cpu",
+                "--steps",
+                "forces",
+                "--warmup",
+                "0",
+                "--repeats",
+                "1",
+                "--out",
+                str(out),
+            ]
+        )
+    finally:
+        torch.set_default_dtype(previous)
+    row = json.loads(out.read_text())
+    assert status == 0 and row["reference_check"] == "passed"
+    assert row["strategy_error"] < bench.TOLERANCES["float32"]
+
+
+def test_iron_perturbations_are_reproducible(monkeypatch):
+    monkeypatch.syspath_prepend(str(SCRIPT.parent))
+    import bench_magnetic
+
+    graph = bench.build_system("fe:1024")
+    assert torch.equal(graph["pos"], bench.build_system("fe:8x8x8")["pos"])
+    moments = torch.from_numpy(bench_magnetic._iron_moments(1024, 0))
+    assert torch.equal(moments, torch.from_numpy(bench_magnetic._iron_moments(1024, 0)))
+    lengths = moments.norm(dim=1)
+    assert 2.1 <= lengths.min() < 2.2 < lengths.max() <= 2.3

@@ -1,4 +1,4 @@
-"""Benchmark collinear and noncollinear potentials on periodic silicon."""
+"""Benchmark collinear and noncollinear potentials on periodic Si or Fe."""
 
 import argparse
 import gc
@@ -7,14 +7,18 @@ import sys
 from functools import partial
 from pathlib import Path
 
+import numpy as np
 import torch
 from ase.build import bulk
 from ase.neighborlist import neighbor_list
 from bench_model import (
+    _allocation_failure,
+    _load_frozen,
     _parameter_digest,
     build_system,
     environment,
     model_config,
+    system_spec,
     time_step,
 )
 
@@ -27,6 +31,9 @@ from carnet.module.reciprocal import ReciprocalEdges
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("collinear", "noncollinear"))
+    parser.add_argument(
+        "--frozen", action="store_true", help="Time exported compact force inference"
+    )
     parser.add_argument("--model", choices=("full", "compact"))
     parser.add_argument(
         "--backend", choices=("torch", "triton", "tilelang"), default="torch"
@@ -47,6 +54,16 @@ def main():
         parser.error(
             "select --model full or compact for configurable single-model runs"
         )
+    if args.frozen and (
+        args.model != "compact"
+        or args.steps != "forces"
+        or args.backend == "tilelang"
+        or args.atom_strategy
+        or args.moment_tp_strategy
+    ):
+        parser.error(
+            "--frozen requires compact forces with the torch or triton profile"
+        )
     if args.model:
         if args.mode != "noncollinear":
             parser.error("single-model scaling supports noncollinear")
@@ -59,7 +76,11 @@ def main():
         row = {**vars(args), "out": str(args.out), "step": args.steps, "stage": "setup"}
         try:
             _measure(args, row)
-        except torch.OutOfMemoryError:
+        except RuntimeError as error:
+            if not _allocation_failure(
+                error, row, row["stage"], torch.device(args.device)
+            ):
+                raise
             row["status"] = "oom"
         print(json.dumps(row), flush=True)
         if args.out:
@@ -206,19 +227,48 @@ def main():
             torch.cuda.empty_cache()
 
 
+FE_MOMENT = 2.2
+FE_MOMENT_JITTER = 0.1
+
+
+def _iron_moments(count, seed):
+    # Preserve the original directions independently of the position and magnitude draws.
+    directions = np.random.default_rng(seed).normal(size=(count, 3))
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    offsets = np.random.default_rng([seed, 2]).uniform(
+        -FE_MOMENT_JITTER, FE_MOMENT_JITTER, size=(count, 1)
+    )
+
+    return directions * (FE_MOMENT + offsets)
+
+
 def _measure(args, row):
     device = torch.device(args.device)
-    torch.manual_seed(0)
-    graph = build_system(args.system)
+    args.seed = 0
+    torch.manual_seed(args.seed)
+    graph = build_system(args.system, seed=args.seed)
     pos = graph["pos"].to(device, torch.float32)
     idx = graph["edge_idx"].to(device)
     counts = graph["num_atoms"].to(device)
     types = graph["atom_type"].to(device)
     offset = (graph["shifts"] @ graph["cell"]).to(device, torch.float32)
     volume = graph["cell"].det().item()
-    assert volume > 0 and idx.shape[1] == 28 * len(pos)
-    row.update(atoms=len(pos), edges=idx.shape[1])
-    moments = torch.randn(len(pos), 3).to(device)
+    spec = system_spec(args, 5.0)
+    if args.system.startswith("fe:"):
+        moments = torch.as_tensor(
+            _iron_moments(len(pos), args.seed), dtype=torch.float32, device=device
+        )
+        spec["moments"] = dict(
+            directions="isotropic",
+            magnitude_mu_B=FE_MOMENT,
+            uniform_half_width_mu_B=FE_MOMENT_JITTER,
+        )
+    else:
+        moments = torch.randn(len(pos), 3).to(device)
+        spec["moments"] = "standard normal components"
+    if moments.shape != (len(types), 3) or not torch.isfinite(moments).all():
+        raise ValueError("Invalid moments for benchmark sites")
+    row.update(atoms=len(pos), edges=idx.shape[1], system_spec=spec)
     cfg = model_config(args.L, args.layers, args.F)
     cfg.pop("mode")
     cfg.update(
@@ -256,6 +306,10 @@ def _measure(args, row):
             ).to(device)
     row["initial_parameters_sha256"] = _parameter_digest(model)
     del reference
+    if args.frozen:
+        model = _load_frozen(
+            model, dict(mode=args.mode, **cfg, **settings), device, row
+        )
     training = args.steps == "train"
     model = model.to(device).train(training).requires_grad_(training)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4) if training else None

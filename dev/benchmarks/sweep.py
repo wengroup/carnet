@@ -52,7 +52,7 @@ def main(argv=None):
     parser.add_argument("--list", action="store_true")
     args = parser.parse_args(argv)
     full = args.matrix == "full"
-    args.systems = args.systems or (["si:512", "si:1024"] if full else ["si:1024"])
+    args.systems = args.systems or ["si:1024"]
     args.layers = args.layers or ([2, 3] if full else [2])
     args.channels = args.channels or ([64, 128, 256] if full else [128])
     if args.trials is None:
