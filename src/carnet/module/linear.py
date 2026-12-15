@@ -441,12 +441,16 @@ class LinearMap2(nn.Module):
         Returns:
             shape (N, Nz, F', t), where F' is the out_features.
         """
-        # self.weight: (num_atom_types, out_features, in_features)
-        # W: (N, out_features, in_features)
-        W = self.weight[atom_type]
-
-        # (N, 1, out, in) @ (N, Nz, in, t) -> (N, Nz, out, t)
-        out = W[:, None] @ input
+        # Use each atom's matrix once across all sectors and components.
+        # Broadcasting the matrix over sectors would copy N * Nz * F' * F values.
+        n, sectors, channels, components = input.shape
+        weight = self.weight[atom_type]
+        if sectors == 1 or n == 0:
+            out = weight[:, None] @ input
+        else:
+            columns = input.transpose(1, 2).reshape(n, channels, sectors * components)
+            out = torch.bmm(weight, columns)
+            out = out.reshape(n, self.out_features, sectors, components).transpose(1, 2)
 
         if self.bias is not None:
             b = self.bias[atom_type]  # (N, out_features)

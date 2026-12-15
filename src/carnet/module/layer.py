@@ -438,6 +438,7 @@ class LayerBase(nn.Module):
         reciprocal: ReciprocalEdges | None = None,
         *,
         even_only: bool = False,
+        groups=None,
         **moment_inputs,
     ) -> Tensor:
         """
@@ -447,6 +448,7 @@ class LayerBase(nn.Module):
             atom_feats: (Na, Nz, F, W_in).
             radial_basis: (E, radial_output_dim).
             harmonics: (E, W_h).
+            groups: Optional GPU species groups shared across this graph.
             **moment_inputs: Additional per-atom inputs used by the selected interaction.
 
         Returns:
@@ -458,7 +460,11 @@ class LayerBase(nn.Module):
         am = self.atomic_moment(
             edge_idx, x, radial_basis, harmonics, reciprocal=reciprocal, **moment_inputs
         )
-        am = self.linear_channel_atomic(am, atom_type)
+        am = (
+            self.linear_channel_atomic(am, atom_type)
+            if groups is None
+            else groups.apply(self.linear_channel_atomic, am)
+        )
         hm = self.hyper_moment(am, atom_type, even_only=even_only)
         if self.linear_channel_hyper is not None:
             hm = self.linear_channel_hyper(hm)
@@ -468,7 +474,11 @@ class LayerBase(nn.Module):
             if even_only:
                 skip = skip[:, :1]
             if self.linear_channel_residual is not None:
-                skip = self.linear_channel_residual(skip, atom_type)
+                skip = (
+                    self.linear_channel_residual(skip, atom_type)
+                    if groups is None
+                    else groups.apply(self.linear_channel_residual, skip)
+                )
             hm = torch.cat(
                 [hm[..., : self.residual_size] + skip, hm[..., self.residual_size :]],
                 dim=-1,
@@ -560,6 +570,7 @@ class Layer(LayerBase):
         reciprocal: ReciprocalEdges | None = None,
         *,
         even_only: bool = False,
+        groups=None,
     ) -> Tensor:
         """Update spatial features using edge geometry and neighboring atom features."""
         return super().forward(
@@ -570,6 +581,7 @@ class Layer(LayerBase):
             harmonics,
             reciprocal,
             even_only=even_only,
+            groups=groups,
         )
 
 

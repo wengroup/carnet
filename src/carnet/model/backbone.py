@@ -168,6 +168,19 @@ class BackboneBase(nn.Module):
             harmonics = expand_harmonics(harmonics, reciprocal)
         radial = self.radial_module(torch.linalg.vector_norm(radial_vectors, dim=-1))
 
+        if (
+            self.backend == "triton"
+            and x.is_cuda
+            and x.dtype == torch.float32
+            and len(atom_type)
+            and not torch.is_autocast_enabled("cuda")
+        ):
+            from carnet.backends.kernels._species_triton import SpeciesGroups
+
+            layer_inputs["groups"] = SpeciesGroups(
+                atom_type, self.atom_embedding.num_embeddings
+            )
+
         out = []
         size = 1 if scalar_only else width(self.final_output_max_L)
         for i, layer in enumerate(self.layers):
