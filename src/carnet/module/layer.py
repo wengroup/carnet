@@ -479,6 +479,9 @@ class LayerBase(nn.Module):
                     if groups is None
                     else groups.apply(self.linear_channel_residual, skip)
                 )
+            if self.residual_size == hm.shape[-1]:
+                return hm + skip
+
             hm = torch.cat(
                 [hm[..., : self.residual_size] + skip, hm[..., self.residual_size :]],
                 dim=-1,

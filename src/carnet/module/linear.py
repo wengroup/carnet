@@ -803,7 +803,7 @@ class _SlicedLinearMapSpeciesBase(nn.Module):
             for layer, s in zip(self.linear, self.slices)
         ]
 
-        return torch.cat(parts, dim=-1)
+        return parts[0] if len(parts) == 1 else torch.cat(parts, dim=-1)
 
 
 class SlicedLinearMap2(_SlicedLinearMapSpeciesBase):

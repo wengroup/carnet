@@ -18,6 +18,8 @@ class Harmonics(ExactBuffers):
     def __init__(self, L: int):
         super().__init__()
         self.L = L
+        if L == 2:
+            return
 
         matrices, exponents = [], []
         for ell in range(L + 1):
@@ -38,6 +40,27 @@ class Harmonics(ExactBuffers):
         Returns:
             Compact harmonics. Shape (..., (L + 1)^2).
         """
+        if self.L == 2:
+            # Natto stores xx, xy, yy, xz, yz of (3 n n^T - |n|^2 I) / 2.
+            # Keep the trace term for non-unit inputs such as magnetic moments.
+            x, y, z = n.unbind(-1)
+            xx, yy, zz = x.square(), y.square(), z.square()
+
+            return torch.stack(
+                (
+                    torch.ones_like(x),
+                    x,
+                    y,
+                    z,
+                    xx - 0.5 * yy - 0.5 * zz,
+                    1.5 * (x * y),
+                    yy - 0.5 * xx - 0.5 * zz,
+                    1.5 * (x * z),
+                    1.5 * (y * z),
+                ),
+                dim=-1,
+            )
+
         ones = torch.ones_like(n)
         powers = [ones]
         for _ in range(self.L):

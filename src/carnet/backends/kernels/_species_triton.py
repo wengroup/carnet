@@ -47,9 +47,13 @@ class SpeciesGroups:
             left = layer.scale_out if scaled else None
             right = layer.scale_in if scaled else None
             y = _Map.apply(columns, layer.weight, layer.bias, left, right, plan, rows)
-            parts.append(y.reshape(n, z, t, f).transpose(2, 3))
+            parts.append(y.reshape(n, z, t, f))
 
-        return torch.cat(parts, dim=-1)
+        # Keep channels contiguous so the next product can flatten sectors
+        # and components without packing the features again.
+        mixed = parts[0] if len(parts) == 1 else torch.cat(parts, dim=2)
+
+        return mixed.transpose(2, 3)
 
     def _plan(self, rows):
         if self.order is None:

@@ -24,11 +24,12 @@ def test_layout(L):
     torch.testing.assert_close(frobenius(q, L), sq)
 
 
-def test_harmonics_full():
+@pytest.mark.parametrize("L", [2, 4])
+def test_harmonics_full(L):
     from carnet.legacy.core.unit_vector import Polyadics
 
-    L = 4
-    n = torch.nn.functional.normalize(torch.randn(20, 3), dim=-1)
+    unit = torch.nn.functional.normalize(torch.randn(20, 3), dim=-1)
+    n = torch.cat([unit, torch.randn(20, 3), torch.zeros(1, 3)])
     h = Harmonics(L)(n)
-    assert h.shape == (20, width(L))
+    assert h.shape == (len(n), width(L))
     torch.testing.assert_close(to_full(h, L), Polyadics(L)(n))
