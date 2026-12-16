@@ -86,7 +86,9 @@ class PredictionHeadsMixin:
         energy = torch.stack(energies, dim=1).gather(1, prediction_head.unsqueeze(1))[
             :, 0
         ]
-        atomic_head = torch.repeat_interleave(prediction_head, num_atoms)
+        atomic_head = torch.repeat_interleave(
+            prediction_head, num_atoms, output_size=atom_type.shape[0]
+        )
         e_atom = torch.stack(atomic_energies, dim=1).gather(
             1, atomic_head.unsqueeze(1)
         )[:, 0]

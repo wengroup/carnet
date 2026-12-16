@@ -96,7 +96,7 @@ class StructureScalarBase(nn.Module):
 
         # Output of each configuration; (num_config,)
         if batch is None:
-            batch = torch.repeat_interleave(num_atoms)
+            batch = torch.repeat_interleave(num_atoms, output_size=v_atom.shape[0])
         v = scatter(v_atom, batch, reduce="sum", dim=0, dim_size=num_atoms.shape[0])
 
         return v, v_atom
@@ -479,7 +479,7 @@ class StructureTensor(nn.Module):
 
         # Gather to get output for each configuration; {l: (n_config, n_l, 3**l)
         if batch is None:
-            batch = torch.repeat_interleave(num_atoms)
+            batch = torch.repeat_interleave(num_atoms, output_size=atom_type.shape[0])
 
         conf_out = {
             l: scatter(x, batch, reduce=self.reduce, dim=0, dim_size=num_atoms.shape[0])

@@ -82,7 +82,9 @@ class LayerNorm(ExactBuffers):
         out = torch.cat(out, dim=-1)
 
         if self.a is not None:
-            out = out * torch.repeat_interleave(self.a, self.sizes, dim=1)
+            out = out * torch.repeat_interleave(
+                self.a, self.sizes, dim=1, output_size=out.shape[-1]
+            )
             # the bias is an invariant, so it goes to the even sector only
             bias = torch.zeros_like(out[..., :1])
             bias[..., 0, :, :] = self.b

@@ -165,7 +165,7 @@ class ZBLEnergy(torch.nn.Module):
         if lammps_class is not None:
             zbl_atom = zbl_atom[: lammps_natoms[0]]
         if batch is None:
-            batch = torch.repeat_interleave(num_atoms)
+            batch = torch.repeat_interleave(num_atoms, output_size=zbl_atom.shape[0])
         zbl_conf = scatter(
             zbl_atom, batch, reduce="sum", dim=0, dim_size=num_atoms.shape[0]
         )

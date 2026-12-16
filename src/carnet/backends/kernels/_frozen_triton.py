@@ -68,7 +68,7 @@ def factory(plan, out, inputs):
         if out in ("g", "x"):
             row = "i" if out == "g" else "j"
             lines.append(
-                f'    tl.atomic_add(O+({row}*F+ff)*{width}+{c},value,sem="relaxed")'
+                f'    tl.atomic_add(O+({row}*{width}+{c})*F+ff,value,sem="relaxed")'
             )
         elif out == "y":
             lines.append(
@@ -89,8 +89,11 @@ def launch(slot, x, y, r, t, receiver, sender, pair, table, cutoff, g=None):
     atoms, f, _ = x.shape
     plan, inputs = table.for_slot(slot)
     width = len(plan)
-    shapes = {"g": (atoms, f, width), "x": x.shape, "y": y.shape, "w": r.shape}
-    result = x.new_zeros(shapes[slot])
+    if slot in ("g", "x"):
+        # Adjacent lanes add to adjacent channels. Keep the public (N, F, D) axes.
+        result = x.new_zeros((atoms, width, f)).transpose(1, 2)
+    else:
+        result = x.new_zeros(y.shape if slot == "y" else r.shape)
     g = x if g is None else g
     if pair.shape[0] == 0:
         return result
@@ -98,7 +101,7 @@ def launch(slot, x, y, r, t, receiver, sender, pair, table, cutoff, g=None):
     block = min(32, f & -f)
     pair = pair.contiguous()
     r = r.contiguous()
-    torch.library.wrap_triton(factory(plan, slot, inputs))[(pair.shape[0], f // block)](
+    factory(plan, slot, inputs)[(pair.shape[0], f // block)](
         result,
         x,
         y,
@@ -187,7 +190,7 @@ class RadialLookup(torch.autograd.Function):
         output = q.new_empty((q.numel(), width))
         q = q.contiguous()
         if q.numel():
-            torch.library.wrap_triton(_radial_lookup)[grid](
+            _radial_lookup[grid](
                 q, coefficients, output, output, width, len(coefficients), 128, False
             )
         ctx.save_for_backward(q, coefficients)
@@ -202,7 +205,7 @@ class RadialLookup(torch.autograd.Function):
         grid = (q.numel(), triton.cdiv(width, 128))
         partial = q.new_empty(grid)
         if q.numel():
-            torch.library.wrap_triton(_radial_lookup)[grid](
+            _radial_lookup[grid](
                 q,
                 coefficients,
                 grad.contiguous(),

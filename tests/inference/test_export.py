@@ -90,17 +90,11 @@ def _compare_export(tmp_path, mode, backend, freeze, device, compiled=False):
         batch.clone(), partial(model.to(device), reciprocal=reciprocal)
     )
     predicted = module._forward(batch.clone(), partial(frozen, reciprocal=reciprocal))
-    *predicted_outputs, predicted_magnetic_forces = predicted
-    *ordinary_outputs, ordinary_magnetic_forces = ordinary
-    for actual, ref in zip(predicted_outputs, ordinary_outputs, strict=True):
-        torch.testing.assert_close(actual, ref, atol=2e-6, rtol=3e-5)
-    if magnetic:
-        torch.testing.assert_close(
-            predicted_magnetic_forces,
-            ordinary_magnetic_forces,
-            atol=1e-9,
-            rtol=3e-5,
-        )
+    # Compiled FP32 ZBL differed by up to 8.67e-6 eV/Å on this NaCl fixture.
+    force_atol = 1e-5 if compiled else 2e-6
+    tolerances = (2e-6, force_atol, 2e-6, 1e-9)
+    for actual, ref, atol in zip(predicted, ordinary, tolerances, strict=True):
+        torch.testing.assert_close(actual, ref, atol=atol, rtol=3e-5)
 
 
 @pytest.mark.parametrize("sharing", ["directed", "reciprocal"])

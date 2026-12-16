@@ -114,7 +114,9 @@ class LayerNorm(nn.Module):
             # `a` is of the shape (F, len(slice_sizes)), we make it of the shape
             # (F, T), where T is the total number of tensor components, by repeating
             # it across the T dimension according to the slice sizes.
-            a = torch.repeat_interleave(self.a, self.slice_sizes, dim=1)
+            a = torch.repeat_interleave(
+                self.a, self.slice_sizes, dim=1, output_size=out.shape[-1]
+            )
             out *= a
             out[..., :, :, 0:1] += self.b
 

@@ -88,7 +88,7 @@ class NaturalTensorReadout(ExactBuffers):
         features = [x[..., : width(self.max_rank)] for x in features]
         values = self.head(features, atom_type)
         if self.reduce is not None and batch is None:
-            batch = torch.repeat_interleave(num_atoms)
+            batch = torch.repeat_interleave(num_atoms, output_size=atom_type.shape[0])
         for rank, q in values.items():
             if self.reduce is not None:
                 q = scatter(
