@@ -3,9 +3,12 @@
 import argparse
 import hashlib
 import json
+import multiprocessing
 import subprocess
 import sys
 import tempfile
+import time
+from concurrent.futures import ProcessPoolExecutor
 from math import isqrt
 from pathlib import Path
 
@@ -32,7 +35,7 @@ def main():
     parser.add_argument(
         "--resolution",
         type=int,
-        help="atoms; defaults to 256 for full storage, 1024 for compact",
+        help="fixed interval in atoms (default: 256 for full, max of 1024 and 2%% for compact)",
     )
     parser.add_argument(
         "options", nargs=argparse.REMAINDER, help="worker arguments after --"
@@ -63,6 +66,8 @@ def main():
     if any(
         opt.split("=")[0]
         in {
+            "--cache-dir",
+            "--graph-cache-dir",
             "--model",
             "--frozen",
             "--device",
@@ -89,6 +94,9 @@ def main():
         step=args.step,
         start=args.start,
         resolution=resolution,
+        relative_percent=2
+        if args.model == "compact" and args.resolution is None
+        else 0,
         options=options,
         profiles={
             str(path): hashlib.sha256(path.read_bytes()).hexdigest()
@@ -98,9 +106,16 @@ def main():
             name: hashlib.sha256(
                 Path(__file__).with_name(name).read_bytes()
             ).hexdigest()
-            for name in ("capacity.py", "bench_model.py", "bench_magnetic.py")
+            for name in (
+                "capacity.py",
+                "bench_model.py",
+                "bench_magnetic.py",
+                "bench_cache.py",
+            )
         },
     )
+    cache = args.out.parent / ".bench-cache"
+    prefix.extend(["--cache-dir", str(cache)])
     cached = {}
     if args.resume:
         for line in args.out.read_text().splitlines():
@@ -111,18 +126,24 @@ def main():
                 print(line)
                 return
             if row.get("accepted"):
-                cached[row["atoms"], row["capacity_probe"]] = row["status"] == "ok"
+                cached[row["atoms"], row["capacity_probe"], row["confirmation"]] = (
+                    row["status"] == "ok"
+                )
+    cache.mkdir(exist_ok=True)
+    last_probe = None
     with (
         args.out.open("a" if args.resume else "x") as output,
-        tempfile.TemporaryDirectory() as directory,
+        tempfile.TemporaryDirectory(dir=cache) as directory,
+        ProcessPoolExecutor(1, mp_context=multiprocessing.get_context("spawn")) as pool,
     ):
 
-        def probe(n, refine):
-            key = (n, refine)
+        def probe(n, refine, confirmation=False):
+            nonlocal last_probe
+            key = (n, refine, confirmation)
             if key in cached:
                 return cached[key]
             repeats = _repeats(n, unit)
-            path = Path(directory) / f"{n}-{refine}.jsonl"
+            path = Path(directory) / f"{n}-{refine}-{confirmation}.jsonl"
             system = args.structure + ":" + "x".join(map(str, repeats))
             cmd = (
                 prefix
@@ -147,7 +168,14 @@ def main():
                     str(path),
                 ]
             )
-            result = subprocess.run(cmd)
+            # Share doubling points across searches. Keep only the latest
+            # successful bisection graph for the final full timing.
+            probe_dir = Path(directory) / str(n)
+            if refine or (n, True, False) in cached:
+                cmd.extend(["--graph-cache-dir", str(probe_dir)])
+            started = time.perf_counter()
+            code = _run_point(pool, cmd, confirmation)
+            elapsed_ms = 1000 * (time.perf_counter() - started)
             rows = (
                 [json.loads(line) for line in path.read_text().splitlines()]
                 if path.exists()
@@ -155,14 +183,16 @@ def main():
             )
             if len(rows) != 1:
                 raise RuntimeError(
-                    f"Expected one worker record at {n} atoms, exit {result.returncode}"
+                    f"Expected one worker record at {n} atoms, exit {code}"
                 )
             row = rows[0]
             row.update(
+                worker_ms=elapsed_ms,
+                confirmation=confirmation,
                 capacity_probe=refine,
                 mode=args.mode,
                 search=signature,
-                exit_code=result.returncode,
+                exit_code=code,
             )
             try:
                 if (
@@ -173,18 +203,63 @@ def main():
                     raise RuntimeError(
                         f"Unexpected graph or setup failure at {n} atoms: {row.get('status')}"
                     )
-                ok = _measured_success(row, args.step, result.returncode)
+                ok = _measured_success(row, args.step, code)
                 if ok and len(row["samples_ms"]) != (1 if refine else 8):
                     raise RuntimeError("Incomplete timing samples")
-                cached[key] = ok
+                if refine and probe_dir.exists():
+                    discard = last_probe if ok else probe_dir
+                    if ok:
+                        last_probe = probe_dir
+                    if discard:
+                        for file in discard.glob("graph-*.pt"):
+                            file.unlink()
+                # Keep the conflicting result in the log, but retry it on resume.
+                # Only a full timing at this size is comparable to confirmation.
+                if not confirmation or cached.get((n, False, False), ok) == ok:
+                    cached[key] = ok
             finally:
                 row["accepted"] = key in cached
                 print(json.dumps(row), file=output, flush=True)
 
             return ok
 
-        summary = _confirmed_search(probe, args.start, resolution, unit)
+        summary = _confirmed_search(
+            probe,
+            args.start,
+            resolution,
+            unit,
+            signature["relative_percent"],
+            confirm=lambda n: probe(n, False, confirmation=True),
+        )
         print(json.dumps(dict(summary, search=signature)), file=output, flush=True)
+
+
+def _run_point(pool, cmd, confirmation):
+    if confirmation:
+        # Release the exploratory CUDA context before measuring the endpoint.
+        pool.shutdown()
+        return subprocess.run(cmd).returncode
+
+    return pool.submit(_worker, cmd).result()
+
+
+def _worker(cmd):
+    import gc
+
+    import torch
+
+    if Path(cmd[1]).name == "bench_model.py":
+        from bench_model import main
+    else:
+        from bench_magnetic import main
+
+    # Keep imports, CPU coefficients and compiled kernels, never a model or optimizer.
+    gc.collect()
+    if torch.cuda.is_initialized():
+        torch.cuda.empty_cache()
+        torch.cuda.reset_peak_memory_stats()
+
+    return main(cmd[2:])
 
 
 def _profile_paths(options):
@@ -195,7 +270,7 @@ def _profile_paths(options):
             yield Path(arg.split("=", 1)[1])
 
 
-def _confirmed_search(probe, start, resolution, unit):
+def _confirmed_search(probe, start, resolution, unit, percent=0, confirm=None):
     # A short success can still exhaust memory after more optimizer steps.
     timed = {}
 
@@ -207,23 +282,36 @@ def _confirmed_search(probe, start, resolution, unit):
 
         return probe(n, True)
 
-    lo, hi = _search(measure, start, resolution, unit)
-    if lo and not measure(lo, False):
+    def verify(n):
+        if confirm is None:
+            return measure(n, False)
+        ok = confirm(n)
+        if n in timed and ok != timed[n]:
+            raise RuntimeError(f"Fresh-process capacity disagrees at {n} atoms")
+        timed[n] = ok
+
+        return timed[n]
+
+    lo, hi = _search(measure, start, resolution, unit, percent)
+    if lo and not verify(lo):
         ceiling = lo
         floor = max(n for n, ok in timed.items() if ok)
-        while ceiling - floor > resolution:
+        previous = floor
+        while ceiling - floor > max(resolution, floor * percent // 100):
             # Keep confirmation points on the requested capacity grid.
             steps = (ceiling - floor + resolution - 1) // resolution
             mid = floor + (steps // 2) * resolution
-            if measure(mid, False):
+            if verify(mid):
                 floor = mid
             else:
                 ceiling = mid
+        if floor == previous:
+            verify(floor)
 
     return dict(
         largest_success=lo,
         smallest_oom=hi,
-        resolution=resolution,
+        resolution=max(resolution, (lo or 0) * percent // 100),
         largest_timed_success=max((n for n, ok in timed.items() if ok), default=None),
         smallest_timed_oom=min(n for n, ok in timed.items() if not ok),
     )
@@ -249,11 +337,11 @@ def _measured_success(row, step, returncode):
     )
 
 
-def _search(probe, start, resolution, unit=8):
+def _search(probe, start, resolution, unit=8, percent=0):
     lo, hi = 0, start
     while probe(hi, False):
         lo, hi = hi, 2 * hi
-    while lo and hi - lo > resolution:
+    while lo and hi - lo > max(resolution, lo * percent // 100):
         mid = ((hi + lo) // (2 * unit)) * unit
         if probe(mid, True):
             lo = mid

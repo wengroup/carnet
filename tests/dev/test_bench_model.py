@@ -13,7 +13,9 @@ pytestmark = pytest.mark.usefixtures("float64_default")
 SCRIPT = Path(__file__).resolve().parents[2] / "dev" / "benchmarks" / "bench_model.py"
 _spec = importlib.util.spec_from_file_location("compact_bench", SCRIPT)
 bench = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(bench)
+with pytest.MonkeyPatch.context() as patch:
+    patch.syspath_prepend(str(SCRIPT.parent))
+    _spec.loader.exec_module(bench)
 
 
 def git(repo, *args):
@@ -341,6 +343,36 @@ def test_benchmark_initial_parameters_match(layers):
     torch.manual_seed(0)
     compact = bench._build_benchmark_model("compact", config, config)
     assert bench._parameter_digest(full) == bench._parameter_digest(compact)
+
+
+def test_cached_inputs_survive_training_step(tmp_path):
+    config = bench.model_config(2, 2, F=4)
+    cache = bench.BenchmarkCache(tmp_path, {})
+    torch.manual_seed(0)
+    first = bench._build_benchmark_model("compact", config, config, cache)
+    digest = bench._parameter_digest(first)
+    graph, pairs = cache.graph(
+        {"name": "si:8"}, lambda: bench.build_system("si:8"), True
+    )
+    graph["reciprocal"] = pairs
+    expected = bench.evaluate(first, graph, create_graph=False)
+    bench.make_step(
+        first, graph, "train", torch.optim.AdamW(first.parameters()), r_cut=5.0
+    )()
+    assert bench._parameter_digest(first) != digest
+
+    def unexpected_rebuild():
+        pytest.fail("Expected to reuse the original benchmark inputs")
+
+    restored = cache.model(
+        config, 0, unexpected_rebuild, lambda: bench.build_model("compact", config)
+    )
+    inputs, pairs = cache.graph({"name": "si:8"}, unexpected_rebuild, True)
+    inputs["reciprocal"] = pairs
+    assert bench._parameter_digest(restored) == digest
+    torch.testing.assert_close(
+        bench.evaluate(restored, inputs, create_graph=False), expected, atol=0, rtol=0
+    )
 
 
 def test_profile_excludes_cuda_annotation_ranges(monkeypatch):

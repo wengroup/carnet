@@ -194,3 +194,16 @@ def test_reciprocal_training_rejects_unpaired_edges():
     )
     with pytest.raises(ValueError, match="unique reverse"):
         add_reciprocal_indices(graph)
+
+
+def test_periodic_images_keep_first_seen_order():
+    # Two images of the same bond and a self-image pair, interleaved.
+    edges = torch.tensor([[0, 1, 1, 0, 1, 1], [1, 1, 0, 1, 0, 1]])
+    shifts = torch.tensor(
+        [[1, 0, 0], [0, 1, 0], [0, 0, 0], [0, 0, 0], [-1, 0, 0], [0, -1, 0]]
+    )
+    pairs, rows = ReciprocalEdges.graph_indices(edges, shifts)
+    assert pairs.tolist() == [[0, 1, 2], [4, 5, 3]]
+    assert rows.tolist() == [0, 1, 2, 2, 0, 1]
+    with pytest.raises(ValueError):
+        ReciprocalEdges.graph_indices(edges.repeat(1, 2), shifts.repeat(2, 1))

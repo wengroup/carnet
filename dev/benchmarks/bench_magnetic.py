@@ -4,6 +4,7 @@ import argparse
 import gc
 import json
 import sys
+import time
 from functools import partial
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import torch
 from ase.build import bulk
 from ase.neighborlist import neighbor_list
 from bench_model import (
+    BenchmarkCache,
     _allocation_failure,
     _load_frozen,
     _parameter_digest,
@@ -25,10 +27,9 @@ from bench_model import (
 from carnet.backends.profiles import execution_settings
 from carnet.legacy.ip import InteratomicPotentialCollinear, InteratomicPotentialMagnetic
 from carnet.model.ip import build_potential
-from carnet.module.reciprocal import ReciprocalEdges
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("collinear", "noncollinear"))
     parser.add_argument(
@@ -43,6 +44,8 @@ def main():
     parser.add_argument(
         "--backend", choices=("torch", "triton", "tilelang"), default="torch"
     )
+    parser.add_argument("--cache-dir", type=Path)
+    parser.add_argument("--graph-cache-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--system", default="si:1024")
     parser.add_argument("--steps", choices=("forces", "train"), default="forces")
@@ -54,10 +57,11 @@ def main():
     parser.add_argument("--atom-strategy")
     parser.add_argument("--moment-tp-strategy", choices=("sparse", "dense"))
     parser.add_argument("--out", type=Path)
-    args = parser.parse_args()
+    argv = sys.argv[1:] if argv is None else argv
+    args = parser.parse_args(argv)
     if args.model and args.include_tilelang:
         parser.error("use --backend tilelang for a single model")
-    if args.model is None and len(sys.argv) > 2 + int(args.include_tilelang):
+    if args.model is None and len(argv) > 1 + int(args.include_tilelang):
         parser.error(
             "select --model full or compact for configurable single-model runs"
         )
@@ -80,7 +84,12 @@ def main():
             parser.error("the full-storage reference uses PyTorch")
         if args.warmup < 0 or args.repeats < 1:
             parser.error("warmup must be nonnegative and repeats positive")
-        row = {**vars(args), "out": str(args.out), "step": args.steps, "stage": "setup"}
+        row = {
+            k: v
+            for k, v in vars(args).items()
+            if k not in ("cache_dir", "graph_cache_dir")
+        }
+        row.update(out=str(args.out), step=args.steps, stage="setup")
         try:
             _measure(args, row)
         except RuntimeError as error:
@@ -256,14 +265,27 @@ def _measure(args, row):
     device = torch.device(args.device)
     args.seed = 0
     torch.manual_seed(args.seed)
-    graph = build_system(args.system, seed=args.seed)
+    start = time.perf_counter()
+    cache = BenchmarkCache(args.cache_dir, row, args.graph_cache_dir)
+    settings = {}
+    if args.model == "compact":
+        settings = execution_settings(args.backend, args.mode)
+        for name in ("atom_strategy", "moment_tp_strategy"):
+            if getattr(args, name) is not None:
+                settings[name] = getattr(args, name)
+        row["execution"] = settings
+    spec = system_spec(args, 5.0)
+    graph, reciprocal = cache.graph(
+        spec,
+        lambda: build_system(args.system, seed=args.seed),
+        settings.get("radial_sharing") == "reciprocal",
+    )
     pos = graph["pos"].to(device, torch.float32)
     idx = graph["edge_idx"].to(device)
     counts = graph["num_atoms"].to(device)
     types = graph["atom_type"].to(device)
     offset = (graph["shifts"] @ graph["cell"]).to(device, torch.float32)
     volume = graph["cell"].det().item()
-    spec = system_spec(args, 5.0)
     if args.system.startswith("fe:"):
         moments = torch.as_tensor(
             _iron_moments(len(pos), args.seed), dtype=torch.float32, device=device
@@ -294,32 +316,26 @@ def _measure(args, row):
         env=environment(device),
         config={k: v.tolist() if torch.is_tensor(v) else v for k, v in cfg.items()},
     )
-    reference = InteratomicPotentialMagnetic(**cfg)
-    inputs = {}
+    config = dict(mode=args.mode, **cfg)
+    model = cache.model(
+        config,
+        args.seed,
+        lambda: InteratomicPotentialMagnetic(**cfg),
+        (lambda: build_potential(**config, **settings))
+        if args.model == "compact"
+        else None,
+    )
     if args.model == "full":
-        model = reference
         basis = model.backbone.magmom_radial_module
         basis.r_max = basis.r_max.square()
         evaluate = basis.forward
         basis.forward = lambda r, idx=None: evaluate(r.square(), idx)
-    else:
-        settings = execution_settings(args.backend, args.mode)
-        for name in ("atom_strategy", "moment_tp_strategy"):
-            if getattr(args, name) is not None:
-                settings[name] = getattr(args, name)
-        row["execution"] = settings
-        model = build_potential(mode=args.mode, **cfg, **settings)
-        model.load_state_dict(reference.state_dict(), strict=True)
-        if settings["radial_sharing"] == "reciprocal":
-            inputs["reciprocal"] = ReciprocalEdges.from_graph(
-                graph["edge_idx"], graph["shifts"].long()
-            ).to(device)
+    inputs = {}
+    if reciprocal is not None:
+        inputs["reciprocal"] = reciprocal.to(device)
     row["initial_parameters_sha256"] = _parameter_digest(model)
-    del reference
     if args.frozen:
-        model = _load_frozen(
-            model, dict(mode=args.mode, **cfg, **settings), device, row
-        )
+        model = _load_frozen(model, config | settings, device, row, cache)
     training = args.steps == "train"
     model = model.to(device).train(training).requires_grad_(training)
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4) if training else None
@@ -350,6 +366,9 @@ def _measure(args, row):
             return (loss.detach(),)
         return (energy.detach(), *grads)
 
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+    row["setup_ms"] = 1000 * (time.perf_counter() - start)
     row["stage"] = "timing"
     row.update(time_step(step, device, args.warmup, args.repeats))
     row["stage"] = "validation"

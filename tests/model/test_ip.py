@@ -46,7 +46,6 @@ def force_loss_grad(model, pos, cell, idx, shifts, types):
 
 @pytest.mark.parametrize("mode", ["no_parity", "parity"])
 @pytest.mark.parametrize("L", [1, 2, 3])
-@pytest.mark.usefixtures("legacy_couplings")
 def test_backbone(mode, L):
     kwargs = potential_config(L, mode)
     kwargs["num_atom_types"] = len(kwargs.pop("atomic_numbers"))
@@ -66,7 +65,6 @@ def test_backbone(mode, L):
 
 @pytest.mark.parametrize("mode", ["no_parity", "parity"])
 @pytest.mark.parametrize("L", [1, 2, 3])
-@pytest.mark.usefixtures("legacy_couplings")
 def test_ip(mode, L):
     a, b = matched_potentials(**potential_config(L, mode))
     pos, cell, idx, shifts = periodic(5)
@@ -112,7 +110,6 @@ def test_path_weight_modes(mode):
         dict(polyadics_max_L=3, hyper_moment_max_L=3),
     ],
 )
-@pytest.mark.usefixtures("legacy_couplings")
 def test_ip_options(options):
     a, b = matched_potentials(**potential_config(2, "parity", **options))
     pos, cell, idx, shifts = periodic(4, seed=2)
@@ -123,7 +120,6 @@ def test_ip_options(options):
         assert relative(y, x) < RTOL64
 
 
-@pytest.mark.usefixtures("legacy_couplings")
 def test_batch():
     # two configurations of different size, one atom with no neighbor at all
     a, b = matched_potentials(**potential_config(2, "parity"))
@@ -149,7 +145,6 @@ def test_batch():
     torch.testing.assert_close(e1[0], out[1][0][0].detach())
 
 
-@pytest.mark.usefixtures("legacy_couplings")
 def test_no_edges():
     a, b = matched_potentials(**potential_config(2, "parity"))
     types = torch.tensor([0, 1])
@@ -171,7 +166,6 @@ def test_no_edges():
         ("parity", False, False),  # sectors route the odd paths
     ],
 )
-@pytest.mark.usefixtures("legacy_couplings")
 def test_equivariance(mode, polar, proper):
     _, b = matched_potentials(**potential_config(3, mode, tp_path_polar_only=polar))
     pos, cell, idx, shifts = periodic(5, seed=4)
@@ -186,7 +180,6 @@ def test_equivariance(mode, polar, proper):
     torch.testing.assert_close(s1, R @ s0 @ R.T)
 
 
-@pytest.mark.usefixtures("legacy_couplings")
 def test_inversion_breaks_without_sectors():
     # all SO(3) paths without a parity sector: not invariant under inversion,
     # in the full-array model as well
@@ -203,7 +196,6 @@ def test_inversion_breaks_without_sectors():
 
 
 @pytest.mark.parametrize("mode", ["no_parity", "parity"])
-@pytest.mark.usefixtures("legacy_couplings")
 def test_fp32(mode):
     _, b = matched_potentials(**potential_config(2, mode))
     pos, cell, idx, shifts = periodic(5, seed=6)

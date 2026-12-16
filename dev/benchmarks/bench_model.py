@@ -77,6 +77,11 @@ from pathlib import Path
 import numpy as np
 import torch
 
+if __package__:
+    from .bench_cache import BenchmarkCache
+else:
+    from bench_cache import BenchmarkCache
+
 #: Agreement required by ``--check`` and the tests, relative to the largest entry
 TOLERANCES = {"float64": 1e-12, "float32": 1e-4}
 
@@ -585,24 +590,33 @@ def benchmark(args, emit) -> None:
         ),
         env=environment(device),
     )
+    cache = BenchmarkCache(args.cache_dir, base, args.graph_cache_dir)
     steps = args.steps.split(",")
     setup_start = time.perf_counter()
     try:
         sync(device)
         model = _build_benchmark_model(
-            args.model, config, model_config(args.L, args.layers, args.F)
+            args.model,
+            config,
+            model_config(args.L, args.layers, args.F),
+            cache,
+            args.seed,
         )
         base["initial_parameters_sha256"] = _parameter_digest(model)
         if args.frozen:
-            model = _load_frozen(model, config, device, base)
+            model = _load_frozen(model, config, device, base, cache)
         model = model.to(device=device, dtype=dtype)
-        graph = build_system(args.system, config["r_cut"], args.seed)
+        graph, reciprocal = cache.graph(
+            base["system_spec"],
+            lambda: build_system(args.system, config["r_cut"], args.seed),
+            config.get("radial_sharing") == "reciprocal",
+        )
         system = {
             k: (v.to(device, dtype) if v.is_floating_point() else v.to(device))
             for k, v in graph.items()
         }
-        if args.model == "compact":
-            _attach_radial_map(system, graph, config, device)
+        if reciprocal is not None:
+            system["reciprocal"] = reciprocal.to(device)
         base.update(
             atoms=int(system["num_atoms"].sum()), edges=int(system["edge_idx"].shape[1])
         )
@@ -759,7 +773,7 @@ def _allocation_failure(error, row, stage, device):
     return free < 64 * 2**20 and peak > 0.8 * total
 
 
-def _load_frozen(model, config, device, row):
+def _load_frozen(model, config, device, row, cache=None):
     from carnet.backends.profiles import (
         frozen_first_layer_tile,
         inference_settings,
@@ -775,39 +789,53 @@ def _load_frozen(model, config, device, row):
         ),
         mode,
     )
+    start = time.perf_counter()
+    row["frozen"] = dict(
+        intervals=512,
+        weights="running",
+        execution=settings,
+        first_layer_tile=frozen_first_layer_tile(settings, mode),
+    )
+    path = (
+        cache.path("frozen", config, row["initial_parameters_sha256"], row["frozen"])
+        if cache
+        else None
+    )
     with tempfile.TemporaryDirectory() as folder:
-        source = Path(folder) / "source.pt"
-        artifact = Path(folder) / "frozen.pt"
-        torch.save(
-            dict(
-                hyper_parameters=dict(other_hparams=dict(model=config)),
-                state_dict={"model." + k: v for k, v in model.state_dict().items()},
-            ),
-            source,
-        )
-        export_frozen(
-            source, artifact, backend=backend, intervals=512, weights="running"
-        )
-        row["frozen"] = dict(
-            intervals=512,
-            weights="running",
-            execution=settings,
-            first_layer_tile=frozen_first_layer_tile(settings, mode),
-        )
+        artifact = path or Path(folder) / "frozen.pt"
+        if not artifact.exists():
+            source = Path(folder) / "source.pt"
+            torch.save(
+                dict(
+                    hyper_parameters=dict(other_hparams=dict(model=config)),
+                    state_dict={"model." + k: v for k, v in model.state_dict().items()},
+                ),
+                source,
+            )
+            try:
+                export_frozen(
+                    source, artifact, backend=backend, intervals=512, weights="running"
+                )
+            except FileExistsError:
+                # Another worker published the identical export first.
+                if not artifact.exists():
+                    raise
+        result = load_potential_frozen(artifact, device=device)
+    if cache:
+        cache.times["frozen"] = 1000 * (time.perf_counter() - start)
 
-        return load_potential_frozen(artifact, device=device)
+    return result
 
 
-def _build_benchmark_model(kind: str, config: dict, full_config: dict):
-    """Initialize identical parameters despite different module construction orders."""
-    if kind == "full":
-        return build_model(kind, config)
-    # The CPU reference provides parameters only; no full edge arrays are formed.
-    state = build_model("full", full_config).state_dict()
-    model = build_model(kind, config)
-    model.load_state_dict(state, strict=True)
+def _build_benchmark_model(kind, config, full_config, cache=None, seed=0):
+    cache = cache or BenchmarkCache(None, {})
 
-    return model
+    return cache.model(
+        full_config,
+        seed,
+        lambda: build_model("full", full_config),
+        (lambda: build_model("compact", config)) if kind == "compact" else None,
+    )
 
 
 def _parameter_digest(model) -> str:
@@ -1103,6 +1131,8 @@ def main(argv=None) -> int:
     parser.add_argument(
         "--device", default="cuda" if torch.cuda.is_available() else "cpu"
     )
+    parser.add_argument("--cache-dir", type=Path)
+    parser.add_argument("--graph-cache-dir", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--dtype", default="float32", choices=["float32", "float64"])
     parser.add_argument("--compile", action="store_true")
     parser.add_argument("--preset", choices=("quick", "detailed"), default="quick")

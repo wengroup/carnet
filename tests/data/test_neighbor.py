@@ -8,9 +8,20 @@ from itertools import product
 
 import numpy as np
 import pytest
+import torch
 from ase.build import bulk
 
+from carnet.data.data import Config
 from carnet.data.neighbor import get_neigh
+
+
+def test_from_ase_preserves_positions_after_periodic_move():
+    atoms = bulk("Fe", "bcc", a=2.87, cubic=True)
+    original = atoms.get_positions()
+    graph = Config.from_ase(atoms, r_cut=3.0, geometry_dtype=torch.float64)
+    atoms.positions[0] += atoms.cell[0]
+
+    np.testing.assert_array_equal(graph.pos.numpy(), original)
 
 
 def _dimer():

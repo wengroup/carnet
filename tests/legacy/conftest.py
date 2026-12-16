@@ -3,11 +3,6 @@ import pytest
 from tests.legacy.helpers import get_NT
 
 
-@pytest.fixture(autouse=True, scope="module")
-def use_legacy_couplings(legacy_couplings):
-    """Reuse the full-storage coupling tables within each legacy test module."""
-
-
 @pytest.fixture(scope="session")
 def NT0():
     return get_NT(0)

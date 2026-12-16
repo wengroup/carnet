@@ -54,30 +54,32 @@ class ReciprocalEdges:
         shifts = image_shifts.detach().cpu().numpy()
         if i.dtype.kind not in "iu" or shifts.dtype.kind != "i":
             raise ValueError("integer atom indices and signed integer shifts required")
-        keys = np.column_stack((i, j, shifts)).astype(np.int64, copy=False)
-        opposite = keys[:, [1, 0, 2, 3, 4]].copy()
-        opposite[:, 2:] *= -1
-        # Sort both orientations together. Only unique entries with unique
-        # opposites define a physical bond.
-        _, inverse, counts = np.unique(
-            np.concatenate((keys, opposite)),
-            axis=0,
-            return_inverse=True,
-            return_counts=True,
-        )
-        direct, reverse = np.split(inverse.reshape(-1), 2)
-        ids = np.arange(len(i))
-        lookup = np.full(len(counts), -1, dtype=np.int64)
-        lookup[direct] = ids
-        partner = lookup[reverse]
-        paired = (counts[direct] == 2) & (partner >= 0) & (direct != reverse)
-        first = ids[paired & (ids < partner)]
-        if 2 * len(first) != len(ids):
-            raise ValueError(
-                "Reciprocal sharing requires a unique reverse for every edge."
-            )
+        # Sort column indices instead of materializing a doubled table of
+        # five-column keys. Matching sorted positions must describe one bond.
+        x, y, z = shifts.T
+        error = "Reciprocal sharing requires a unique reverse for every edge."
+        if np.any(shifts == np.iinfo(shifts.dtype).min):
+            raise ValueError(error)
+        keys = (z, y, x, j, i)
+        opposites = (-z, -y, -x, i, j)
+        direct = np.lexsort(keys)
+        reverse = np.lexsort(opposites)
+        duplicate = np.ones(max(0, len(i) - 1), dtype=bool)
+        for left, right in zip(keys, opposites, strict=True):
+            ordered = left[direct]
+            if not np.array_equal(ordered, right[reverse]):
+                raise ValueError(error)
+            duplicate &= ordered[1:] == ordered[:-1]
+        if duplicate.any() or (direct == reverse).any():
+            raise ValueError(error)
+
+        # Preserve first-seen order, including when edges have been shuffled.
+        del opposites, ordered, duplicate
+        partner = np.empty_like(direct)
+        partner[direct] = reverse
+        first = np.flatnonzero(np.arange(len(i)) < partner)
         pairs = torch.from_numpy(np.stack((first, partner[first])))
-        rows = pairs.new_empty(len(ids))
+        rows = pairs.new_empty(len(i))
         rows[pairs] = torch.arange(len(first))
 
         return pairs, rows

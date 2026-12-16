@@ -29,7 +29,6 @@ VECTOR_BACKENDS = (*BACKENDS, "triton_tiled", "tilelang_tiled")
         for backend in backends
     ],
 )
-@pytest.mark.usefixtures("legacy_couplings")
 def test_magnetic_energy_and_force_loss(backend, case):
     tiled = backend.endswith("_tiled")
     backend = backend.removesuffix("_tiled")
@@ -152,7 +151,6 @@ def test_magnetic_energy_and_force_loss(backend, case):
 
 
 @pytest.mark.parametrize("compact", [False, True], ids=["full", "compact"])
-@pytest.mark.usefixtures("legacy_couplings")
 def test_zero_moment_one_body_curvature(compact):
     config = dict(
         F=2,

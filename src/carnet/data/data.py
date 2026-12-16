@@ -417,7 +417,7 @@ class Config(Data):
         """
 
         return cls.from_points(
-            pos=atoms.positions,
+            pos=atoms.get_positions(),
             atomic_number=atoms.get_atomic_numbers(),
             pbc=atoms.pbc,
             cell=atoms.cell.array.copy(),

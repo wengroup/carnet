@@ -42,6 +42,7 @@ All Nz=2 classes implement the Z2 sector algebra:
 For Nz=1 this reduces to the ordinary tensor product.
 """
 
+from functools import lru_cache
 from pathlib import Path
 
 import torch
@@ -119,7 +120,7 @@ class _TensorProductBase(nn.Module):
             downward=False,
         )
 
-        H_data = self._get_H_tensor_and_rule()
+        H_data = _coefficients(torch.get_default_dtype(), torch.get_default_device())
         T1 = (3 ** (L1 + 1) - 1) // 2
         T2 = (3 ** (L2 + 1) - 1) // 2
 
@@ -139,11 +140,14 @@ class _TensorProductBase(nn.Module):
             H_combined.append(H_combined_l3)
         self.H_combined = BufferList(H_combined, persistent=False)
 
-    @classmethod
-    def _get_H_tensor_and_rule(cls) -> dict:
-        """Load the pre-computed H tensors."""
-        filename = Path(__file__).parent / "core" / "H_tensor_and_rule.json.gz"
-        return load_H_tensor_and_rule(filename, mode="flatten")
+
+@lru_cache(maxsize=1)
+def _coefficients(dtype, device):
+    # The loader constructs tensors using the active defaults. Include both in
+    # the key so an FP64 comparison never reuses rounded FP32 coefficients.
+    filename = Path(__file__).parent / "core" / "H_tensor_and_rule.json.gz"
+
+    return load_H_tensor_and_rule(filename, mode="flatten")
 
 
 class TensorProduct(_TensorProductBase):

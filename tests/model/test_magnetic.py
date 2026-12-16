@@ -9,7 +9,7 @@ from carnet.model.backbone import BackboneCollinear, BackboneMagnetic
 from tests.helpers import cluster, periodic, rotation, scramble
 from tests.legacy.helpers import squared_radial_input
 
-pytestmark = pytest.mark.usefixtures("float64_default", "legacy_couplings")
+pytestmark = pytest.mark.usefixtures("float64_default")
 
 
 def config(L=2, **kwargs):

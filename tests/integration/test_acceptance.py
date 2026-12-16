@@ -27,7 +27,6 @@ pytestmark = pytest.mark.usefixtures("float64_default")
         (2, "fused", "parity"),
     ],
 )
-@pytest.mark.usefixtures("legacy_couplings")
 def test_gpu_acceptance(backend, layers, strategy, mode, record_property):
     pytest.importorskip(backend)
     torch.set_default_dtype(torch.float32)

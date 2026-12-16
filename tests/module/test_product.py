@@ -11,7 +11,7 @@ from carnet.legacy.layout import to_compact
 from carnet.module.harmonics import Harmonics
 from tests.helpers import random_ict, scramble
 
-pytestmark = pytest.mark.usefixtures("float64_default", "legacy_couplings")
+pytestmark = pytest.mark.usefixtures("float64_default")
 
 
 E, F = 5, 3

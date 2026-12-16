@@ -13,7 +13,6 @@ pytestmark = pytest.mark.usefixtures("float64_default")
 
 @pytest.mark.parametrize("mode", ["no_parity", "parity"])
 @pytest.mark.parametrize("use_zbl", [False, True])
-@pytest.mark.usefixtures("legacy_couplings")
 def test_mixed_heads(mode, use_zbl):
     full, compact = matched_potentials(
         **potential_config(1, mode, num_prediction_heads=2, use_zbl=use_zbl)

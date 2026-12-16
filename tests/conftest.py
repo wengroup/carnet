@@ -3,8 +3,6 @@ import torch
 
 from carnet.data.data import get_edge_vec_batch
 
-pytest_plugins = ["tests.legacy.fixtures"]
-
 
 @pytest.fixture
 def processed_file(tmp_path, monkeypatch):

@@ -52,10 +52,34 @@ the artifact before timing. They support FP32 compact force inference only.
 The capacity driver defaults to Triton for frozen runs. Use the torch backend
 for CPU worker checks.
 
+The capacity and sweep drivers share a `.bench-cache/` directory under the
+results directory. Use a fresh results directory for each source revision and
+environment. Single-size workers can opt in with `--cache-dir PATH`. Remove
+the cache after the run if you no longer need it. It is separate from JSONL
+measurements and can occupy several GiB for million-atom graphs.
+
+- Initialize weights once per model configuration, seed and construction dtype
+  from the full-storage reference. Compact workers load its CPU state strictly.
+  The full-storage baseline still constructs its own model. Frozen workers
+  reuse the exported model for the same parameters, configuration and profile.
+- Reuse CPU graphs by cell, geometry settings, cutoff and seed. Store reciprocal
+  indices with the exact edge ordering. Share doubling points across searches
+  and retain the latest successful refinement graph for confirmation.
+- Reuse one worker during doubling and bisection. Each point constructs a
+  fresh model and optimizer, releases unused CUDA allocations and resets peak
+  statistics. The worker retains imports, compiled kernels and CPU coupling
+  tables. Shut it down and confirm the largest success in a fresh process,
+  including when the limit is a doubling point. Use the final confirmation
+  for a repeated size. Check
+  `initial_parameters_sha256` against the same-weight verification run.
+  Inspect `cache_hits`, `prepare_ms`, `setup_ms` and `worker_ms` (capacity
+  searches only) separately from `samples_ms`. Setup includes preparation.
+
 The first point is 1,024 atoms unless overridden with `--start`. An OOM there
 ends the case with no success. Otherwise double to failure and bisect the
 bracket with one warmup and one sample. The default resolution is 256 atoms
-for full storage and 1,024 for compact. Confirm the highest success with five
+for full storage. Compact searches stop within 1,024 atoms or 2% of the
+largest success, whichever is larger. Pass `--resolution` for a fixed interval. Confirm the highest success with five
 warmups and eight samples, refining downward if necessary. Each successful
 point must also complete a finite-output check.
 
@@ -71,7 +95,11 @@ errors, nonfinite outputs and other failures stop the search.
 To continue an interrupted search, repeat the same command with `--resume`
 before `--`. Keep the same pinned packages, environment and GPU. The driver
 checks its scripts, options and external GPU schedule file, then reuses
-accepted points. It does not verify that installed dependencies stayed unchanged.
+accepted points. If fresh confirmation disagrees with a full timing at the
+same size, the search stops and records the confirmation as unaccepted.
+Resuming retries that confirmation. A short probe can still fail a longer
+confirmation and trigger downward refinement. The driver does not verify
+that installed dependencies stayed unchanged.
 
 ## Diagnostics
 

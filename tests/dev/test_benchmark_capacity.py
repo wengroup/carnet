@@ -3,7 +3,6 @@
 import importlib.util
 import json
 import math
-import subprocess
 import sys
 from pathlib import Path
 
@@ -73,7 +72,9 @@ def test_short_success_can_fail_longer_confirmation():
     assert result["smallest_timed_oom"] == 6144
 
 
-def test_resume_fe_after_interrupted_worker(tmp_path, monkeypatch):
+def test_resume_fe_after_interruption_and_conflicting_confirmation(
+    tmp_path, monkeypatch
+):
     out = tmp_path / "run.jsonl"
     argv = [
         "capacity.py",
@@ -88,14 +89,15 @@ def test_resume_fe_after_interrupted_worker(tmp_path, monkeypatch):
     ]
     calls = []
 
-    def run(cmd):
+    def run(pool, cmd, confirmation):
         system = cmd[cmd.index("--system") + 1]
         n = 2 * math.prod(map(int, system[3:].split("x")))
-        calls.append(n)
+        calls.append((n, confirmation))
         if len(calls) == 2:
             raise InterruptedError
         row = dict(step="forces", system=system, atoms=n, edges=n * 58)
-        if n == 1024:
+        first_confirmation = confirmation and calls.count((n, True)) == 1
+        if n == 1024 and not first_confirmation:
             row.update(
                 status="ok", stage="timing", median_ms=1, peak_mib=1, samples_ms=[1] * 8
             )
@@ -103,15 +105,20 @@ def test_resume_fe_after_interrupted_worker(tmp_path, monkeypatch):
             row.update(status="oom", stage="validation")
         Path(cmd[cmd.index("--out") + 1]).write_text(json.dumps(row))
 
-        return subprocess.CompletedProcess(cmd, int(n != 1024))
+        return int(row["status"] == "oom")
 
-    monkeypatch.setattr(capacity.subprocess, "run", run)
+    monkeypatch.setattr(capacity, "_run_point", run)
     monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(InterruptedError):
         capacity.main()
     monkeypatch.setattr(sys, "argv", argv + ["--resume"])
+    with pytest.raises(RuntimeError, match="disagrees"):
+        capacity.main()
+    assert calls == [(1024, False), (2048, False), (2048, False), (1024, True)]
+    assert not json.loads(out.read_text().splitlines()[-1])["accepted"]
+
     capacity.main()
-    assert calls == [1024, 2048, 2048]
+    assert calls[4:] == [(1024, True)]
     assert json.loads(out.read_text().splitlines()[-1])["largest_timed_success"] == 1024
     monkeypatch.setattr(sys, "argv", argv + ["--resume", "--", "--layers", "3"])
     with pytest.raises(SystemExit):

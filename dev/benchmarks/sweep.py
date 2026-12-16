@@ -58,8 +58,8 @@ def main(argv=None):
     if args.trials is None:
         args.trials = 1 if args.preset == "quick" else 3
     matrix = [
-        dict(system=s, L=l, layers=d, channels=f)
-        for s, l, d, f in itertools.product(
+        dict(system=system, L=rank, layers=depth, channels=width)
+        for system, rank, depth, width in itertools.product(
             args.systems, args.L, args.layers, args.channels
         )
     ]
@@ -97,6 +97,8 @@ def main(argv=None):
                 str(Path(__file__).with_name("bench_model.py")),
                 "--model",
                 "full" if implementation == "full" else "compact",
+                "--cache-dir",
+                str(args.out / ".bench-cache"),
                 "--system",
                 case["system"],
                 "--L",
