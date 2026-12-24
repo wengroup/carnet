@@ -2,12 +2,16 @@ from pathlib import Path
 
 from torch import Tensor
 
-from carnet.data.convert import Converter
-from carnet.training.physical_tensor import predict_tensor
+from carnet.data.dataset_phys_tensor import TensorConverter
+from carnet.training.run_phys_tensor import predict_tensor
 
 
 def predict(
-    filename: Path, checkpoint: Path, map_location: str = "cpu", batch_size: int = 10
+    filename: Path,
+    checkpoint: Path,
+    map_location: str = "cpu",
+    batch_size: int = 10,
+    batch_size_mode: str = "graph",
 ) -> dict[int, Tensor]:
     """Predict natural tensors with the EMA weights, without reading labels.
 
@@ -15,10 +19,12 @@ def predict(
         filename: JSON structures or a processed dataset.
         checkpoint: Lightning checkpoint from train_structure.py.
         map_location: Device for prediction, such as `cpu` or `cuda`.
-        batch_size: Number of structures per batch.
+        batch_size: Batch budget in the units selected by batch_size_mode.
+        batch_size_mode: Count structures (``graph``), directed edges (``edge``) or
+            atoms (``node``). A structure exceeding the budget runs alone.
 
     Returns:
-        CPU tensors keyed by rank with shape (structures, multiplicity, 3**rank).
+        CPU tensors keyed by rank with shape (structures, multiplicity, 2 * rank + 1).
     """
     return predict_tensor(
         filename,
@@ -26,10 +32,11 @@ def predict(
         atomic=False,
         map_location=map_location,
         batch_size=batch_size,
+        batch_size_mode=batch_size_mode,
     )
 
 
 if __name__ == "__main__":
     blocks = predict(Path("test.json"), Path("last_epoch.ckpt"))
-    stiffness = Converter("ijkl=jikl=klij").to_ordinary_tensor(blocks)
+    stiffness = TensorConverter("ijkl=jikl=klij").to_cartesian_tensor(blocks)
     print(stiffness[0])

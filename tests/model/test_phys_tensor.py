@@ -1,10 +1,13 @@
+import pytest
 import torch
 from lightning import seed_everything
+from natto.ops import lift
 from natto.utils import is_symmetric, is_traceless
 
-from carnet.data.convert import Converter
-from carnet.model.tensor_model import AtomicTensorModel, StructureTensorModel
+from carnet.data.dataset_phys_tensor import TensorConverter
+from carnet.model.phys_tensor import AtomicTensorModel, StructureTensorModel
 from carnet.utils import get_rotation_matrix
+from tests.helpers import cluster, scramble
 
 
 def test_AtomicTensorModel(batched_config_info):
@@ -38,8 +41,13 @@ def test_AtomicTensorModel(batched_config_info):
 
     assert atomic_tensor[1].shape == (total_num_atoms, 2, 3)
 
-    assert atomic_tensor[2].shape == (total_num_atoms, 1, 9)
-    physical = atomic_tensor[2].unflatten(-1, (3,) * 2).detach().numpy()
+    assert atomic_tensor[2].shape == (total_num_atoms, 1, 5)
+    physical = (
+        (atomic_tensor[2] @ atomic_tensor[2].new_tensor(lift(2)).T)
+        .unflatten(-1, (3,) * 2)
+        .detach()
+        .numpy()
+    )
     assert is_symmetric(physical, start_dim=2)
     assert is_traceless(physical, start_dim=2)
 
@@ -73,13 +81,23 @@ def test_StructureTensorModel(batched_config_info):
 
     assert structure_tensor[0].shape == (num_configs, 2, 1)
 
-    assert structure_tensor[2].shape == (num_configs, 2, 9)
-    physical = structure_tensor[2].unflatten(-1, (3,) * 2).detach().numpy()
+    assert structure_tensor[2].shape == (num_configs, 2, 5)
+    physical = (
+        (structure_tensor[2] @ structure_tensor[2].new_tensor(lift(2)).T)
+        .unflatten(-1, (3,) * 2)
+        .detach()
+        .numpy()
+    )
     assert is_symmetric(physical, start_dim=2)
     assert is_traceless(physical, start_dim=2)
 
-    assert structure_tensor[4].shape == (num_configs, 1, 81)
-    physical = structure_tensor[4].unflatten(-1, (3,) * 4).detach().numpy()
+    assert structure_tensor[4].shape == (num_configs, 1, 9)
+    physical = (
+        (structure_tensor[4] @ structure_tensor[4].new_tensor(lift(4)).T)
+        .unflatten(-1, (3,) * 4)
+        .detach()
+        .numpy()
+    )
     assert is_symmetric(physical, start_dim=2)
     assert is_traceless(physical, start_dim=2)
 
@@ -96,7 +114,7 @@ def test_rotation(config_info):
     R = get_rotation_matrix((30, 45, 60), degrees=True)
     rotated_edge_vector = edge_vector @ R.T
 
-    converter = Converter(symmetry="ijkl=jikl=klij")
+    converter = TensorConverter(symmetry="ijkl=jikl=klij")
 
     # Elastic tensor
     model = StructureTensorModel(
@@ -112,13 +130,13 @@ def test_rotation(config_info):
     # R f(x)
     N = num_atoms.view(1)  # make it a 1D tensor
     nat_tensor = model(edge_vector, edge_idx, atom_type, N)
-    fx = converter.to_ordinary_tensor(nat_tensor)
+    fx = converter.to_cartesian_tensor(nat_tensor)
     fx = fx.squeeze(0)  # remove batch dimension
     Rfx = torch.einsum("ijkl,ai,bj,ck,dl->abcd", fx, R, R, R, R)
 
     # Rotated elastic tensor f(Rx)
     rotated_nat_tensor = model(rotated_edge_vector, edge_idx, atom_type, N)
-    fRx = converter.to_ordinary_tensor(rotated_nat_tensor)
+    fRx = converter.to_cartesian_tensor(rotated_nat_tensor)
     fRx = fRx.squeeze(0)  # remove batch dimension
 
     assert torch.allclose(Rfx, fRx, rtol=1e-5, atol=1e-6)
@@ -164,3 +182,52 @@ def test_inversion(config_info):
             assert torch.allclose(v1, v2, rtol=1e-5, atol=1e-6)
         else:  # odd rank polar tensor, sign changes
             assert torch.allclose(v1, -v2, rtol=1e-5, atol=1e-6)
+
+
+@pytest.mark.usefixtures("float64_default")
+@pytest.mark.parametrize(
+    "model_cls, inversion, sign",
+    [(AtomicTensorModel, "even", 1), (StructureTensorModel, "odd", -1)],
+)
+def test_tensor_inversion(model_cls, inversion, sign):
+    # Rank-2 polar and axial tensors both contain ranks 0, 1 and 2. All three
+    # channels must transform with the same sign even when given a scalar offset.
+    pos, edges = cluster(5)
+    vectors = pos[edges[1]] - pos[edges[0]]
+    types = torch.tensor([0, 1, 2, 0, 1])
+    counts = torch.tensor([5])
+    model = model_cls(
+        F=6,
+        max_L=2,
+        num_atom_types=3,
+        r_cut=4.0,
+        num_layers=2,
+        num_average_neigh=4.0,
+        mode="parity",
+        output_signature={f"{rank}{inversion[0]}": 1 for rank in (0, 1, 2)},
+        output_from_all_layers=True,
+        target_shift={0: torch.tensor(1.0)},
+    )
+    scramble(model)
+    prediction = model(vectors, edges, types, counts)
+    inverted = model(-vectors, edges, types, counts)
+    for rank, value in prediction.items():
+        assert value.abs().max() > 1e-10
+        torch.testing.assert_close(inverted[rank], sign * value)
+
+
+@pytest.mark.parametrize("model_cls", [AtomicTensorModel, StructureTensorModel])
+def test_lite_rejects_axial_vector(model_cls):
+    # The antisymmetric part of shielding requires an even vector.
+    with pytest.raises(ValueError, match="1e"):
+        model_cls(
+            F=6,
+            max_L=2,
+            num_atom_types=3,
+            r_cut=4.0,
+            num_layers=2,
+            num_average_neigh=4.0,
+            mode="parity",
+            tp_path_mode="lite",
+            output_signature={"0e": 1, "1e": 1, "2e": 1},
+        )

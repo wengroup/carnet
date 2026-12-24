@@ -43,7 +43,9 @@ shape unchanged.
 Set `data.save_processed` to `true` to save graphs and labels under
 `./processed/` in the working directory. To reuse them, set the corresponding
 split filenames to the generated `.pt` paths and set `save_processed` to `false`.
-The same processed file supports all three losses.
+The same processed file supports all three losses. Natural blocks store
+only $2\ell+1$ independent components per rank-$\ell$ channel. For elasticity,
+the rank 0, 2 and 4 blocks contain 2, 10 and 9 values per structure, respectively.
 
 The three losses weight errors differently. Voigt counts 36 entries, full Cartesian
 counts 81 entries including symmetry copies, and natural uses the rank weights in
@@ -89,12 +91,12 @@ Load the checkpoint model from the path printed after `Best checkpoint path` to 
 ```python
 from pathlib import Path
 from pymatgen.core.elasticity.elastic import ElasticTensor
-from carnet.data.convert import Converter
+from carnet.data.dataset_phys_tensor import TensorConverter
 from scripts.physical_tensor.predict_structure import predict
 
 checkpoint = Path(input("Best checkpoint path: ").strip())
 blocks = predict(Path("test.json"), checkpoint)
-cartesian = Converter("ijkl=jikl=klij").to_ordinary_tensor(blocks)
+cartesian = TensorConverter("ijkl=jikl=klij").to_cartesian_tensor(blocks)
 first_crystal = ElasticTensor(cartesian[0].cpu().numpy())
 print(first_crystal.voigt.round(2))
 ```

@@ -57,7 +57,9 @@ model:
   # and discard paths that generate axial tensors.
   # The `lite` mode only generates polar tensors, so this flag has no effect there.
   tp_path_mode: full
-  tp_path_polar_only: true # use polar-only paths in both nonmagnetic modes
+  # We recommend setting `tp_path_polar_only` to `true` when `model.mode` is
+  # `no_parity` and to `false` when `model.mode` is `parity`.
+  tp_path_polar_only: true
 
   F: 128 # number of channels
   num_layers: 2 # number of layers

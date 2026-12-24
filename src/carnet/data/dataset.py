@@ -13,7 +13,6 @@ from sklearn.linear_model import LinearRegression
 from torch import Tensor
 from torch.utils.data import ConcatDataset
 from torch_geometric.data import InMemoryDataset
-from torch_geometric.transforms import Compose
 
 from carnet import warnings
 from carnet.data.data import Config, add_reciprocal_indices, magnetic_tensor
@@ -52,15 +51,14 @@ class BaseDataset(InMemoryDataset):
     The below columns are mandatory:
         - `coords`, coordinates of the atoms
         - `atomic_number`, atomic number of the atoms in the periodic table
-        - `energy`, total energy of the system
 
     The below columns are optional:
         - `cell`, supercell vectors of the system; this is typically used for periodic
           crystals, and not needed for molecules.
         - `pbc`, periodic boundary conditions of the system; this is typically used for
           crystals, and not needed for molecules.
-        - `forces`, forces on the atoms
-        - `stress`, stress tensor of the system
+
+    Required labels depend on the prediction task.
     """
 
     def __init__(
@@ -77,9 +75,11 @@ class BaseDataset(InMemoryDataset):
         column_names: Mapping[str, str] | None = None,
         save_processed: bool = False,
         species_map: SpeciesMap | None = None,
+        reciprocal: bool = True,
     ):
         """
         Args:
+            reciprocal: Build reverse-edge pairs for shared radial features.
             species_map: Assign model-specific atom types once after loading.
             filename: Path to a JSON DataFrame or processed .pt dataset.
             r_cut: cutoff radius.
@@ -157,6 +157,9 @@ class BaseDataset(InMemoryDataset):
                 data_list = [data for data in data_list if pre_filter(data)]
             if pre_transform is not None:
                 data_list = [pre_transform(data) for data in data_list]
+            if reciprocal:
+                for graph in data_list:
+                    add_reciprocal_indices(graph)
             if not data_list:
                 raise ValueError("Dataset contains no structures after preprocessing.")
             data, self.slices = self.collate(data_list)
@@ -174,6 +177,16 @@ class BaseDataset(InMemoryDataset):
                     os.fsync(temporary.fileno())
                     # Publish only a complete file, without replacing an existing one.
                     os.link(temporary.name, output)
+
+        if reciprocal and "reciprocal_index" not in self._data:
+            raise ValueError(
+                "Missing reciprocal indices. Regenerate the processed dataset from JSON."
+            )
+        if not reciprocal and "reciprocal_index" in self._data:
+            for key in ("reciprocal_index", "radial_row"):
+                del self._data[key]
+                if self.slices is not None:
+                    del self.slices[key]
 
         if species_map is not None:
             self.set_species(species_map)
@@ -299,12 +312,6 @@ class DatasetIP(BaseDataset):
         unsupported = set(target_names) - self.target_fields
         if unsupported:
             raise ValueError(f"Unsupported IP targets: {sorted(unsupported)}")
-        if reciprocal and Path(filename).suffix.lower() == ".json":
-            pre_transform = (
-                add_reciprocal_indices
-                if pre_transform is None
-                else Compose([pre_transform, add_reciprocal_indices])
-            )
         super().__init__(
             filename=filename,
             target_names=target_names,
@@ -318,17 +325,8 @@ class DatasetIP(BaseDataset):
             column_names=column_names,
             save_processed=save_processed,
             species_map=species_map,
+            reciprocal=reciprocal,
         )
-
-        if reciprocal and "reciprocal_index" not in self._data:
-            raise ValueError(
-                "Missing reciprocal indices. Regenerate the processed dataset from JSON."
-            )
-        if not reciprocal and "reciprocal_index" in self._data:
-            for key in ("reciprocal_index", "radial_row"):
-                del self._data[key]
-                if self.slices is not None:
-                    del self.slices[key]
 
     def _prepare_processed_targets(self, data: dict) -> set[str]:
         targets = set(self.target_names)
@@ -730,120 +728,6 @@ class ConcatDatasetIPMagnetic(ConcatDatasetIP):
     get_magmom_value_range = DatasetIPMagnetic.get_magmom_value_range
 
 
-class DatasetTensor(BaseDataset):
-    """Dataset for tensor property prediction."""
-
-    def set_species(self, species_map: SpeciesMap):
-        """Keep the training species order for normalization and checkpoint export."""
-        super().set_species(species_map)
-        self.species = species_map.atomic_numbers_by_type.tolist()
-
-    def read_data(self, filename: str) -> list[Config]:
-        df = pd.read_json(filename, dtype={"pbc": object})
-
-        def process_a_row(row):
-            y = self._read_targets(row)
-
-            cell = optional_array(row.get("cell"))
-            pbc = optional_array(row.get("pbc"))
-
-            data = Config.from_points(
-                pos=np.asarray(row["coords"]),
-                atomic_number=np.asarray(row["atomic_number"]),
-                pbc=pbc,
-                cell=cell,
-                r_cut=self.r_cut,
-                x=None,
-                y=y,
-                include_edge_vector=True,
-            )
-
-            return data
-
-        configs = df.apply(process_a_row, axis=1).tolist()
-
-        return configs
-
-    def _read_targets(self, row):
-        return _to_numpy({name: row[name] for name in self.target_names})
-
-    def get_shift_and_scale_tensors(
-        self,
-    ) -> tuple[dict[int, Tensor], dict[int, Tensor]]:
-        """Get the shift and scale of tensors of natural tensors.
-
-        Shift is only defined for rank-0 tensors, and it is computed as the mean of
-        the rank-0 tensors.
-
-        Scale are computed for all tensors. For rank-0 tensor, it is the standard
-        deviation. For tensors of rank > 0, it is the root-mean-square of the tensor
-        elements.
-
-        Tensors in self.y of different ranks all have the same shape: (B, F, T), where:
-        `B` is batch dimension, which is always 1 for all the tensors.
-        `F` number of natural tensors (namely seniority) of the tensor decomposition.
-        `T` is the number of tensor elements, and T = 3^l, where l is the rank of the
-        natural tensor.
-        For example, an elastic tensor can be decomposed to two rank-0 natural tensors,
-        two rank-2 natural tensors, and one rank-4 natural tensor. Then F=2,
-        T = 1 for rank-0 tensors; F=2, T = 9 for rank-2 tensors; F=1, T=81 for rank-4
-        tensors.
-
-        In this function, we compute the shift/scale separately for each dim in `F`,
-        and the statistics are computed from the `T` dimension.
-
-        Returns:
-            shifts: {rank, value}. Currently, only rank-0 tensors have shift. The shape
-                of the value tensor is  (F, 1).
-            scales: {rank: value}. The shape of the value tensor is (F, 1).
-        """
-        # TODO, this is hard coded, we get the natural tensor by name search
-        target_names = [n for n in self.target_names if n.endswith("_natural")]
-        if len(target_names) != 1:
-            raise RuntimeError("Only one target name is allowed.")
-
-        return _get_tensor_shifts_and_scales(self, target_names[0])
-
-
-class DatasetAtomicScalar(DatasetTensor):
-    """Read a flat property as one rank-zero tensor per atom.
-
-    Pass ``target_name=None`` to load only the graph inputs for prediction.
-    """
-
-    signature = {0: 1}
-    symmetry = None
-
-    def __init__(self, filename, target_name, species_map=None, **kwargs):
-        self.name = target_name
-        targets = [] if target_name is None else [target_name + "_natural"]
-        super().__init__(filename, targets, species_map=species_map, **kwargs)
-
-    def _read_targets(self, row):
-        if self.name is None:
-            return {}
-
-        values = np.asarray(row[self.name], dtype=float)
-        if values.shape != (len(row["atomic_number"]),):
-            raise ValueError(f"{self.name} must contain one scalar per atom.")
-
-        return {self.target_names[0]: {"0": values.reshape(-1, 1, 1)}}
-
-    def get_shift_and_scale_tensors(self):
-        """Return the per-species mean and population standard deviation at rank zero."""
-        values = self._data.y[self.target_names[0]]["0"]
-        types = self._data.atom_type
-        shifts = values.new_zeros(len(self.species), 1, 1)
-        scales = torch.ones_like(shifts)
-        for species in types.unique():
-            std, mean = torch.std_mean(values[types == species], correction=0)
-            shifts[species] = mean
-            if std > 0:
-                scales[species] = std
-
-        return {0: shifts}, {0: scales}
-
-
 def optional_array(value):
     """Return None for a missing array column or a pandas scalar null."""
     if pd.api.types.is_scalar(value) and pd.isna(value):
@@ -961,59 +845,6 @@ def linear_fit_atomic_energy(
     fitted_energies = torch.tensor(model.predict(X), dtype=torch.get_default_dtype())
 
     return atomic_energy, fitted_energies
-
-
-def _get_tensor_shifts_and_scales(self, name):
-    """
-    Each tensor in self.y[name] has shape (B, F, T), where:
-      - B is the number of batches, which is 1 for structure tensors, and can be > 1 for
-        atomic tensors where each configuration consists of multiple atomic tensors;
-      - F is the number of natural tensors (namely seniority) of the same rank. For
-        example, an elastic tensor can be decomposed to two rank-0 natural tensors,
-        two rank-2 natural tensors, and one rank-4 natural tensor. Then for rank-0 and
-        rank-2 tensors, F=2; for rank-4 tensors, F=1.
-      - T is the number of tensor elements, which is 3^l, where l is the rank of the
-        natural tensor.
-
-    For rank=0, we compute a shift and scale.
-      - shift: mean over all values in the dataset
-      - scale: standard deviation over values in the dataset
-    For each rank>0, we compute the root-mean-square of all tensor norms (not elements)
-    in the dataset. This will ensure that each rank has equal weight during training.
-      Roughly, doing the following:
-        scale = sqrt( sum(tensor_elements^2) / (N * B * F))
-    where N is the number of configurations. Note, no T in the denominator, because we
-    are normalizing by the tensor norm, not the tensor elements.
-
-
-    """
-    # Note, the key of y[name] is an integer that is represented as a string
-    rank_0_vals = []
-    scales = {rank: 0 for rank, _ in self[0].y[name].items() if rank != "0"}
-    num_rank_n = {rank: 0 for rank in scales.keys()}
-
-    for config in self:
-        d = config.y[name]
-        for rank, val in d.items():
-            assert val.ndim == 3, "The tensor should have 3 dimensions: (B, F, T)."
-            if rank == "0":
-                rank_0_vals.append(val)
-            else:
-                # sum of squares over B, F, T dims
-                scales[rank] += val.pow(2).sum()
-                num_rank_n[rank] += val.shape[0] * val.shape[1]  # B * F
-
-    scales = {int(rank): (v / num_rank_n[rank]).sqrt() for rank, v in scales.items()}
-
-    # Scale and shift of rank 0 tensors
-    if rank_0_vals:
-        rank_0_vals = torch.cat(rank_0_vals)
-        scales[0] = torch.std(rank_0_vals)
-        shifts = {0: torch.mean(rank_0_vals)}
-    else:
-        shifts = {}
-
-    return shifts, scales
 
 
 def _squared_moment(magmom: Tensor) -> Tensor:

@@ -5,7 +5,7 @@ from lightning import LightningModule
 from torch import nn
 
 from carnet.model.readout import OneBodyMagneticEnergy
-from carnet.training.utils import load_model
+from carnet.training.utils import restore_model
 
 
 class _ModelWithBuffer(nn.Module):
@@ -23,7 +23,7 @@ class _LitModel(LightningModule):
         self.ema = EMA(model, beta=0.9)
 
 
-def test_load_model_preserves_overridden_model_buffers(tmp_path):
+def test_restore_model_preserves_overridden_model_buffers(tmp_path):
     model = _ModelWithBuffer(2.0)
     model.weight.data.fill_(3.0)
     lit_model = _LitModel(model, other_hparams={"model": {"scale": 2.0}})
@@ -35,10 +35,10 @@ def test_load_model_preserves_overridden_model_buffers(tmp_path):
     checkpoint_path = tmp_path / "model.ckpt"
     torch.save(checkpoint, checkpoint_path)
 
-    loaded = load_model(
+    loaded = restore_model(
         _LitModel,
         _ModelWithBuffer,
-        checkpoint_path,
+        torch.load(checkpoint_path, weights_only=True),
         overrides={"other_hparams": {"model": {"scale": 5.0}}},
         params_load_mode="ema",
     )
@@ -48,7 +48,7 @@ def test_load_model_preserves_overridden_model_buffers(tmp_path):
     assert loaded.ema.ema_model.scale.item() == 5.0
 
 
-def test_load_model_accepts_non_model_overrides(tmp_path):
+def test_restore_model_accepts_non_model_overrides(tmp_path):
     model = _ModelWithBuffer(2.0)
     lit_model = _LitModel(model, other_hparams={"model": {"scale": 2.0}})
     checkpoint = {
@@ -59,10 +59,10 @@ def test_load_model_accepts_non_model_overrides(tmp_path):
     checkpoint_path = tmp_path / "model.ckpt"
     torch.save(checkpoint, checkpoint_path)
 
-    loaded = load_model(
+    loaded = restore_model(
         _LitModel,
         _ModelWithBuffer,
-        checkpoint_path,
+        torch.load(checkpoint_path, weights_only=True),
         overrides={"other_hparams": {"label": "updated"}},
     )
 
@@ -76,7 +76,7 @@ def test_magnetic_one_body_shift_is_not_checkpointed():
     assert "W" not in module.state_dict()
 
 
-def test_load_model_resets_ema_state(tmp_path):
+def test_restore_model_resets_ema_state(tmp_path):
     """`reset_ema` zeroes the EMA step and clears the initialized flag, so fine-tuning
     starts a fresh averaging schedule from the loaded EMA weights."""
     model = _ModelWithBuffer(2.0)
@@ -94,10 +94,10 @@ def test_load_model_resets_ema_state(tmp_path):
     checkpoint_path = tmp_path / "model.ckpt"
     torch.save(checkpoint, checkpoint_path)
 
-    loaded = load_model(
+    loaded = restore_model(
         _LitModel,
         _ModelWithBuffer,
-        checkpoint_path,
+        torch.load(checkpoint_path, weights_only=True),
         params_load_mode="ema",
         reset_ema=True,
     )

@@ -8,7 +8,7 @@ def as_cutoff_tensor(value, name: str) -> Tensor:
     """Normalize a public cutoff input to a float tensor.
 
     This is the float-to-tensor adapter at the public model boundary
-    (``Potential*`` / ``*TensorModel`` / ``MultiTaskModel``). Configs and
+    (``Potential*`` / ``*TensorModel``). Configs and
     direct callers pass plain Python numbers; the internals (backbones, bases) expect
     tensors with explicit shape semantics — a 0-D tensor for a value shared by all
     atoms, a 1-D tensor for per-species values indexed by atomic number. This helper

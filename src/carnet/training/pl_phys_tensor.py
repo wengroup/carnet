@@ -1,8 +1,4 @@
-"""Lightning model for predicting tensorial properties of materials and molecules.
-
-This is supposed to be used with the `carnet.model.tensor.StructureTensorModel`
-and `carnet.model.tensor.AtomicTensorModel` models.
-"""
+"""Lightning training for atomic and structure-level physical properties."""
 
 from typing import Any
 
@@ -11,17 +7,23 @@ from ema_pytorch import EMA
 from lightning import LightningModule
 from lightning.pytorch.cli import instantiate_class
 from torch import Tensor, nn
-from torchmetrics import MeanAbsoluteError, MeanSquaredError
+from torchmetrics import MeanAbsoluteError, MeanMetric, MeanSquaredError
 
-from carnet.data.convert import Converter
+from carnet.data.dataset_phys_tensor import TensorConverter
 from carnet.model.elastic import get_voigt_projection_tensor
 
 
-class BaseLitModule(LightningModule):
-    """
-    Base lightning model for predicting tensorial properties of materials and molecules.
+class PhysicalTensorLightningModule(LightningModule):
+    """Train and evaluate an atomic or structure tensor model and its EMA copy.
 
-    This should not be used directly, but should be subclassed by the specific models.
+    Args:
+        model: AtomicTensorModel or StructureTensorModel producing natural tensors.
+        loss_hparams: Target, representation, loss type and optional rank weights.
+        metrics_hparams: Error metric used for reporting.
+        optimizer_hparams: Lightning optimizer settings.
+        lr_scheduler_hparams: Learning rate scheduler settings.
+        ema_hparams: Exponential moving average settings.
+        other_hparams: Model and dataset settings saved for checkpoint restoration.
     """
 
     def __init__(
@@ -72,7 +74,7 @@ class BaseLitModule(LightningModule):
         # metrics for natural tensors
         self.metrics = nn.ModuleDict(
             {
-                f"metrics_{mode}_{rank}": MetricClass()
+                f"metrics_{mode}_{rank}": MeanMetric(nan_strategy="disable")
                 for mode in ["train", "val", "test", "val_ema", "test_ema"]
                 for rank in self.loss_hparams["target_signature"]
             }
@@ -102,7 +104,7 @@ class BaseLitModule(LightningModule):
             # values needed to convert natural tensors to cartesian tensors
             if symmetry is None:
                 raise ValueError('"target_symmetry" must be provided in loss_hparams.')
-            self.converter = Converter(symmetry)
+            self.converter = TensorConverter(symmetry)
 
         else:
             raise ValueError(f"Unknown loss representation: {self.representation}")
@@ -122,36 +124,22 @@ class BaseLitModule(LightningModule):
             self.register_buffer("M", None)
 
     def forward(self, batch):
-        """Compute model output."""
-
-        # Atomic selector only needed for atomic tensor model, not for structure tensor
-        # model.
-        atomic_selector = (
-            None if "atomic_selector" not in batch.y else batch.y["atomic_selector"]
-        )
-
-        return self.model(
-            edge_vector=batch.edge_vector,
-            edge_idx=batch.edge_index,
-            atom_type=batch.atom_type,
-            num_atoms=batch.num_atoms,
-            atomic_selector=atomic_selector,
-            batch=batch.batch,
-        )
+        """Predict natural tensor blocks using the online weights."""
+        return self._forward(batch, self.model)
 
     def forward_ema(self, batch):
-        """Same as `forward, but use the EMA model instead of the original model."""
+        """Predict natural tensor blocks using the EMA weights."""
+        return self._forward(batch, self.ema)
 
-        atomic_selector = (
-            None if "atomic_selector" not in batch.y else batch.y["atomic_selector"]
-        )
-        return self.ema(
+    def _forward(self, batch, func):
+        return func(
             edge_vector=batch.edge_vector,
             edge_idx=batch.edge_index,
             atom_type=batch.atom_type,
             num_atoms=batch.num_atoms,
-            atomic_selector=atomic_selector,
+            atomic_selector=batch.y.get("atomic_selector"),
             batch=batch.batch,
+            reciprocal=getattr(batch, "reciprocal", None),
         )
 
     def training_step(self, batch, batch_idx):
@@ -211,8 +199,8 @@ class BaseLitModule(LightningModule):
         else:
             pred = None
 
-        metrics_eam = self.compute_metrics(pred_nat, ref_nat, pred, ref, mode + "_ema")
-        metrics.update(metrics_eam)
+        metrics_ema = self.compute_metrics(pred_nat, ref_nat, pred, ref, mode + "_ema")
+        metrics.update(metrics_ema)
 
         self.log_dict(
             metrics,
@@ -223,14 +211,36 @@ class BaseLitModule(LightningModule):
         )
 
     def compute_loss_nat(self, pred: dict, ref: dict):
-        """
-        Total loss:
-            loss_total = loss
-        """
-        raise NotImplementedError("Subclass must implement this method.")
+        """Sum rank losses with the configured weights."""
+        losses = {}
+        kind = self.loss_hparams["type"]
+        for rank, value in pred.items():
+            error = value - ref[str(rank)]
+            loss = self._rank_error(rank, error, kind).mean()
+            losses[f"train/loss_rank-{rank}"] = self.loss_hparams["ratio"][rank] * loss
+
+        losses["train/loss_total"] = sum(losses.values())
+
+        return losses
+
+    def _rank_error(self, rank, error, kind):
+        # Preserve the component mean over all 3**rank entries, including repeats.
+        if kind == "mse":
+            if rank < 2:
+                return error.square()
+
+            return self.converter.squared_norm(rank, error) / 3**rank
+
+        if rank >= 2:
+            error = self.converter.components(rank, error)
+
+        if kind == "huber":
+            return self.loss_func(error, torch.zeros_like(error))
+
+        return error.abs()
 
     def compute_loss_cart(self, pred: Tensor, ref: Tensor):
-        raise NotImplementedError("Subclass must implement this method.")
+        return {"train/loss_total": self.loss_func(pred, ref)}
 
     def compute_metrics(
         self,
@@ -248,15 +258,25 @@ class BaseLitModule(LightningModule):
 
         return metrics
 
+    @torch.no_grad()
     def compute_metrics_nat(self, pred: dict, ref: dict, mode: str):
-        """
-        MAE:
-            MAE = mean_k |E_pred - E_ref|
-        """
-        raise NotImplementedError("Subclass must implement this method.")
+        """Accumulate component errors for each rank across the epoch."""
+        metrics = {}
+        for rank, value in pred.items():
+            metric = self.metrics[f"metrics_{mode}_{rank}"]
+            error = self._rank_error(rank, value - ref[str(rank)], self.metrics_type)
+            # Count each structure or selected atom once, including short batches.
+            metric.update(error.flatten(1).mean(1))
+            metrics[f"{mode}/{self.metrics_type}_rank-{rank}"] = metric
+
+        return metrics
 
     def compute_metrics_cart(self, pred: Tensor, ref: Tensor, mode: str):
-        raise NotImplementedError("Subclass must implement this method.")
+        name = f"metrics_{mode}_cartesian"
+        # Natto can return strided Cartesian axes. TorchMetrics uses view(-1).
+        self.metrics_cartesian[name](pred.contiguous(), ref.contiguous())
+
+        return {f"{mode}/{self.metrics_type}_cartesian": self.metrics_cartesian[name]}
 
     def optimizer_step(self, *args, **kwargs):
         super().optimizer_step(*args, **kwargs)
@@ -299,64 +319,9 @@ class BaseLitModule(LightningModule):
         Convert the predicted tensors to Cartesian tensors.
         """
 
-        # Convert to Voigt tensor if needed
-        if self.M is not None:
-            # Convert natural tensors to Cartesian tensors (n_configs, 3**rank)
-            pred = self.converter.to_ordinary_tensor(pred, flatten_tensor_dim=True)
-            # shape (n_configs, 6*6)
-            pred = torch.matmul(pred, self.M)
-        else:
-            # Convert natural tensors to Cartesian tensors (n_configs, 3,3,...,3)
-            pred = self.converter.to_ordinary_tensor(pred, flatten_tensor_dim=False)
+        if self.M is None:
+            return self.converter.to_cartesian_tensor(pred)
 
-        return pred
-
-
-class StructureTensorLitModule(BaseLitModule):
-    def compute_loss_nat(self, pred: dict, ref: dict):
-        """
-        Weighted MSE loss.
-        """
-        losses = {}
-        for rank in pred:
-            p = pred[rank]
-            r = ref[str(rank)]
-
-            ratio = self.loss_hparams["ratio"][rank]
-            losses[f"train/loss_rank-{rank}"] = ratio * self.loss_func(p, r)
-
-        losses["train/loss_total"] = sum(losses.values())
-
-        return losses
-
-    def compute_loss_cart(self, pred: Tensor, ref: Tensor):
-        return {"train/loss_total": self.loss_func(pred, ref)}
-
-    def compute_metrics_nat(self, pred: dict, ref: dict, mode: str):
-        """
-        MAE:
-            MAE = mean_k |E_pred - E_ref|
-        """
-        metrics = {}
-        for rank in pred:
-            p = pred[rank]
-            r = ref[str(rank)]
-
-            # call the metric object
-            name = f"metrics_{mode}_{rank}"
-            self.metrics[name](p, r)
-
-            # record the metric object to return
-            metrics[f"{mode}/{self.metrics_type}_rank-{rank}"] = self.metrics[name]
-
-        return metrics
-
-    def compute_metrics_cart(self, pred: Tensor, ref: Tensor, mode: str):
-        name = f"metrics_{mode}_cartesian"
-        # Natto can return strided Cartesian axes. TorchMetrics uses view(-1).
-        self.metrics_cartesian[name](pred.contiguous(), ref.contiguous())
-
-        return {f"{mode}/{self.metrics_type}_cartesian": self.metrics_cartesian[name]}
-
-
-AtomicTensorLitModule = StructureTensorLitModule
+        return (
+            self.converter.to_cartesian_tensor(pred, flatten_tensor_dim=True) @ self.M
+        )

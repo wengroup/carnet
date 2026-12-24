@@ -1,20 +1,53 @@
-"""Utilities for loading and managing Lightning checkpoints and models."""
+"""Shared Lightning trainer setup, evaluation and checkpoint restoration."""
 
 import subprocess
 from pathlib import Path
 
 import torch
+from lightning import Trainer
 from lightning.pytorch.cli import instantiate_class as lit_instantiate_class
 
-from carnet.backends.profiles import (
-    inference_settings,
-    read_execution_profile,
-    warn_if_checkpoint_untuned,
-)
+from carnet.utils import timer
+
+
+def build_trainer(trainer_config: dict) -> Trainer:
+    """Build a Lightning trainer with its configured callbacks and logger.
+
+    Args:
+        trainer_config: Options from the trainer section of the physics YAML.
+
+    Returns:
+        The trainer for fitting and checkpoint evaluation.
+    """
+    options = trainer_config.copy()
+    for key in ("callbacks", "logger"):
+        if isinstance(options.get(key), (dict, list)):
+            options[key] = instantiate_class(options[key])
+
+    return Trainer(**options)
+
+
+def evaluate_best_checkpoint(trainer: Trainer, test_loader, val_loader):
+    """Report test and validation results for the best checkpoint.
+
+    Args:
+        trainer: Fitted trainer with a checkpoint callback.
+        test_loader: Test dataloader.
+        val_loader: Validation dataloader.
+    """
+    with timer("testing the best model"):
+        out = trainer.test(ckpt_path="best", dataloaders=test_loader)
+    print("Best model test results:", out)
+    print(f"Best checkpoint path: {trainer.checkpoint_callback.best_model_path}")
+
+    # Validation results on the best model
+    with timer("validating the best model"):
+        out = trainer.validate(ckpt_path="best", dataloaders=val_loader)
+    print("Best model val results:", out)
 
 
 def instantiate_class(d: dict | list[dict]):
-    """Instantiate one or a list of LightningModule classes from a dictionary."""
+    """Instantiate callbacks or loggers from one configuration or a list."""
     args = tuple()  # no positional args
     if isinstance(d, dict):
         return lit_instantiate_class(args, d)
@@ -24,147 +57,115 @@ def instantiate_class(d: dict | list[dict]):
         raise ValueError(f"Cannot instantiate class from {d}")
 
 
-def load_potential_checkpoint(checkpoint: Path, map_location=None, **options):
-    """Restore the potential and its Lightning module.
+def load_potential_checkpoint(
+    checkpoint: Path,
+    map_location=None,
+    *,
+    backend: str | None = None,
+    dtype: torch.dtype | None = None,
+    overrides: dict | None = None,
+    params_load_mode: str = "separate",
+    reset_ema: bool = False,
+):
+    """Restore a potential and its Lightning module.
 
     Args:
         checkpoint: Path to the saved training checkpoint.
-        map_location: Torch device for the restored weights.
-        **options: Overrides and weight selection accepted by load_model.
+        map_location: Device for the restored weights.
+        backend: Execution profile override. Defaults to the saved settings.
+        dtype: Construction dtype for fine-tuning. Defaults to the embedding dtype.
+        overrides: Lightning settings for fine-tuning. Entries in
+            ``other_hparams.model`` override individual saved model settings.
+        params_load_mode: Keep online and EMA weights separate (``"separate"``) or
+            use the online (``"running"``) or EMA (``"ema"``) weights for both.
+        reset_ema: Restart the EMA schedule without discarding the loaded weights.
 
     Returns:
         Lightning module for the checkpoint's symmetry mode.
     """
+    from carnet.backends.profiles import (
+        inference_settings,
+        read_execution_profile,
+        warn_if_checkpoint_untuned,
+    )
     from carnet.model.ip import build_potential
 
     from .pl_ip import PotentialLightningModule
 
-    return load_model(
-        PotentialLightningModule, build_potential, checkpoint, map_location, **options
-    )
+    saved = torch.load(checkpoint, map_location=map_location, weights_only=True)
 
-
-def load_model(
-    lit_model_cls,
-    model_cls,
-    checkpoint: Path,
-    map_location: str = None,
-    overrides: dict | None = None,
-    params_load_mode: str = "separate",
-    reset_ema: bool = False,
-    *,
-    backend: str | None = None,
-    dtype: torch.dtype | None = None,
-):
-    """
-    Load the lightning module from checkpoint.
-
-    This will restore the lightning module. It first creates a new instance of
-    `lit_model_cls` using the same hyperparameters saved in the checkpoint (override
-    them if `overrides` is provided, and then loads model parameters (including ema)
-    from the state dict of the checkpoint. Dataset-derived model buffers that may be
-    overridden during finetuning must be registered with ``persistent=False`` so the
-    checkpoint does not overwrite the values used to construct the model.
-
-    Currently, the lighting module (e.g. PotentialLightningModule) takes as
-    arguments the below hyperparameters:
-    - model and ema model. Both are created and parameters loaded from state dict.
-    - `loss` and `metrics`. They will be created, but no internal states to load.
-    - `ema`. The ema instance will be created and its internal states (`initted` and
-       `step`) will be restored from the state dict.
-    - `optimizer` and `lr_scheduler`. They will be created; however, this only creates
-       the optimizer and lr_scheduler instances, but not load their states
-       (e.g. momentum, learning rate, etc) from the checkpoint. These can be done by
-       trainer.fit(ckpt_path=checkpoint) if you want to restore the training state.
-       Also trainer.fit(ckpt_path=checkpoint) will restore the epoch, global step, etc.
-
-    Note, if trainer.fit(ckpt_path=checkpoint) is called after this function, settings
-    like `overrides` and `params_load_mode` will not be effective, as they will be
-    overwritten by the checkpoint loaded by the trainer.
-
-    Args:
-        lit_model_cls: the Lightning model class, e.g. `PotentialLightningModule`
-        model_cls: constructor for the PyTorch model. Use `build_potential` for IP checkpoints
-        backend: Optional backend override for compact interatomic potentials.
-        checkpoint: path to the checkpoint
-        map_location: device to load the model to
-        overrides: additional hyperparameters to override these saved in the checkpoint.
-            They will be used to instantiate the lightning module, instead of the ones
-            saved in the checkpoint. Accepts a dictionary of hyperparameters, each
-            should be of the same format as defined in the __init__ method of the
-            `lit_model_cls`.
-        params_load_mode: The checkpoint stores two set of parameters: "running"
-            parameters and "ema" parameters. This specifies how to load the parameters
-            into the model and the ema model.
-            - "separate": load the "running" parameters into the model and the "ema"
-               parameters into the ema model. This is good for resuming training.
-            - "running": load the "running" parameters into both the model and the ema
-               model.
-            - "ema": load the "ema" parameters into both the model and the ema model.
-              This is good for evaluation or inference, as the "ema" parameters usually
-              have better performance than the "running" parameters. This is typically
-              better than "running" for finetuning as well, as the "ema" parameters are
-              usually more stable than the "running".
-        dtype: Construction dtype for a warm start. Compact inference defaults to the checkpoint dtype.
-        reset_ema: Whether to reset the internal EMA step to zero and mark EMA as
-            uninitialized after loading the checkpoint, so its averaging schedule
-            starts from scratch. This can be useful for fine-tuning.
-    """
-
-    # Create a pure PyTorch `model_cls` model
-    # Note, we cannot simply do load_from_checkpoint(checkpoint) to load the model.
-    # We have to first create a pure `model_cls` model and pass it to
-    # load_from_checkpoint. This is because in `lit_model_cls`, we pass `model` as a
-    # positional argument to the `__init__` method, and it is not saved in the
-    # checkpoint.
-    # For more, see the `encoder` example here:
-    # https://lightning.ai/docs/pytorch/stable/common/checkpointing_basic.html#initialize-with-other-parameters
-    d = torch.load(checkpoint, map_location=map_location, weights_only=True)
-    model_hparams = d["hyper_parameters"]["other_hparams"]["model"]
-
-    from carnet.model.ip import PotentialBase, build_potential
-
-    is_potential = model_cls is build_potential or (
-        isinstance(model_cls, type) and issubclass(model_cls, PotentialBase)
-    )
-
-    # Update model_hparams from the checkpoint with values provided in `override`.
-    # Of course, most model_hparams (e.g. channel size) should never be overridden,
-    # but some (e.g. atomic energy shift) can be overridden, e.g.,  for finetuning.
-    overrides = overrides or {}
-    if overrides:
-        model_hparams_overrides = overrides.get("other_hparams", {}).get("model")
-        if model_hparams_overrides:
-            for k, v in model_hparams_overrides.items():
-                model_hparams[k] = v
-
-            # Add model_hparams back to other_hparams, to be saved to checkpoint file
-            overrides["other_hparams"]["model"] = model_hparams
-
-    # Create model
-    if backend is not None:
-        if not is_potential:
-            raise ValueError("Backend overrides require compact storage")
-        settings = inference_settings(
-            read_execution_profile(backend), model_hparams.get("mode", "no_parity")
-        )
-        model_hparams = model_hparams | settings
-    if is_potential:
+    def make_potential(**settings):
+        if backend is not None:
+            settings.update(
+                inference_settings(
+                    read_execution_profile(backend), settings.get("mode", "no_parity")
+                )
+            )
         warn_if_checkpoint_untuned(
-            model_hparams, d["hyper_parameters"]["other_hparams"], backend, map_location
+            settings, saved["hyper_parameters"]["other_hparams"], backend, map_location
         )
+
+        return build_potential(**settings)
+
     previous_dtype = torch.get_default_dtype()
     try:
-        if is_potential:
-            torch.set_default_dtype(
-                dtype or d["state_dict"]["model.backbone.atom_embedding.weight"].dtype
-            )
-        model = model_cls(**model_hparams)
-        lit_model = lit_model_cls.load_from_checkpoint(
-            checkpoint, map_location=map_location, model=model, **overrides
+        torch.set_default_dtype(
+            dtype or saved["state_dict"]["model.backbone.atom_embedding.weight"].dtype
+        )
+        module = restore_model(
+            PotentialLightningModule,
+            make_potential,
+            saved,
+            overrides=overrides,
+            params_load_mode=params_load_mode,
+            reset_ema=reset_ema,
         )
     finally:
         torch.set_default_dtype(previous_dtype)
+
+    return module
+
+
+def restore_model(
+    lit_model_cls,
+    model_cls,
+    checkpoint: dict,
+    *,
+    overrides: dict | None = None,
+    params_load_mode: str = "separate",
+    reset_ema: bool = False,
+):
+    """Restore a CarNet Lightning module from an already loaded checkpoint.
+
+    Use Trainer.fit with ckpt_path to resume optimizer, scheduler and epoch state.
+    Dataset-derived buffers that can change during fine-tuning must be registered
+    with persistent=False so loading the weights preserves their new values.
+
+    Args:
+        lit_model_cls: Lightning module class.
+        model_cls: Constructor for the underlying PyTorch model.
+        checkpoint: Dictionary returned by torch.load.
+        overrides: Replacement Lightning hyperparameters for fine-tuning.
+        params_load_mode: Use separate, running or EMA weights.
+        reset_ema: Restart the EMA schedule.
+
+    Returns:
+        The module with online and EMA weights restored.
+    """
+    hparams = checkpoint["hyper_parameters"]
+    settings = hparams["other_hparams"]["model"]
+    if overrides:
+        other = overrides.get("other_hparams", {})
+        if other.get("model"):
+            settings = settings | other["model"]
+            overrides = overrides | {"other_hparams": other | {"model": settings}}
+        hparams = hparams | overrides
+
+    model = model_cls(**settings)
+    lit_model = lit_model_cls(model=model, **hparams)
+    state = checkpoint["state_dict"]
+    lit_model.load_state_dict(state)
+    lit_model.to(next(iter(state.values())).device)
 
     # How model params and ema params are loaded
     if params_load_mode == "separate":
@@ -259,17 +260,6 @@ def update_checkpoint(
 
 
 if __name__ == "__main__":
-    # from carnet.model.ip import build_potential
-    # from carnet.training.pl_ip import PotentialLightningModule
-    #
-    # lit_model = load_model(
-    #     PotentialLightningModule,
-    #     build_potential,
-    #     "/Users/mjwen/Packages/carnet/scripts/last_epoch.ckpt",
-    # )
-    #
-    # compile_model(lit_model)
-
     update_checkpoint(
         "/Users/mjwen/Packages/carnet/scripts/last_epoch.ckpt",
         {

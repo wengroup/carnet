@@ -1,31 +1,64 @@
-import os
-from pathlib import Path
-from pprint import pprint
+"""Train a structure tensor model from a YAML configuration."""
 
-from carnet.training.config import read_config
-from carnet.training.physical_tensor import train_tensor
+from pathlib import Path
+
+import torch
+from lightning import seed_everything
+
+from carnet.training.config import read_cli_config
+from carnet.training.config_phys_tensor import resolve_model_config
+from carnet.training.run_phys_tensor import (
+    build_tensor_model,
+    get_dataloaders,
+    load_tensor_checkpoint,
+)
+from carnet.training.utils import build_trainer, evaluate_best_checkpoint
 
 
 def main(config: dict):
-    """Train or resume a structure tensor model and evaluate the best checkpoint.
+    """Train or resume a structure tensor model and evaluate its best checkpoint.
 
     Args:
-        config: Training settings from the structure property YAML.
+        config: Training settings from the physical tensor YAML.
+
+    Returns:
+        The Lightning trainer after training and evaluation.
     """
-    train_tensor(config, atomic=False)
+    seed_everything(config["seed_everything"])
+
+    checkpoint_path = config.get("checkpoint_path")
+    data = config["data"]
+    if checkpoint_path:
+        model, saved_data = load_tensor_checkpoint(checkpoint_path, atomic=False)
+        # Keep the original embedding rows and cutoff when resuming on a new split.
+        data = dict(
+            data, atomic_number=saved_data["atomic_number"], r_cut=saved_data["r_cut"]
+        )
+    else:
+        torch.set_default_dtype(getattr(torch, config.get("default_dtype", "float32")))
+
+    train_loader, val_loader, test_loader = get_dataloaders(data, atomic=False)
+
+    if not checkpoint_path:
+        settings = resolve_model_config(config, train_loader.dataset)
+        model = build_tensor_model(settings, atomic=False)
+
+    trainer = build_trainer(config["trainer"])
+    trainer.fit(
+        model,
+        train_dataloaders=train_loader,
+        val_dataloaders=val_loader,
+        ckpt_path=checkpoint_path,
+    )
+    trainer.save_checkpoint("./last_epoch.ckpt")
+    evaluate_best_checkpoint(trainer, test_loader, val_loader)
+
+    return trainer
 
 
 if __name__ == "__main__":
-    config_file = Path(__file__).resolve().parent / "configs" / "elastic.yaml"
-    # config_file = (
-    #     Path(__file__).resolve().parent / "configs" / "polarizability.yaml"
-    # )
-    # config_file = Path(__file__).resolve().parent / "configs" / "dipole_moment.yaml"
-
-    config = read_config(config_file)
-    pprint(config)
-
-    # Set wandb proxy
-    os.environ["WANDB_BASE_URL"] = config.pop("wandb_base_url")
-
+    config = read_cli_config(
+        Path(__file__).with_name("configs") / "elastic.yaml",
+        "Train a structure tensor model.",
+    )
     main(config)

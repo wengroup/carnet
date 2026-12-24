@@ -1,4 +1,4 @@
-"""Config handling shared by the interatomic-potential training scripts.
+"""Training configuration loading and interatomic potential settings.
 
 The scripts read a plain ``dict`` config (see :func:`read_config`) and then resolve the
 dataset-dependent fields of the ``data`` and ``model`` sections before building the
@@ -19,10 +19,13 @@ finetuning-consistency warning registry (`consistency_warning` and its tables) a
 end.
 """
 
+import argparse
 import itertools
+import os
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from pprint import pprint
 
 import pandas as pd
 import torch
@@ -280,6 +283,26 @@ def resolve_model_with_base_common(
             **resolved_values,
         },
     )
+
+
+def read_cli_config(default_config: Path, description: str) -> dict:
+    """Read the selected training configuration and apply its logging settings.
+
+    Args:
+        default_config: Physics YAML used when no path is supplied.
+        description: Description shown in the command-line help.
+
+    Returns:
+        The configuration passed to training or fine-tuning.
+    """
+    parser = argparse.ArgumentParser(description=description)
+    parser.add_argument("config", nargs="?", type=Path, default=default_config)
+    config = read_config(parser.parse_args().config)
+    pprint(config)
+    if url := config.pop("wandb_base_url", None):
+        os.environ["WANDB_BASE_URL"] = url
+
+    return config
 
 
 def read_config(path: Path) -> dict:

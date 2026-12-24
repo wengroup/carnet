@@ -1,75 +1,132 @@
 seed_everything: 35
 default_dtype: float32
-checkpoint_path: null # path to checkpoint to restore from; if `null`, train from scratch
+
+# Leave `null` to train from scratch. To resume, give the path to a Lightning
+# checkpoint (.ckpt). The checkpoint supplies the model, species order and cutoff.
+checkpoint_path: null
 
 data:
-  # One Cartesian matrix of shape (3, 3) per structure.
+  # `target_name` identifies the label column in each JSON record.
+  # One Cartesian polarizability matrix of shape (3, 3) per structure.
+  # `ij=ji` assumes a symmetric matrix. Supply all nine entries.
   target_name: polarizability_tensor
   target_symmetry: ij=ji
-  save_processed: false # Set to true to save graphs and Natto labels under ./processed/.
 
+  # This small example reuses one file. Use separate training, validation and
+  # test sets to measure generalization. Each file can be raw JSON or processed `.pt`.
   trainset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/ethanol_tensor/20250730/ethanol_n20.json
   valset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/ethanol_tensor/20250730/ethanol_n20.json
   testset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/ethanol_tensor/20250730/ethanol_n20.json
-  r_cut: 5.0
+
+  # CarNet uses Natto to decompose the Cartesian labels during preprocessing.
+  # Set `save_processed` to `true` to save graphs and labels under ./processed/
+  # in the working directory. To reuse them, point the filenames above to the
+  # saved `.pt` files. Reading JSON always runs preprocessing.
+  save_processed: false
+
+  r_cut: 5.0 # neighbor cutoff in the same units as the coordinates
+
+  # `batch_size_mode` sets the units for the three batch sizes below.
+  #   `graph` counts structures per batch.
+  #   `edge` sets a budget on the total number of directed neighbor edges.
+  #   `node` sets a budget on the total number of atoms in the structures.
+  # Both budgets keep structures intact. An oversized structure runs alone.
+  # Set `eval_batch_size_mode` to use different units for validation and testing.
+  batch_size_mode: graph
   train_batch_size: 8
   val_batch_size: 8
   test_batch_size: 8
 
 model:
-  # general
-  tp_path_mode: full # options: `full`, `lite`, `camp`
-  F: 8 # number of channels
-  num_layers: 2 # number of layers
-  num_average_neigh: auto # average number of neighbors (float), if `auto` determined automatically from training set
+  # `mode` controls how the model treats spatial inversion (r -> -r).
+  #   `no_parity` uses one feature sector. Use integer ranks as keys.
+  #   `parity` separates features that keep their sign (`e`) from those that
+  #   change sign (`o`). Append one suffix per rank, shared by all its copies.
+  # In `output_signature`, each value counts the natural tensors of that rank.
+  # The counts must match the decomposition implied by `data.target_symmetry`.
+  # The trace (rank 0) and symmetric traceless part (rank 2) are both even.
+  # Keep only one of the two blocks below active.
+  mode: no_parity
+  output_signature:
+    0: 1
+    2: 1
 
-  # angular
-  max_L: 2 # max rank of natural tensor
+  # mode: parity
+  # output_signature:
+  #   0e: 1
+  #   2e: 1
+
+  # `tp_path_mode` selects tensor products of input ranks l1 and l2.
+  #   `full` considers all allowed output ranks from |l1 - l2| to l1 + l2.
+  #   `lite` keeps only |l1 - l2| and generates only polar tensors.
+  #   `level` limits l1 + l2 for nonscalar outputs using `model.level`.
+  tp_path_mode: full
+
+  # If `true`, keep only tensor-product paths that generate polar tensors.
+  # If `false`, allow both polar and axial tensor-product paths.
+  # With `tp_path_mode: lite`, all paths are polar, so this flag has no effect.
+  tp_path_polar_only: false
+
+  F: 8 # number of channels
+  num_layers: 2 # number of interaction layers
+  num_average_neigh: auto # average number of neighbors, estimated from the training set with `auto`
+
+  # Angular features. The output ranks are specified separately in `output_signature`.
+  max_L: 2 # max rank of hidden features and edge-vector polyadics (l1 and l2 in eq. 11)
   max_degree: 3 # max correlation degree
 
-  # radial
-  radial_mlp_hidden_layers: 2
+  # Radial features
+  radial_mlp_hidden_layers: 2 # number of hidden layers, or a list of their widths
   radial_basis_degree: 8
-  radial_basis_type: bessel
+  radial_basis_type: bessel # `bessel` or `chebyshev`
 
-  # optional layers
-  use_linear_channel_input: false
-  use_linear_channel_hyper: false
-  residual: true
-  use_linear_channel_residual: true # this is ignored if `residual` is `false`
-  # How the weight is represented in eq. 6. Options are:
-  # `species_none`: weight does not depend on atomic species
-  # `species_full`: a single weight W_FF'z is used, where z is atomic species
-  # `species_scale`: shared weights with species-dependent channel scales
-  # `species_lowrank_<n>`: shared weights with a rank-n correction for each species
+  # Optional channel mixing and residual connections
+  use_linear_channel_input: false # mix channels before forming atomic moments
+  use_linear_channel_hyper: false # mix channels after forming hyper moments
+  residual: true # add input features back for ranks shared by the input and output
+  use_linear_channel_residual: true # mix channels on the residual path if `residual` is true
+
+  # Atomic moment weights in eq. 6 (z denotes the atomic species)
+  #   `species_none` shares one weight matrix across all species.
+  #   `species_full` uses a separate dense matrix W_FF'z for each species.
+  #   `species_scale` scales the input and output channels of a shared matrix by species.
+  #   `species_lowrank_<n>` adds a rank-n correction per species, e.g. `species_lowrank_4`.
   atomic_moment_weight_mode: species_full
 
-  # How the weight is represented in eq. 8. Options are the same as above.
-  # This is used only when `residual` is true and `use_linear_channel_residual` is true
+  # The weight in eq. 8 supports the same options as `atomic_moment_weight_mode`.
+  # This is used only when `residual` and `use_linear_channel_residual` are both true.
   residual_weight_mode: species_full
 
-  # output
-  output_mlp_hidden_layers: 2 # number of hidden layers in the output MLP for scalars
-  output_from_all_layers: true
-  target_shift: auto # shift dict {rank: tensor}. `auto` to determine it automatically from training set; `null` to not use it
-  target_scale: auto # scale dict {rank: tensor}. `auto` to determine it automatically from training set; `null` to not use it
-  use_layer_norm: true # use layer norm in the output head
-  reduce: sum
+  # Tensor readout
+  output_mlp_hidden_layers: 2 # number of hidden layers in the scalar output MLP
+  output_from_all_layers: true # use features from all layers if true, only the last layer if false
+  use_layer_norm: true # normalize the last layer's features before readout
+  reduce: sum # `sum` or `mean` over the atomic contributions to each structure
+
+  # With `auto`, use the training mean and standard deviation for rank 0.
+  # Higher ranks use the RMS Cartesian norm at each rank and have no shift.
+  # Set either field to `null` to omit that term.
+  target_shift: auto
+  target_scale: auto
 
 loss:
-  type: mse
+  type: mse # `mse`, `mae` or `huber`. For `huber`, also set `delta` below.
+  # delta: 1.0
 
+  # Choose where to apply the loss. The JSON labels always stay Cartesian.
   # `full`: L = loss_fn(A_pred, A_ref) over 9 Cartesian components.
   # `natural`: L = sum_r w_r * loss_fn(A_pred[r], A_ref[r]) for r = 0, 2.
   # Here A[r] contains all rank-r natural tensors and w_r = ratio[r].
   representation: full
-  # For natural loss, omit ratio for unit weights or specify all ranks below.
+
+  # Only `natural` uses `ratio`. Omit it for unit weights or specify every rank
+  # using integer keys, even when `model.mode` is `parity`.
   # ratio:
   #   0: 1.0
   #   2: 1.0
 
 metrics:
-  type: mae
+  type: mae # `mae` or `mse`, independent of the training loss
 
 optimizer:
   class_path: torch.optim.AdamW
@@ -77,6 +134,9 @@ optimizer:
     lr: 0.002
     weight_decay: 1.0e-8
 
+# The scheduler, checkpoint callback and early stopping all monitor the EMA
+# model on the validation set. If you change `metrics.type`, update all three
+# monitor names to match. `mae_cartesian` measures all nine matrix entries.
 lr_scheduler:
   monitor: val_ema/mae_cartesian
   class_path: torch.optim.lr_scheduler.ReduceLROnPlateau
@@ -84,26 +144,29 @@ lr_scheduler:
     mode: min
     factor: 0.8
     patience: 100
-#lr_scheduler:
-#  class_path: torch.optim.lr_scheduler.CosineAnnealingLR
-#  init_args:
-#    T_max: 5 # should be equal to trainer.max_epochs
 
-ema: # exponential moving average, https://github.com/lucidrains/ema-pytorch
+# To use cosine annealing, replace the scheduler above with this block.
+# lr_scheduler:
+#   class_path: torch.optim.lr_scheduler.CosineAnnealingLR
+#   init_args:
+#     T_max: 5 # should be equal to trainer.max_epochs
+
+# Exponential moving average (EMA) of model weights, https://github.com/lucidrains/ema-pytorch
+ema:
   beta: 0.99
-  update_after_step: 1000
+  update_after_step: 1000 # until then, EMA weights follow the current model
   update_every: 1
   power: 0.75
   include_online_model: false
 
 trainer:
   max_epochs: 5
-  accelerator: cpu
+  accelerator: cpu # use `gpu` for GPU training
   num_nodes: 1
   check_val_every_n_epoch: 1
   log_every_n_steps: 50
   detect_anomaly: false
-  inference_mode: true
+  inference_mode: true # direct tensor predictions need no gradients during evaluation
   gradient_clip_val: 100.0
 
   logger:

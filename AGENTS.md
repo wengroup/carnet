@@ -78,19 +78,19 @@ At `L = 2`, the scalar, vector, and rank-2 blocks occupy `0:1`, `1:4`, and `4:9`
 ### Model entry points
 
 - `Potential`, `PotentialMagnetic`, and `PotentialCollinear` each expose their own forward path. Their shared `PotentialBase` combines local scalar readout energies with optional ZBL repulsion across the full domain.
-- `AtomicTensorModel` and `StructureTensorModel` in `carnet.model.tensor_model` use the compact backbone for atomic and structure-level tensor predictions.
+- `AtomicTensorModel` and `StructureTensorModel` in `carnet.model.phys_tensor` use the compact backbone for atomic and structure-level tensor predictions.
 
 ### Data pipeline (`src/carnet/data/`)
 
 - Load structures and target columns from JSON, or load previously processed graphs from a `.pt` dataset. JSON inputs use `coords` and `atomic_number` for geometry and can include `cell`, `pbc`, and targets such as `energy`, `forces`, and `stress`.
-- `DatasetIP` builds spatial IP graphs for no-parity and parity models. `DatasetIPMagnetic` adds atomic moments, magnetic-force labels, and magnetic statistics for collinear and noncollinear models. Both share neighbor construction and optional saving to `./processed/<stem>_processed_<path_hash>.pt` by default, keyed by the resolved JSON path. `DatasetTensor` handles tensor-property graphs.
+- `DatasetIP` builds spatial IP graphs for no-parity and parity models. `DatasetIPMagnetic` adds atomic moments, magnetic-force labels, and magnetic statistics for collinear and noncollinear models. Both share neighbor construction and optional saving to `./processed/<stem>_processed_<path_hash>.pt` by default, keyed by the resolved JSON path. `DatasetTensor` in `data/dataset_phys_tensor.py` handles tensor-property graphs.
 - `SpeciesMap` assigns compact atom types once during dataset setup in ascending atomic-number order.
 
 ### Training (`src/carnet/training/`)
 
 All four modes use `PotentialLightningModule`. Magnetic potentials receive per-atom inputs from `batch.magmom` and optional magnetic-force labels from `batch.y["magnetic_forces"]`. Collinear datasets specify `data.magmom_format` and, when fitting magnetic forces, `data.magnetic_forces_format` as `scalar`, `x`, `y`, or `z`.
 
-- The two IP training launchers accept an optional positional YAML path from the family’s `configs/` directory. Tensor scripts live in `scripts/physical_tensor/`. The archived multitask and custom PyTorch trainers live in `scripts/legacy/physical_tensor/`.
+- The two IP training launchers accept an optional positional YAML path from the family’s `configs/` directory. Tensor scripts live in `scripts/physical_tensor/`.
 
 ### External interfaces (`src/carnet/ext/`)
 
@@ -99,7 +99,7 @@ All four modes use `PotentialLightningModule`. Magnetic potentials receive per-a
 
 ### Legacy (`src/carnet/legacy/`)
 
-The full-storage model and tensor operations remain here for comparisons with the compact implementation.
+The full-storage IP model and its tensor operations remain here for comparisons with the compact implementation.
 
 ### Global settings
 

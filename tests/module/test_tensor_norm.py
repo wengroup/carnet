@@ -8,15 +8,20 @@ from tests.helpers import random_ict, rotate, rotation, scramble
 pytestmark = pytest.mark.usefixtures("float64_default")
 
 
-def test_layer_norm_full():
-    from carnet.module.normalize import LayerNorm as FullLayerNorm
-
-    a = FullLayerNorm(4, [1, 3, 9, 27], normalization="component")
-    b = LayerNorm(4, 3, normalization="cartesian_component")
-    scramble(a)
-    b.load_state_dict(a.state_dict())
+def test_layer_norm_cartesian_components():
+    norm = LayerNorm(4, 3, normalization="cartesian_component")
+    scramble(norm)
     q, x = random_ict((5, 1, 4), 3)
-    torch.testing.assert_close(b(q), to_compact(a(x), 3))
+    actual = to_full(norm(q), 3)
+    for rank, block in enumerate(x.split([1, 3, 9, 27], dim=-1)):
+        if rank == 0:
+            block = block - block.mean(dim=-2, keepdim=True)
+        rms = (block.square().mean(dim=(-2, -1), keepdim=True) + norm.eps).sqrt()
+        expected = block / rms * norm.a[:, rank, None]
+        if rank == 0:
+            expected = expected + norm.b
+        start = (3**rank - 1) // 2
+        torch.testing.assert_close(actual[..., start : start + 3**rank], expected)
 
 
 @pytest.mark.parametrize("normalization", NORMALIZATIONS)
