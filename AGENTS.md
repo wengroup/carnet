@@ -90,7 +90,7 @@ At `L = 2`, the scalar, vector, and rank-2 blocks occupy `0:1`, `1:4`, and `4:9`
 
 All four modes use `PotentialLightningModule`. Magnetic potentials receive per-atom inputs from `batch.magmom` and optional magnetic-force labels from `batch.y["magnetic_forces"]`. Collinear datasets specify `data.magmom_format` and, when fitting magnetic forces, `data.magnetic_forces_format` as `scalar`, `x`, `y`, or `z`.
 
-- The two IP training launchers accept an optional positional YAML path from the family’s `configs/` directory. Tensor and multitask scripts live in `scripts/physical_tensor/`.
+- The two IP training launchers accept an optional positional YAML path from the family’s `configs/` directory. Tensor scripts live in `scripts/physical_tensor/`. The archived multitask and custom PyTorch trainers live in `scripts/legacy/physical_tensor/`.
 
 ### External interfaces (`src/carnet/ext/`)
 

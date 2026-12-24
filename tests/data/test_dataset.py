@@ -7,7 +7,6 @@ import carnet
 from carnet.data.dataset import (
     DatasetIP,
     DatasetIPMagnetic,
-    DatasetMultiTask,
     DatasetTensor,
 )
 from carnet.data.species import SpeciesMap
@@ -502,8 +501,7 @@ def test_failed_save_leaves_no_final_file_and_can_retry(
     assert DatasetIP(processed_file("train"), ["energy"])[0].y["energy"].item() == 1.0
 
 
-@pytest.mark.parametrize("dataset_cls", [DatasetTensor, DatasetMultiTask])
-def test_cellless_tensor_stress_round_trip(tmp_path, processed_file, dataset_cls):
+def test_cellless_tensor_stress_round_trip(tmp_path, processed_file):
     import json
 
     source = tmp_path / "tensor.json"
@@ -511,10 +509,10 @@ def test_cellless_tensor_stress_round_trip(tmp_path, processed_file, dataset_cls
         coords=[[0, 0, 0], [1, 0, 0]], atomic_number=[14, 14], stress=[[1, 0, 0]] * 3
     )
     source.write_text(json.dumps([row]))
-    raw = dataset_cls(
+    raw = DatasetTensor(
         source, ["stress"], save_processed=True, species_map=SpeciesMap([14])
     )
-    loaded = dataset_cls(
+    loaded = DatasetTensor(
         processed_file("tensor"),
         ["stress"],
         species_map=SpeciesMap([14, 6]),

@@ -8,7 +8,7 @@ kernelspec:
 
 How much stress develops when you stretch or shear a crystal? At small strains, the elastic stiffness tensor relates the imposed strain to the change in stress, $\Delta\sigma_{ij}=C_{ijkl}\,\varepsilon_{kl}$.
 
-This example shows how to read that response from a matrix, prepare one reference matrix per crystal, and train a model that predicts the matrix from atomic species, positions, and cell vectors. You can run the first two examples without a dataset. Training requires your own labeled crystals.
+This example shows how to read that response from a matrix, supply one Cartesian stiffness tensor per crystal, and train a model that predicts the matrix from atomic species, positions, and cell vectors. You can run the first example without a dataset. Training requires your own labeled crystals.
 
 ## Read a stiffness matrix
 
@@ -25,45 +25,33 @@ np.fill_diagonal(C[:3, :3], 200.)
 strain = np.array([0.01, 0., 0., 0., 0., 0.])
 print("Stress change (GPa):", C @ strain)
 ```
-The crystal develops 2 GPa of axial stress and 1.2 GPa along each transverse direction. The transverse stresses arise from $C_{12}$. For a lower-symmetry crystal, supply the full reference matrix, including its off-diagonal couplings.
+The crystal develops 2 GPa of axial stress and 1.2 GPa along each transverse direction. The transverse stresses arise from $C_{12}$. Lower-symmetry crystals can have additional off-diagonal couplings.
 
 ## Prepare reference labels
 
-Pair each crystal geometry with a reference stiffness matrix in the same Cartesian frame. Use consistent units and relaxation conditions across crystals. Allowing atoms to relax after each strain can give a different stiffness from holding their internal coordinates fixed.
+Each [structure record](../training/prepare-data.md) needs one full Cartesian
+stiffness tensor of shape `(3, 3, 3, 3)` in the column named by `data.target_name`.
+The example uses `elastic_tensor`. The loader rejects a `(6, 6)` matrix.
+Keep the tensor and the crystal geometry in the same Cartesian frame and use
+consistent units and relaxation conditions across crystals.
 
-Each [structure record](../training/prepare-data.md) stores that one measurement in two forms. The Voigt matrix (`elastic_tensor_voigt`) is the training target. CarNet also uses components grouped by tensor rank (`elastic_tensor_natural`) to report errors. The example derives both from the same matrix and checks that the conversion recovers it.
+CarNet derives the natural components from `data.target_symmetry` using Natto
+and prepares the Voigt matrix during preprocessing. Choose which components
+contribute to the loss with `loss.representation`. This choice leaves the input
+shape unchanged.
 
+Set `data.save_processed` to `true` to save graphs and labels under
+`./processed/` in the working directory. To reuse them, set the corresponding
+split filenames to the generated `.pt` paths and set `save_processed` to `false`.
+The same processed file supports all three losses.
 
-```{code-cell} python
-import numpy as np
-import torch
-from pymatgen.core.elasticity.elastic import ElasticTensor
-from carnet.data.convert import Converter
+The three losses weight errors differently. Voigt counts 36 entries, full Cartesian
+counts 81 entries including symmetry copies, and natural uses the rank weights in
+`loss.ratio`. Omit it for unit weights or supply all three ranks, for example
+`ratio: {0: 1.0, 2: 1.0, 4: 2.0}`. The Cartesian validation metric uses Voigt entries for Voigt loss
+and full Cartesian components for the other two modes.
 
-converter = Converter("ijkl=jikl=klij")
-
-def natural_label(voigt):
-    stiffness = ElasticTensor.from_voigt(np.asarray(voigt))
-    cartesian = torch.tensor(np.array(stiffness), dtype=torch.float64).unsqueeze(0)
-    blocks = converter.to_natural_tensor(cartesian)
-    torch.testing.assert_close(converter.to_ordinary_tensor(blocks), cartesian)
-
-    return {rank: block.tolist() for rank, block in blocks.items()}
-
-print({rank: np.shape(block) for rank, block in natural_label(C).items()})
-```
-The three blocks contain two scalar channels, two rank-two channels, and one rank-four channel. Together they encode the 21 independent components of a general elastic stiffness tensor with the usual minor and major symmetries.
-
-To prepare your own dataset, save the `natural_label` definition and its imports in a Python script, followed by the loop below. Place your reference structures in three files named `train-raw.json`, `val-raw.json`, and `test-raw.json`. Run the script in that directory to write the corresponding training, validation, and test files.
-
-```python
-import pandas as pd
-
-for split in ("train", "val", "test"):
-    rows = pd.read_json(f"{split}-raw.json")
-    rows["elastic_tensor_natural"] = rows["elastic_tensor_voigt"].map(natural_label)
-    rows.to_json(f"{split}.json", double_precision=15)
-```
+Save the labeled structures as `train.json`, `val.json` and `test.json`.
 
 ## Train the structure model
 
@@ -96,7 +84,7 @@ main(config)
 
 ## Predict and inspect the matrix
 
-Load the checkpoint model from the path printed after `Best checkpoint path` to predict the first test crystal’s stiffness matrix. The prediction helper reads a labeled file containing `elastic_tensor_natural`. The trained model must cover all elements in that file.
+Load the checkpoint model from the path printed after `Best checkpoint path` to predict the first test crystal’s stiffness matrix. Prediction only requires geometry and atomic numbers. The trained model must cover all elements in that file.
 
 ```python
 from pathlib import Path
@@ -105,9 +93,9 @@ from carnet.data.convert import Converter
 from scripts.physical_tensor.predict_structure import predict
 
 checkpoint = Path(input("Best checkpoint path: ").strip())
-blocks = predict("elastic_tensor_natural", Path("test.json"), checkpoint)
+blocks = predict(Path("test.json"), checkpoint)
 cartesian = Converter("ijkl=jikl=klij").to_ordinary_tensor(blocks)
 first_crystal = ElasticTensor(cartesian[0].cpu().numpy())
 print(first_crystal.voigt.round(2))
 ```
-Compare the resulting matrix with `elastic_tensor_voigt` for the same structure. For labels in GPa, both the predictions and the component errors are in GPa. Inspect longitudinal, transverse, and shear components as well as the overall MAE. A single average can hide a large error in a particular deformation mode.
+Compare the predicted Cartesian tensor `cartesian[0]` with `elastic_tensor` for the same structure. For labels in GPa, both the predictions and the component errors are in GPa. Inspect longitudinal, transverse, and shear components as well as the overall MAE. A single average can hide a large error in a particular deformation mode.

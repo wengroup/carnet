@@ -3,21 +3,11 @@ default_dtype: float32
 checkpoint_path: null # path to checkpoint to restore from; if `null`, train from scratch
 
 data:
-  # name and signature of the target property
-  # The target should be given as a dictionary, {rank: T}, where rank is the rank of
-  # the natural tensor, and T is the values of the natural tensor. The shape of T
-  # should be (1, number, 3**rank), where `number` gives the number of tensors of the
-  # corresponding rank.
-  #
-  #  NOTE, in the dataset file, the tensor should be given with the name
-  #  `[target_name]_[target_mode]`, e.g. `elastic_tensor_natural`
+  # One full Cartesian stiffness tensor of shape (3, 3, 3, 3) per structure.
   target_name: elastic_tensor
-  target_mode: voigt # options: `natural`, `full`, `voigt`
-  target_symmetry: ijkl=jikl=klij # this is only needed when target_mode is `full` or `voigt`
-  target_signature: # {rank: number} of the natural tensor
-    0: 2
-    2: 2
-    4: 1
+  target_symmetry: ijkl=jikl=klij
+  save_processed: false # Set to true to save graphs and Natto labels under ./processed/.
+
   trainset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/elastic_tensor/20260126/crystal_elasticity_filtered_n20.json
   valset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/elastic_tensor/20260126/crystal_elasticity_filtered_n20.json
   testset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/elastic_tensor/20260126/crystal_elasticity_filtered_n20.json
@@ -68,17 +58,17 @@ model:
 
 loss:
   type: mse
-  #  type: huber
-  #  delta: 0.01
-  # ratio of the loss for each rank of natural tensor
-  # The loss is: \sum w_i (y_i - \hat y_i)^2,
-  # where y_i is the model prediction for natural tensor of rank i, and \hat y_i is corresponding target;
-  # w_i is the weight for the loss of natural tensor of rank i.
-  ratio:
-    # elastic tensor
-    0: 1.0
-    2: 1.0
-    4: 1.0
+
+  # `full`: L = loss_fn(C_pred, C_ref) over 81 Cartesian components.
+  # `voigt`: L = loss_fn(C_pred, C_ref) over 36 Voigt components.
+  # `natural`: L = sum_r w_r * loss_fn(C_pred[r], C_ref[r]) for r = 0, 2, 4.
+  # Here C[r] contains all rank-r natural tensors and w_r = ratio[r].
+  representation: voigt
+  # For natural loss, omit ratio for unit weights or specify all ranks below.
+  # ratio:
+  #   0: 1.0
+  #   2: 1.0
+  #   4: 2.0
 
 metrics:
   type: mae

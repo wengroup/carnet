@@ -3,19 +3,11 @@ default_dtype: float32
 checkpoint_path: null # path to checkpoint to restore from; if `null`, train from scratch
 
 data:
-  # name and signature of the target property
-  # The target should be given as a dictionary, {rank: T}, where rank is the rank of
-  # the natural tensor, and T is the values of the natural tensor. The shape of T
-  # should be (1, number, 3**rank), where `number` gives the number of tensors of the
-  # corresponding rank.
-  #
-  #  NOTE, in the dataset file, the tensor should be given with the name
-  #  `[target_name]_[target_mode]`, e.g. `elastic_tensor_natural`
+  # One Cartesian vector of shape (3,) per structure.
   target_name: dipole_moment_tensor
-  target_mode: natural
   target_symmetry: i
-  target_signature: # {rank: number} of the natural tensor
-    1: 1
+  save_processed: false # Set to true to save graphs and Natto labels under ./processed/.
+
   trainset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/ethanol_tensor/20260205/ethanol_n20.json
   valset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/ethanol_tensor/20260205/ethanol_n20.json
   testset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/ethanol_tensor/20260205/ethanol_n20.json
@@ -66,15 +58,14 @@ model:
 
 loss:
   type: mse
-  #  type: huber
-  #  delta: 0.01
-  # ratio of the loss for each rank of natural tensor
-  # The loss is: \sum w_i (y_i - \hat y_i)^2,
-  # where y_i is the model prediction for natural tensor of rank i, and \hat y_i is corresponding target;
-  # w_i is the weight for the loss of natural tensor of rank i.
-  ratio:
-    # dipole moment tensor
-    1: 1.0
+
+  # `full`: L = loss_fn(p_pred, p_ref) over 3 Cartesian components.
+  # `natural`: L = w_1 * loss_fn(p_pred[1], p_ref[1]).
+  # The dipole has only rank 1, with w_1 = ratio[1].
+  representation: natural
+  # For natural loss, omit ratio for unit weights or specify all ranks below.
+  # ratio:
+  #   1: 1.0
 
 metrics:
   type: mae

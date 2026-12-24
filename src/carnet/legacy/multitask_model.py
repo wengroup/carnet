@@ -2,11 +2,10 @@
 
 from torch import Tensor, nn
 
+from carnet.model._cutoff import as_cutoff_tensor
 from carnet.model.backbone import Backbone
-
-from ._cutoff import as_cutoff_tensor
-from .readout import StructureScalar
-from .tensor_readout import NaturalTensorReadout
+from carnet.model.readout import StructureScalar
+from carnet.model.tensor_readout import NaturalTensorReadout
 
 
 class MultiTaskModel(nn.Module):

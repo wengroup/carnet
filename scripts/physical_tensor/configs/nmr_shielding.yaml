@@ -1,0 +1,136 @@
+seed_everything: 35
+default_dtype: float32
+checkpoint_path: null # path to checkpoint to restore from; if `null`, train from scratch
+
+data:
+  # Supply shielding_tensor with shape (N, 3, 3) in atom order.
+  # To label a subset, supply atomic_selector (one boolean per atom) and
+  # give only the N selected tensors, in the same order as the selected atoms.
+  target_name: shielding_tensor
+  target_symmetry: ij # Shielding tensors need not be symmetric.
+  save_processed: false # Save graphs and Natto labels under ./processed/ when true.
+
+  trainset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/ethanol_tensor/20250730/ethanol_n20.json
+  valset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/ethanol_tensor/20250730/ethanol_n20.json
+  testset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/ethanol_tensor/20250730/ethanol_n20.json
+  r_cut: 5.0
+  train_batch_size: 8
+  val_batch_size: 8
+  test_batch_size: 8
+
+model:
+  # general
+  tp_path_mode: full # options: `full`, `lite`, `camp`
+  F: 8 # number of channels
+  num_layers: 2 # number of layers
+  num_average_neigh: auto # average number of neighbors (float), if `auto` determined automatically from training set
+
+  # angular
+  max_L: 2 # max rank of natural tensor
+  max_degree: 3 # max correlation degree
+
+  # radial
+  radial_mlp_hidden_layers: 2
+  radial_basis_degree: 8
+  radial_basis_type: bessel
+
+  # optional layers
+  use_linear_channel_input: false
+  use_linear_channel_hyper: false
+  residual: true
+  use_linear_channel_residual: true # this is ignored if `residual` is `false`
+  # How the weight is represented in eq. 6. Options are:
+  # `species_none`: weight does not depend on atomic species
+  # `species_full`: a single weight W_FF'z is used, where z is atomic species
+  # `species_scale`: shared weights with species-dependent channel scales
+  # `species_lowrank_<n>`: shared weights with a rank-n correction for each species
+  atomic_moment_weight_mode: species_full
+
+  # How the weight is represented in eq. 8. Options are the same as above.
+  # This is used only when `residual` is true and `use_linear_channel_residual` is true
+  residual_weight_mode: species_full
+
+  # output
+  output_mlp_hidden_layers: 2 # number of hidden layers in the output MLP for scalars
+  output_from_all_layers: true
+  target_shift: auto # shift dict {rank: tensor}. `auto` to determine it automatically from training set; `null` to not use it
+  target_scale: auto # scale dict {rank: tensor}. `auto` to determine it automatically from training set; `null` to not use it
+  use_layer_norm: true # use layer norm in the output head
+
+loss:
+  type: mse
+
+  # `full`: L = loss_fn(S_pred, S_ref) over 9 Cartesian components.
+  # `natural`: L = sum_r w_r * loss_fn(S_pred[r], S_ref[r]) for r = 0, 1, 2.
+  # Here S[r] contains all rank-r natural tensors and w_r = ratio[r].
+  representation: full
+  # For natural loss, omit ratio for unit weights or specify all ranks below.
+  # ratio:
+  #   0: 1.0
+  #   1: 1.0
+  #   2: 1.0
+
+metrics:
+  type: mae
+
+optimizer:
+  class_path: torch.optim.AdamW
+  init_args:
+    lr: 0.002
+    weight_decay: 1.0e-8
+
+lr_scheduler:
+  monitor: val_ema/mae_cartesian
+  class_path: torch.optim.lr_scheduler.ReduceLROnPlateau
+  init_args:
+    mode: min
+    factor: 0.8
+    patience: 100
+#lr_scheduler:
+#  class_path: torch.optim.lr_scheduler.CosineAnnealingLR
+#  init_args:
+#    T_max: 5 # should be equal to trainer.max_epochs
+
+ema: # exponential moving average, https://github.com/lucidrains/ema-pytorch
+  beta: 0.99
+  update_after_step: 1000
+  update_every: 1
+  power: 0.75
+  include_online_model: false
+
+trainer:
+  max_epochs: 5
+  accelerator: cpu
+  num_nodes: 1
+  check_val_every_n_epoch: 1
+  log_every_n_steps: 50
+  detect_anomaly: false
+  inference_mode: true
+  gradient_clip_val: 100.0
+
+  logger:
+    class_path: lightning.pytorch.loggers.wandb.WandbLogger
+    init_args:
+      project: carnet_proj
+
+  callbacks:
+    - class_path: lightning.pytorch.callbacks.ModelSummary
+      init_args:
+        max_depth: -1
+    - class_path: lightning.pytorch.callbacks.LearningRateMonitor
+      init_args:
+        logging_interval: null
+    - class_path: lightning.pytorch.callbacks.ModelCheckpoint
+      init_args:
+        monitor: val_ema/mae_cartesian
+        mode: min
+        save_top_k: 3
+        verbose: false
+    - class_path: lightning.pytorch.callbacks.EarlyStopping
+      init_args:
+        monitor: val_ema/mae_cartesian
+        mode: min
+        patience: 200
+        verbose: true
+
+wandb_base_url: https://api.bandw.top # https://api.wandb-cn.top

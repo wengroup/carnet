@@ -3,8 +3,7 @@ default_dtype: float32
 checkpoint_path: null
 data:
   target_name: magmom_bader_scalar
-  target_mode: scalar
-  target_signature: { 0: 1 }
+  target_symmetry: null # One scalar per atom.
   # Example splits for exercising the workflow on the same small sample.
   trainset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.2/matpes_n20.json
   valset_filename: /Users/mjwen/Documents/Research/Dataset/mlip/matpes/r2scan_v2025.2/matpes_n20.json
@@ -22,7 +21,14 @@ model:
   target_scale: auto
 loss:
   type: mse
-  ratio: { 0: 1.0 }
+
+  # `natural`: L = w_0 * loss_fn(s_pred, s_ref) over one scalar per atom.
+  # Here w_0 = ratio[0].
+  representation: natural
+  # For natural loss, omit ratio for unit weights or specify all ranks below.
+  # ratio:
+  #   0: 1.0
+
 metrics:
   type: mae
 optimizer:

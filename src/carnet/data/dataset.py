@@ -176,9 +176,15 @@ class BaseDataset(InMemoryDataset):
                     os.link(temporary.name, output)
 
         if species_map is not None:
-            self._data.atom_type = species_map.to_atom_type(self._data.atomic_number)
-            if self.slices is not None:
-                self.slices["atom_type"] = self.slices["atomic_number"]
+            self.set_species(species_map)
+
+    def set_species(self, species_map: SpeciesMap):
+        """Assign atom types to the collated graphs using the model's species order."""
+        self._data.atom_type = species_map.to_atom_type(self._data.atomic_number)
+        if self.slices is not None:
+            self.slices["atom_type"] = self.slices["atomic_number"]
+        # Discard any individual graphs cached before the mapping changed.
+        self._data_list = None
 
     def _prepare_processed_targets(self, data: dict) -> set[str]:
         return set(self.target_names)
@@ -393,8 +399,8 @@ class DatasetIP(BaseDataset):
         return Config.from_points(
             pos=np.asarray(row[self.column_names["coords"]]),
             atomic_number=np.asarray(row[self.column_names["atomic_number"]]),
-            pbc=_optional_geometry_value(row.get(self.column_names["pbc"])),
-            cell=_optional_geometry_value(row.get(self.column_names["cell"])),
+            pbc=optional_array(row.get(self.column_names["pbc"])),
+            cell=optional_array(row.get(self.column_names["cell"])),
             r_cut=self.r_cut,
             x=None,
             y=y,
@@ -727,31 +733,19 @@ class ConcatDatasetIPMagnetic(ConcatDatasetIP):
 class DatasetTensor(BaseDataset):
     """Dataset for tensor property prediction."""
 
+    def set_species(self, species_map: SpeciesMap):
+        """Keep the training species order for normalization and checkpoint export."""
+        super().set_species(species_map)
+        self.species = species_map.atomic_numbers_by_type.tolist()
+
     def read_data(self, filename: str) -> list[Config]:
         df = pd.read_json(filename, dtype={"pbc": object})
 
         def process_a_row(row):
             y = self._read_targets(row)
 
-            # TODO, this is hard coded for `full` and `voigt` tensors
-            for k, v in y.items():
-                if k.endswith("_full"):
-                    # TODO, this is hard coded for `atomic tensor`, we do not need a
-                    #   new dim for batching.
-                    if "shielding" in k:
-                        y[k] = v
-                    else:
-                        # Add additional dim for batching for `structure tensor`.
-                        y[k] = np.expand_dims(v, 0)
-
-                if k.endswith("_voigt"):
-                    # Add additional dim for batching, and flatten the tensor dim
-                    # We need the flattening for metrics computing, where the
-                    # prediction has flattened tensor dim.
-                    y[k] = v.reshape(1, -1)
-
-            cell = _optional_geometry_value(row.get("cell"))
-            pbc = _optional_geometry_value(row.get("pbc"))
+            cell = optional_array(row.get("cell"))
+            pbc = optional_array(row.get("pbc"))
 
             data = Config.from_points(
                 pos=np.asarray(row["coords"]),
@@ -817,19 +811,21 @@ class DatasetAtomicScalar(DatasetTensor):
     Pass ``target_name=None`` to load only the graph inputs for prediction.
     """
 
-    def __init__(self, filename, target_name, species_map, **kwargs):
-        self.target_column = target_name
-        self.num_atom_types = len(species_map.atomic_numbers_by_type)
+    signature = {0: 1}
+    symmetry = None
+
+    def __init__(self, filename, target_name, species_map=None, **kwargs):
+        self.name = target_name
         targets = [] if target_name is None else [target_name + "_natural"]
         super().__init__(filename, targets, species_map=species_map, **kwargs)
 
     def _read_targets(self, row):
-        if self.target_column is None:
+        if self.name is None:
             return {}
 
-        values = np.asarray(row[self.target_column], dtype=float)
+        values = np.asarray(row[self.name], dtype=float)
         if values.shape != (len(row["atomic_number"]),):
-            raise ValueError(f"{self.target_column} must contain one scalar per atom.")
+            raise ValueError(f"{self.name} must contain one scalar per atom.")
 
         return {self.target_names[0]: {"0": values.reshape(-1, 1, 1)}}
 
@@ -837,7 +833,7 @@ class DatasetAtomicScalar(DatasetTensor):
         """Return the per-species mean and population standard deviation at rank zero."""
         values = self._data.y[self.target_names[0]]["0"]
         types = self._data.atom_type
-        shifts = values.new_zeros(self.num_atom_types, 1, 1)
+        shifts = values.new_zeros(len(self.species), 1, 1)
         scales = torch.ones_like(shifts)
         for species in types.unique():
             std, mean = torch.std_mean(values[types == species], correction=0)
@@ -848,34 +844,8 @@ class DatasetAtomicScalar(DatasetTensor):
         return {0: shifts}, {0: scales}
 
 
-class DatasetMultiTask(DatasetTensor):
-    """
-    An extension of DatasetTensor to handle multiple tensor targets.
-    """
-
-    def get_shift_and_scale_tensors(
-        self,
-    ) -> tuple[dict[str, dict[int, Tensor]], dict[str, dict[int, Tensor]]]:
-
-        shifts = {}
-        scales = {}
-
-        # energy
-        shifts["energy"] = _get_mean_atomic_energy(self)
-        scales["energy"] = _get_root_mean_square_force(self)
-
-        # TODO, this is hard coded, we get the natural tensor by name search
-        target_names = [n for n in self.target_names if n.endswith("_natural")]
-
-        for name in target_names:
-            s, c = _get_tensor_shifts_and_scales(self, name)
-            shifts[name] = s
-            scales[name] = c
-
-        return shifts, scales
-
-
-def _optional_geometry_value(value):
+def optional_array(value):
+    """Return None for a missing array column or a pandas scalar null."""
     if pd.api.types.is_scalar(value) and pd.isna(value):
         return None
 

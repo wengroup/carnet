@@ -83,12 +83,15 @@ class BaseLitModule(LightningModule):
         #
 
         # metrics for cartesian tensors
-        self.target_mode = self.loss_hparams.get("target_mode", "natural")
+        self.representation = self.loss_hparams["representation"]
 
-        if self.target_mode == "natural":
+        name = self.loss_hparams["target_name"]
+        self.reference = f"{name}_voigt" if self.representation == "voigt" else name
+        symmetry = self.loss_hparams.get("target_symmetry")
+        if self.representation == "natural" and not symmetry:
             self.register_buffer("metrics_cartesian", None)
             self.register_buffer("converter", None)
-        elif self.target_mode in ["full", "voigt"]:
+        elif self.representation in ["natural", "full", "voigt"]:
             self.metrics_cartesian = nn.ModuleDict(
                 {
                     f"metrics_{mode}_cartesian": MetricClass()
@@ -97,16 +100,15 @@ class BaseLitModule(LightningModule):
             )
 
             # values needed to convert natural tensors to cartesian tensors
-            symmetry = self.loss_hparams.get("target_symmetry")
             if symmetry is None:
                 raise ValueError('"target_symmetry" must be provided in loss_hparams.')
             self.converter = Converter(symmetry)
 
         else:
-            raise ValueError(f"Unknown target mode: {self.target_mode}")
+            raise ValueError(f"Unknown loss representation: {self.representation}")
 
         # values needed to convert cartesian tensors to Voigt tensors
-        if self.target_mode == "voigt":
+        if self.representation == "voigt":
             # TODO, this is hard coded for elastic tensor
             # C_ab = M_ijkl^ab C_ijkl
             M = get_voigt_projection_tensor()
@@ -159,22 +161,18 @@ class BaseLitModule(LightningModule):
         pred_nat = self(batch)
 
         # Get predictions
-        if self.target_mode == "natural":
+        if self.representation == "natural":
             losses = self.compute_loss_nat(pred_nat, ref_nat)
             metrics = self.compute_metrics(pred_nat, ref_nat, mode="train")
 
-        elif self.target_mode in ["full", "voigt"]:
+        elif self.representation in ["full", "voigt"]:
             pred = self.to_cartesian(pred_nat)
-            ref = batch.y[
-                self.loss_hparams["target_name"]
-                + "_"
-                + self.loss_hparams["target_mode"]
-            ]
+            ref = batch.y[self.reference]
 
             losses = self.compute_loss_cart(pred, ref)
             metrics = self.compute_metrics(pred_nat, ref_nat, pred, ref, mode="train")
         else:
-            raise ValueError(f"Unknown target mode: {self.target_mode}")
+            raise ValueError(f"Unknown loss representation: {self.representation}")
 
         d = {**losses, **metrics}
 
@@ -194,14 +192,12 @@ class BaseLitModule(LightningModule):
         batch_size = batch.num_graphs
 
         ref_nat = batch.y[self.loss_hparams["target_name"] + "_natural"]
-        ref = batch.y[
-            self.loss_hparams["target_name"] + "_" + self.loss_hparams["target_mode"]
-        ]
+        ref = batch.y[self.reference] if self.converter is not None else None
 
         # use current model
         pred_nat = self(batch)
 
-        if self.target_mode in ["full", "voigt"]:
+        if ref is not None:
             pred = self.to_cartesian(pred_nat)
         else:
             pred = None
@@ -210,7 +206,7 @@ class BaseLitModule(LightningModule):
 
         # use EMA model
         pred_nat = self.forward_ema(batch)
-        if self.target_mode in ["full", "voigt"]:
+        if ref is not None:
             pred = self.to_cartesian(pred_nat)
         else:
             pred = None
@@ -246,7 +242,7 @@ class BaseLitModule(LightningModule):
     ):
 
         metrics = self.compute_metrics_nat(pred_nat, ref_nat, mode)
-        if self.target_mode in ["full", "voigt"]:
+        if pred_cart is not None:
             metrics_cart = self.compute_metrics_cart(pred_cart, ref_cart, mode)
             metrics.update(metrics_cart)
 
@@ -357,7 +353,8 @@ class StructureTensorLitModule(BaseLitModule):
 
     def compute_metrics_cart(self, pred: Tensor, ref: Tensor, mode: str):
         name = f"metrics_{mode}_cartesian"
-        self.metrics_cartesian[name](pred, ref)
+        # Natto can return strided Cartesian axes. TorchMetrics uses view(-1).
+        self.metrics_cartesian[name](pred.contiguous(), ref.contiguous())
 
         return {f"{mode}/{self.metrics_type}_cartesian": self.metrics_cartesian[name]}
 

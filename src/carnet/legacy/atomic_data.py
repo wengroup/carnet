@@ -4,8 +4,9 @@ from functools import partial
 
 from torch_geometric.loader import DataLoader
 
-from carnet.data.dataset import DatasetAtomicScalar, DatasetTensor
+from carnet.data.dataset import DatasetAtomicScalar
 from carnet.data.species import SpeciesMap
+from carnet.legacy.dataset import DatasetTensor
 
 
 def get_atomic_dataloaders(
