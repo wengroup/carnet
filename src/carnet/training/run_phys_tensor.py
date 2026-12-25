@@ -44,12 +44,13 @@ def build_tensor_model(settings, *, atomic):
     )
 
 
-def load_tensor_checkpoint(path, *, atomic):
+def load_tensor_checkpoint(path, *, atomic, backend=None):
     """Restore a tensor model and set the default dtype for dataset preprocessing.
 
     Args:
         path: Path to the Lightning checkpoint.
         atomic: Load an atomic model if true, otherwise a structure model.
+        backend: Override the saved backend with `torch` or `triton`.
 
     Returns:
         The restored Lightning module and its saved data settings.
@@ -58,6 +59,8 @@ def load_tensor_checkpoint(path, *, atomic):
     saved = checkpoint["hyper_parameters"]["other_hparams"]
     torch.set_default_dtype(getattr(torch, saved["default_dtype"]))
     model_cls = AtomicTensorModel if atomic else StructureTensorModel
+    if backend is not None:
+        saved["model"]["backend"] = backend
     model = restore_model(PhysicalTensorLightningModule, model_cls, checkpoint)
 
     return model, saved["data"]
@@ -70,6 +73,7 @@ def predict_tensor(
     *,
     atomic,
     map_location="cpu",
+    backend="torch",
     batch_size=10,
     batch_size_mode="graph",
 ):
@@ -80,6 +84,7 @@ def predict_tensor(
         checkpoint: Lightning checkpoint from the corresponding tensor trainer.
         atomic: Select the atomic model and honor per-structure atom masks.
         map_location: Device for inference, such as `cpu` or `cuda`.
+        backend: `torch` on CPU or GPU, or `triton` on CUDA.
         batch_size: Batch budget in the units selected by batch_size_mode.
         batch_size_mode: Count structures (``graph``), directed edges (``edge``) or
             atoms (``node``). A structure exceeding the budget runs alone.
@@ -89,7 +94,7 @@ def predict_tensor(
     """
     previous_dtype = torch.get_default_dtype()
     try:
-        model, data = load_tensor_checkpoint(checkpoint, atomic=atomic)
+        model, data = load_tensor_checkpoint(checkpoint, atomic=atomic, backend=backend)
         model.to(map_location).eval()
         dataset = get_dataset(filename, data, atomic=atomic, predict=True)
     finally:

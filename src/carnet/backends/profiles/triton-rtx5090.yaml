@@ -30,3 +30,11 @@ modes:
     indexed_sender_moment: false
     tiled_first_layer: true
     moment_tp_strategy: sparse
+
+# For physical tensor models with `max_L` at or above `min_rank`, override
+# the shared schedule to avoid lengthy compilation of high-rank products.
+physical_tensor:
+  min_rank: 4
+  kernel_profile:
+    base:
+      contraction: direct

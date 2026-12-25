@@ -12,7 +12,11 @@ from carnet.training.run_phys_tensor import (
     get_dataloaders,
     load_tensor_checkpoint,
 )
-from carnet.training.utils import build_trainer, evaluate_best_checkpoint
+from carnet.training.utils import (
+    build_trainer,
+    check_training_backend,
+    evaluate_best_checkpoint,
+)
 
 
 def main(config: dict):
@@ -26,10 +30,14 @@ def main(config: dict):
     """
     seed_everything(config["seed_everything"])
 
+    backend = config.get("backend", "torch")
+    check_training_backend(backend, config["trainer"])
     checkpoint_path = config.get("checkpoint_path")
     data = config["data"]
     if checkpoint_path:
-        model, saved_data = load_tensor_checkpoint(checkpoint_path, atomic=True)
+        model, saved_data = load_tensor_checkpoint(
+            checkpoint_path, atomic=True, backend=backend
+        )
         # Keep the original embedding rows and cutoff when resuming on a new split.
         data = dict(
             data, atomic_number=saved_data["atomic_number"], r_cut=saved_data["r_cut"]

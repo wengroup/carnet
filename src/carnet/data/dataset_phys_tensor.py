@@ -299,8 +299,12 @@ def _atomic_selector(row):
     count = len(row["atomic_number"])
     selector = optional_array(row.get("atomic_selector"))
     mask = np.ones(count, dtype=bool) if selector is None else np.asarray(selector)
+    if np.issubdtype(mask.dtype, np.integer) and ((mask == 0) | (mask == 1)).all():
+        mask = mask.astype(bool)
     if mask.shape != (count,) or mask.dtype != np.bool_:
-        raise ValueError("atomic_selector must contain one boolean per atom.")
+        raise ValueError(
+            "atomic_selector must contain one boolean or integer 0 or 1 per atom."
+        )
 
     return mask
 

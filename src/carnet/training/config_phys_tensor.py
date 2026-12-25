@@ -20,6 +20,7 @@ def resolve_model_config(config: dict, dataset: DatasetTensor) -> dict:
     model_config = dict(
         config["model"], num_atom_types=len(dataset.species), r_cut=data["r_cut"]
     )
+    model_config["backend"] = config.get("backend", "torch")
     mode = model_config.get("mode", "no_parity")
     ranks, _ = parse_output_signature(model_config.get("output_signature"), mode)
     if ranks != dataset.signature:

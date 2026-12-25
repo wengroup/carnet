@@ -6,7 +6,7 @@ CarNet (Cartesian Natural Tensor Networks) learns interatomic potentials and mat
 
 - **Interatomic potentials** predict energies and derived quantities such as forces and stress. [Train and evaluate a model](training/train-and-evaluate.md)
 - **Magnetic interatomic potentials** take atomic positions and magnetic moments as inputs. Use collinear or noncollinear moments to compare the energies of different spin arrangements. [Train and use a magnetic potential](magnetic-potentials.md)
-- **Structure–property models** predict scalar or tensor properties directly from a structure. The elastic tensor example predicts how a crystal responds to strain. [Predict an elastic tensor](properties/elastic-tensors.md)
+- **Structure–property models** predict scalar or tensor properties directly from a structure. The elastic tensor example predicts how a crystal responds to strain. [Elastic tensors](properties/elastic-tensors.md)
 
 ## Simulators
 

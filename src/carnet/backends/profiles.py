@@ -1,4 +1,4 @@
-"""Bundled execution profiles for compact potential backends."""
+"""Bundled execution profiles for CarNet backends."""
 
 import copy
 import warnings
@@ -44,6 +44,28 @@ def execution_settings(backend: str, mode: str) -> dict:
     return profile_settings(
         read_execution_profile(backend), mode, require_structure=True
     )
+
+
+def tensor_execution_settings(backend: str, mode: str, max_L: int) -> dict:
+    """Resolve the spatial profile and its physical tensor overrides.
+
+    Args:
+        backend: Execution backend for the tensor model.
+        mode: Spatial symmetry mode.
+        max_L: Maximum feature rank in the backbone.
+
+    Returns:
+        Backbone settings with the applicable kernel schedule.
+    """
+    profile = read_execution_profile(backend)
+    settings = profile_settings(profile, mode, require_structure=True)
+    # Tensor outputs may need both sectors in the final layer.
+    settings.pop("prune_final_sector")
+    override = profile.get("physical_tensor")
+    if override and max_L >= override["min_rank"]:
+        _apply_overrides(settings["kernel_profile"], override["kernel_profile"])
+
+    return settings
 
 
 def inference_settings(profile: dict, mode: str) -> dict:

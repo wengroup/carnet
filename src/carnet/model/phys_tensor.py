@@ -1,7 +1,9 @@
 """Models for predicting tensorial properties of materials and molecules."""
 
+from natto.ops import FixedGPUProfile, gpu_execution, gpu_execution_active
 from torch import Tensor, nn
 
+from carnet.backends.profiles import tensor_execution_settings
 from carnet.model.backbone import Backbone
 from carnet.module.reciprocal import ReciprocalEdges
 
@@ -9,6 +11,30 @@ from ._cutoff import as_cutoff_tensor
 from .readout_phys_tensor import AtomicTensor, StructureTensor, parse_output_signature
 
 _SPATIAL_MODES = {"no_parity": "none", "parity": "parity"}
+
+
+class _TensorBackbone(Backbone):
+    """Use the spatial IP kernels while keeping all tensor output sectors."""
+
+    def __init__(self, mode, backend, **options):
+        profile = None
+        if backend == "triton":
+            settings = tensor_execution_settings(
+                backend, mode, options["feature_max_L"]
+            )
+            profile = FixedGPUProfile(backend, **settings.pop("kernel_profile"))
+            options.update(settings)
+        elif backend != "torch":
+            raise ValueError("Physical tensor models support torch or triton.")
+
+        super().__init__(z2_sym_mode=_SPATIAL_MODES[mode], **options)
+        self.kernel_profile = profile
+
+    def forward(self, *args, **kwargs):
+        if self.kernel_profile is None or gpu_execution_active():
+            return super().forward(*args, **kwargs)
+        with gpu_execution(profile=self.kernel_profile):
+            return super().forward(*args, **kwargs)
 
 
 class AtomicTensorModel(nn.Module):
@@ -53,9 +79,11 @@ class AtomicTensorModel(nn.Module):
         edge_strategy: str = "shared",
         atom_strategy: str = "self",
         mode: str = "no_parity",
+        backend: str = "torch",
     ):
         """
         Args:
+            backend: ``torch`` for CPU or GPU, or ``triton`` for CUDA.
             mode: `no_parity` for one sector or `parity` for even and odd sectors.
             target_shift: A dictionary {l: shift} that specifies the shift to apply to
                 the output of the model before computing the loss. Used together with
@@ -81,8 +109,9 @@ class AtomicTensorModel(nn.Module):
         ranks, _ = parse_output_signature(output_signature, mode)
         if mode == "no_parity":
             output_signature = ranks
-        self.backbone = Backbone(
-            z2_sym_mode=_SPATIAL_MODES[mode],
+        self.backbone = _TensorBackbone(
+            mode=mode,
+            backend=backend,
             edge_strategy=edge_strategy,
             atom_strategy=atom_strategy,
             F=F,
@@ -214,6 +243,7 @@ class StructureTensorModel(nn.Module):
         edge_strategy: str = "shared",
         atom_strategy: str = "self",
         mode: str = "no_parity",
+        backend: str = "torch",
     ):
         super().__init__()
         r_cut = as_cutoff_tensor(r_cut, "r_cut")
@@ -223,8 +253,9 @@ class StructureTensorModel(nn.Module):
         ranks, _ = parse_output_signature(output_signature, mode)
         if mode == "no_parity":
             output_signature = ranks
-        self.backbone = Backbone(
-            z2_sym_mode=_SPATIAL_MODES[mode],
+        self.backbone = _TensorBackbone(
+            mode=mode,
+            backend=backend,
             edge_strategy=edge_strategy,
             atom_strategy=atom_strategy,
             F=F,

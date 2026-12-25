@@ -5,11 +5,17 @@ default_dtype: float32
 # checkpoint (.ckpt). The checkpoint supplies the model, species order and cutoff.
 checkpoint_path: null
 
+# Select how CarNet evaluates the tensor operations for the chosen model mode.
+#   `torch`  Use PyTorch operations on CPU or GPU.
+#   `triton` Use fused Triton kernels tuned for the NVIDIA RTX 5090.
+# Set `trainer.accelerator` to `gpu` for Triton or to run `torch` on GPU.
+backend: torch
+
 data:
   # `target_name` identifies the label column in each JSON record.
   # One Cartesian dipole vector of shape (3,) per structure.
   # The single index `i` runs over the three Cartesian directions.
-  target_name: dipole_moment_tensor
+  target_name: dipole_moment_tensor_full
   target_symmetry: i
 
   # This small example reuses one file. Use separate training, validation and

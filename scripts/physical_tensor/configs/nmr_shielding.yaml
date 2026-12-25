@@ -5,13 +5,20 @@ default_dtype: float32
 # checkpoint (.ckpt). The checkpoint supplies the model, species order and cutoff.
 checkpoint_path: null
 
+# Select how CarNet evaluates the tensor operations for the chosen model mode.
+#   `torch`  Use PyTorch operations on CPU or GPU.
+#   `triton` Use fused Triton kernels tuned for the NVIDIA RTX 5090.
+# Set `trainer.accelerator` to `gpu` for Triton or to run `torch` on GPU.
+backend: torch
+
 data:
   # `target_name` identifies the label column in each JSON record.
   # One Cartesian shielding matrix per labeled atom. `ij` allows a nonsymmetric matrix.
   # By default, supply shape (N, 3, 3) for all N atoms in structure order.
-  # To label K atoms, set `atomic_selector` to N booleans and supply only the
-  # K selected matrices in atom order, with shape (K, 3, 3).
-  target_name: shielding_tensor
+  # To label K atoms, supply one boolean or integer per atom in `atomic_selector`.
+  # `true` or `1` selects an atom. `false` or `0` skips it.
+  # Supply the K selected matrices in atom order, with shape (K, 3, 3).
+  target_name: shielding_tensor_full
   target_symmetry: ij
 
   # This small example reuses one file. Use separate training, validation and

@@ -23,6 +23,7 @@ from . import config_ip, config_ip_collinear, config_ip_magnetic
 from .config import read_cli_config
 from .pl_ip import PotentialLightningModule
 from .utils import build_trainer as build_trainer
+from .utils import check_training_backend
 from .utils import evaluate_best_checkpoint as evaluate_best_checkpoint
 
 read_ip_cli_config = read_cli_config
@@ -100,7 +101,9 @@ def resolve_training_settings(
 
     if backend is not None:
         training_settings["model"].update(execution_settings(backend, mode))
-    _check_training_backend(training_settings["model"], training_settings["trainer"])
+    check_training_backend(
+        training_settings["model"].get("backend", "torch"), training_settings["trainer"]
+    )
     torch.set_default_dtype(
         getattr(torch, training_settings.get("default_dtype", "float32"))
     )
@@ -141,7 +144,9 @@ def resolve_finetune_settings(
     if backend is not None:
         backend_options = execution_settings(backend, mode)
     effective_model = saved_model | training_settings["model"] | backend_options
-    _check_training_backend(effective_model, training_settings["trainer"])
+    check_training_backend(
+        effective_model.get("backend", "torch"), training_settings["trainer"]
+    )
     training_settings["model_storage"] = "compact"
     backend_options["radial_sharing"] = effective_model.get(
         "radial_sharing", "reciprocal"
@@ -150,21 +155,6 @@ def resolve_finetune_settings(
     return _config_for_mode(mode).process_config(
         training_settings, base_config=checkpoint_settings
     ), backend_options
-
-
-def _check_training_backend(model: dict, trainer: dict) -> None:
-    backend = model.get("backend", "torch")
-    if backend in ("triton", "tilelang"):
-        accelerator = trainer.get("accelerator", "auto")
-        if (
-            accelerator not in ("auto", "gpu", "cuda")
-            or not torch.cuda.is_available()
-            or torch.version.hip
-        ):
-            raise ValueError(
-                f"The {backend!r} backend requires CUDA. "
-                f"Check trainer.accelerator ({accelerator!r}) and CUDA availability."
-            )
 
 
 def _config_for_mode(mode: str):

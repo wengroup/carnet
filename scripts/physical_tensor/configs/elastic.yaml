@@ -5,6 +5,12 @@ default_dtype: float32
 # checkpoint (.ckpt). The checkpoint supplies the model, species order and cutoff.
 checkpoint_path: null
 
+# Select how CarNet evaluates the tensor operations for the chosen model mode.
+#   `torch`  Use PyTorch operations on CPU or GPU.
+#   `triton` Use fused Triton kernels tuned for the NVIDIA RTX 5090.
+# Set `trainer.accelerator` to `gpu` for Triton or to run `torch` on GPU.
+backend: torch
+
 data:
   # `target_name` identifies the label column in each JSON record.
   # One Cartesian stiffness tensor of shape (3, 3, 3, 3) per structure.
@@ -13,11 +19,12 @@ data:
   target_name: elastic_tensor
   target_symmetry: ijkl=jikl=klij
 
+  # Copy examples/dataset/elastic_tensor.json into your run directory.
   # This small example reuses one file. Use separate training, validation and
   # test sets to measure generalization. Each file can be raw JSON or processed `.pt`.
-  trainset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/elastic_tensor/20260126/crystal_elasticity_filtered_n20.json
-  valset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/elastic_tensor/20260126/crystal_elasticity_filtered_n20.json
-  testset_filename: /Users/mjwen/Documents/Research/Projects/carnet_analysis/dataset/elastic_tensor/20260126/crystal_elasticity_filtered_n20.json
+  trainset_filename: elastic_tensor.json
+  valset_filename: elastic_tensor.json
+  testset_filename: elastic_tensor.json
 
   # CarNet uses Natto to decompose the Cartesian labels during preprocessing.
   # Set `save_processed` to `true` to save graphs and labels under ./processed/

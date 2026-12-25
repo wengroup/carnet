@@ -27,4 +27,4 @@ For structures with magnetic moments, use the [magnetic prediction workflow](mag
 
 ## 4. Can I train an elastic tensor model on energies and forces?
 
-Direct elastic tensor prediction requires a reference stiffness tensor for each training structure. The elasticity guide shows how to prepare the labels from a stiffness matrix in Voigt notation. [Predict an elastic tensor](properties/elastic-tensors.md)
+Direct elastic tensor prediction requires a reference stiffness tensor for each training structure. The elasticity guide shows how to prepare the labels from a stiffness matrix in Voigt notation. [Elastic tensors](properties/elastic-tensors.md)

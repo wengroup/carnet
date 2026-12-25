@@ -5,11 +5,17 @@ default_dtype: float32
 # checkpoint (.ckpt). The checkpoint supplies the model, species order and cutoff.
 checkpoint_path: null
 
+# Select how CarNet evaluates the tensor operations for the chosen model mode.
+#   `torch`  Use PyTorch operations on CPU or GPU.
+#   `triton` Use fused Triton kernels tuned for the NVIDIA RTX 5090.
+# Set `trainer.accelerator` to `gpu` for Triton or to run `torch` on GPU.
+backend: torch
+
 data:
   # `target_name` identifies the label column in each JSON record.
   # One Cartesian polarizability matrix of shape (3, 3) per structure.
   # `ij=ji` assumes a symmetric matrix. Supply all nine entries.
-  target_name: polarizability_tensor
+  target_name: polarizability_tensor_full
   target_symmetry: ij=ji
 
   # This small example reuses one file. Use separate training, validation and

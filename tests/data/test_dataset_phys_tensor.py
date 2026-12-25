@@ -75,14 +75,15 @@ def test_elastic_representations(tmp_path, monkeypatch):
         path = next((tmp_path / "processed").glob("*.pt"))
 
 
-def test_shielding_atom_order_and_antisymmetric_part(tmp_path):
+@pytest.mark.parametrize("selector", [[False, True, True], [0, 1, 1]])
+def test_shielding_atom_order_and_antisymmetric_part(tmp_path, selector):
     # Distinct off-diagonal entries exercise the rank-one component of shielding.
     tensors = np.arange(36.0).reshape(4, 3, 3)
     rows = [
         dict(
             atomic_number=[8, 1, 1],
             coords=[[0, 0, 0], [1, 0, 0], [0, 1, 0]],
-            atomic_selector=[False, True, True],
+            atomic_selector=selector,
             shielding_tensor=tensors[:2].tolist(),
         ),
         dict(
@@ -116,6 +117,7 @@ def test_shielding_atom_order_and_antisymmetric_part(tmp_path):
         batch.edge_vector[pairs.representative_edge],
         -batch.edge_vector[pairs.reverse_edge],
     )
+    assert batch.y["atomic_selector"].dtype == torch.bool
     assert batch.y["atomic_selector"].tolist() == [False, True, True, True, True]
     blocks = {int(k): v for k, v in batch.y["shielding_tensor_natural"].items()}
     expected = torch.as_tensor(tensors, dtype=torch.get_default_dtype())

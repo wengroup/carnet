@@ -10,6 +10,29 @@ from lightning.pytorch.cli import instantiate_class as lit_instantiate_class
 from carnet.utils import timer
 
 
+def check_training_backend(backend: str, trainer: dict) -> None:
+    """Check that the trainer can run the selected kernels.
+
+    Args:
+        backend: Backend used by the model.
+        trainer: Lightning trainer settings.
+
+    Raises:
+        ValueError: A CUDA backend was selected without a CUDA accelerator.
+    """
+    if backend in ("triton", "tilelang"):
+        accelerator = trainer.get("accelerator", "auto")
+        if (
+            accelerator not in ("auto", "gpu", "cuda")
+            or not torch.cuda.is_available()
+            or torch.version.hip
+        ):
+            raise ValueError(
+                f"The {backend!r} backend requires CUDA. "
+                f"Check trainer.accelerator ({accelerator!r}) and CUDA availability."
+            )
+
+
 def build_trainer(trainer_config: dict) -> Trainer:
     """Build a Lightning trainer with its configured callbacks and logger.
 
