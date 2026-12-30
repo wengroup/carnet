@@ -4,7 +4,7 @@ kernelspec:
   display_name: Python 3
 ---
 
-# Prepare your data
+# Prepare training data
 
 Each structure in a training dataset represents one reference calculation. A 64-atom snapshot, for example, can have one total energy, 64 force vectors, and a stress tensor for the cell. CarNet keeps the geometry and its reference values together in one JSON record.
 

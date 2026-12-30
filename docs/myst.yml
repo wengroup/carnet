@@ -4,23 +4,31 @@ project:
   toc:
     - file: index.md
     - file: installation.md
-    - title: Training a potential
+    - title: Inference and simulation
+      children:
+        - file: frozen-inference.md
+          title: Export a model for inference
+        - file: simulation/ase.md
+          title: ASE
+        - file: simulation/lammps.md
+          title: LAMMPS
+        - file: simulation/build-lammps.md
+          title: Build LAMMPS
+    - title: Training
       children:
         - file: training/prepare-data.md
         - file: training/train-and-evaluate.md
+    - file: finetune.md
+      children:
         - file: training/fine-tuning.md
-    - title: Using a potential
-      children:
-        - file: simulation/ase.md
-        - file: simulation/lammps.md
-        - file: simulation/build-lammps.md
     - file: magnetic-potentials.md
-    - title: Structure–property prediction
+    - title: Physical tensors
       children:
-        - file: properties/elastic-tensors.md
-    - file: frozen-inference.md
+        - file: physical_tensor/elastic-tensors.md
+        - file: physical_tensor/nmr-shielding.md
     - file: backends-and-devices.md
     - file: faq.md
+      title: FAQ
     - file: development.md
     - file: changelog.md
 site:

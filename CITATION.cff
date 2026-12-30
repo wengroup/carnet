@@ -1,0 +1,46 @@
+cff-version: 1.2.0
+type: software
+title: CarNet
+message: If you use CarNet, please cite the paper below. If you use CarNet’s dedicated
+  GPU kernels, please also cite https://doi.org/10.1063/5.0359423
+authors:
+- family-names: Wen
+  given-names: Mingjian
+  orcid: https://orcid.org/0000-0003-0013-575X
+repository-code: https://github.com/wengroup/carnet
+preferred-citation:
+  type: article
+  authors:
+  - family-names: Chen
+    given-names: Qun
+  - family-names: Pattamatta
+    given-names: A. S. L. Subrahmanyam
+    orcid: https://orcid.org/0000-0002-0020-7429
+  - family-names: Wang
+    given-names: Boyu
+  - family-names: Srolovitz
+    given-names: David J.
+    orcid: https://orcid.org/0000-0001-6038-020X
+  - family-names: Wen
+    given-names: Mingjian
+    orcid: https://orcid.org/0000-0003-0013-575X
+  title: Atomistic machine learning with irreducible Cartesian natural tensors
+  journal: Nature Communications
+  year: 2026
+  volume: 17
+  issue: 1
+  start: 10282
+  doi: 10.1038/s41467-026-77263-z
+references:
+- type: article
+  authors:
+  - family-names: Wen
+    given-names: Mingjian
+    orcid: https://orcid.org/0000-0003-0013-575X
+  title: Reusable operators for irreducible Cartesian tensor decomposition and coupling
+  journal: The Journal of Chemical Physics
+  year: 2026
+  volume: 165
+  issue: 19
+  start: 194109
+  doi: 10.1063/5.0359423

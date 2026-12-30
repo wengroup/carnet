@@ -1,4 +1,4 @@
-# Use in LAMMPS
+# Use CarNet with LAMMPS
 
 CarNet provides an interatomic potential for LAMMPS through its machine-learned interatomic potential interface (ML-IAP). Once you select the exported model in your LAMMPS input, you can use it for energy minimization, molecular dynamics, or a single-point calculation.
 

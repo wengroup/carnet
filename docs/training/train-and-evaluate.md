@@ -27,7 +27,7 @@ Launch `scripts/ip/train.py` with your YAML file as its argument. After training
 
 ## Choose a training backend
 
-The SiC example uses PyTorch on CPU. For training on NVIDIA GPUs, we recommend Triton, which uses specialized GPU kernels for CarNet’s tensor operations. Set `backend: triton` at the top of your training YAML and select `accelerator: gpu` and `devices: 1` under `trainer`. For other hardware and backend options, see [Using PyTorch, Triton, or TileLang](../backends-and-devices.md).
+The SiC example uses PyTorch on CPU. For training on NVIDIA GPUs, we recommend Triton, which uses specialized GPU kernels for CarNet’s tensor operations. Set `backend: triton` at the top of your training YAML and select `accelerator: gpu` and `devices: 1` under `trainer`. For other hardware and backend options, see [Backends and devices](../backends-and-devices.md).
 
 ## Which checkpoint model should I use?
 

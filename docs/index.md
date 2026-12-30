@@ -6,7 +6,7 @@ CarNet (Cartesian Natural Tensor Networks) learns interatomic potentials and mat
 
 - **Interatomic potentials** predict energies and derived quantities such as forces and stress. [Train and evaluate a model](training/train-and-evaluate.md)
 - **Magnetic interatomic potentials** take atomic positions and magnetic moments as inputs. Use collinear or noncollinear moments to compare the energies of different spin arrangements. [Train and use a magnetic potential](magnetic-potentials.md)
-- **Structure–property models** predict scalar or tensor properties directly from a structure. The elastic tensor example predicts how a crystal responds to strain. [Elastic tensors](properties/elastic-tensors.md)
+- **Physical tensor models** predict [elastic tensors](physical_tensor/elastic-tensors.md) for whole crystals or [NMR shielding tensors](physical_tensor/nmr-shielding.md) for individual atoms.
 
 ## Simulators
 
@@ -14,4 +14,4 @@ Use a trained potential as an ASE calculator or load it in LAMMPS through ML-IAP
 
 ## Backends and devices
 
-For training and inference, PyTorch runs on CPUs and GPUs. On NVIDIA GPUs, you can also use Triton or TileLang for specialized tensor operations. [Choose a backend and device](backends-and-devices.md)
+For training and inference, PyTorch runs on CPUs and GPUs. On NVIDIA GPUs, you can also use Triton for specialized tensor operations. [Choose a backend and device](backends-and-devices.md)

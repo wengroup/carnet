@@ -1,4 +1,4 @@
-# Faster and memory-efficient inference
+# Export a potential for inference
 
 A trained CarNet potential is typically saved as a **checkpoint model**, such as `carnet_model.ckpt`. For production calculations, convert the checkpoint to an **exported model** (`.pt`). The exported model can run substantially faster and use less memory.
 
@@ -10,7 +10,7 @@ To export a checkpoint for inference on an NVIDIA GPU, run:
 python -m carnet.inference.export carnet_model.ckpt --backend triton --freeze yes --weights ema
 ```
 
-- **`--backend`** selects the implementation used for inference. Choose it for the machine that will run the model. For example, use `triton` for an NVIDIA GPU or `torch` for a CPU. You can also pass the path to a custom execution profile. See [Using PyTorch, Triton, or TileLang](backends-and-devices.md).
+- **`--backend`** selects the implementation used for inference. Choose it for the machine that will run the model. For example, use `triton` for an NVIDIA GPU or `torch` for a CPU. You can also pass the path to a custom execution profile. See [Backends and devices](backends-and-devices.md).
 - **`--freeze`** controls how the model evaluates distance-dependent interactions. The default, `yes`, uses float32 checkpoint weights to build cubic spline tables. Looking up values in these tables can be faster and use less peak memory than evaluating the radial networks for every neighbor. Use `--freeze no` to keep the original networks.
 - **`--weights ema`** selects the checkpoint’s exponentially averaged weights. Omit this option to use the checkpoint’s running weights.
 

@@ -10,11 +10,11 @@ trainer:
   devices: 1
 ```
 
-PyTorch can run the potential on the GPU, so a configuration with `backend: torch` can keep that setting. For Triton or TileLang options, see [Using PyTorch, Triton, or TileLang](backends-and-devices.md).
+PyTorch can run the potential on the GPU, so a configuration with `backend: torch` can keep that setting. For GPU settings, see [Backends and devices](backends-and-devices.md).
 
 ## 2. Do I need stress labels to train a potential?
 
-No. You can fit a potential to energies and forces alone. Include stress when you also want to fit the response to strain and have reference stresses for that purpose. [Prepare your data](training/prepare-data.md) · [Configure a training run](training/train-and-evaluate.md#configure-a-training-run)
+No. You can fit a potential to energies and forces alone. Include stress when you also want to fit the response to strain and have reference stresses for that purpose. [Prepare training data](training/prepare-data.md) · [Configure a training run](training/train-and-evaluate.md#configure-a-training-run)
 
 ## 3. Which model can I use with ASE or LAMMPS?
 
@@ -27,4 +27,4 @@ For structures with magnetic moments, use the [magnetic prediction workflow](mag
 
 ## 4. Can I train an elastic tensor model on energies and forces?
 
-Direct elastic tensor prediction requires a reference stiffness tensor for each training structure. The elasticity guide shows how to prepare the labels from a stiffness matrix in Voigt notation. [Elastic tensors](properties/elastic-tensors.md)
+Direct elastic tensor prediction requires a reference stiffness tensor for each training structure. The elasticity guide shows how to prepare the labels from a stiffness matrix in Voigt notation. [Elastic tensors](physical_tensor/elastic-tensors.md)

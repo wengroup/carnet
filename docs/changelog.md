@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-## [0.3.0](https://github.com/mjwen/carnet/releases/tag/v0.3.0) - 2026-12-30
+### Changed
+
+- **Breaking change.** [Install Natto from GitHub](installation.md) before installing
+  CarNet. CarNet no longer installs a pinned version of Natto automatically.
+
+## [0.3.0](https://github.com/wengroup/carnet/releases/tag/v0.3.0) - 2026-12-30
 
 ### Added
 
@@ -24,7 +29,7 @@
 - When loading a checkpoint, `CarnetCalculator` now defaults to Triton on CUDA
   and PyTorch on CPU. Use `backend` to override this choice.
 
-## [0.2.0](https://github.com/mjwen/carnet/releases/tag/v0.2.0) - 2026-12-25
+## [0.2.0](https://github.com/wengroup/carnet/releases/tag/v0.2.0) - 2026-12-25
 
 ### Added
 
@@ -37,5 +42,5 @@
 - Atomic and structure tensor models now use full Cartesian tensors as training
   targets. CarNet computes the natural tensor decomposition internally.
 
-See the [elastic tensor example](properties/elastic-tensors.md) for a complete
+See the [elastic tensor example](physical_tensor/elastic-tensors.md) for a complete
 training and prediction workflow.

@@ -4,6 +4,7 @@ This page is for contributors changing CarNet or its documentation. To use CarNe
 
 ## Run the tests
 
+Follow the [installation guide](installation.md) to install PyTorch and Natto first.
 From the CarNet repository root, install the development dependencies and run the full test suite:
 
 ~~~bash
@@ -32,4 +33,4 @@ Open with one or two short paragraphs about the scientific task and what the rea
 
 Write the page in MyST Markdown and add it to the table of contents in `docs/myst.yml`. State the starting directory for shell commands. Keep reusable configuration files under `docs/examples/` and put checkpoint models, logs, and trajectories in a separate run directory.
 
-The data preparation page contains an executable MyST cell. To check the [elastic tensor example](properties/elastic-tensors.md), train on the bundled crystals and run the prediction snippet. The [training guide](training/train-and-evaluate.md) uses the bundled SiC dataset. To check the [ASE example](simulation/ase.md), [export the SiC checkpoint](frozen-inference.md) and run the energy and force calculation on an NVIDIA GPU.
+The data preparation page contains an executable MyST cell. To check the [elastic tensor example](physical_tensor/elastic-tensors.md), train on the bundled crystals and run the prediction snippet. The [training guide](training/train-and-evaluate.md) uses the bundled SiC dataset. To check the [ASE example](simulation/ase.md), [export the SiC checkpoint](frozen-inference.md) and run the energy and force calculation on an NVIDIA GPU.

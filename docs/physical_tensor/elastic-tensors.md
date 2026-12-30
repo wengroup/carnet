@@ -83,6 +83,7 @@ Keep each tensor in the same Cartesian frame as its crystal structure. Use consi
 
 Set the training, validation, and test paths in `elastic.yaml` to your own files and run the same training command.
 
+(train-on-other-tensors)=
 ## Train on other tensors
 
 Choose the training script according to what each reference label describes. Use [`train_structure.py`](../../scripts/physical_tensor/train_structure.py) for a property of the whole structure and [`train_atomic.py`](../../scripts/physical_tensor/train_atomic.py) for a property of individual atoms.
@@ -96,8 +97,4 @@ The CarNet source directory contains example configurations under `scripts/physi
 | NMR shielding | Atomic | 2 | [`nmr_shielding.yaml`](../../scripts/physical_tensor/configs/nmr_shielding.yaml) |
 | Atomic scalar | Atomic | 0 (scalar) | [`atomic_scalar.yaml`](../../scripts/physical_tensor/configs/atomic_scalar.yaml) |
 
-Each configuration specifies the expected label shape and symmetry. Set the dataset paths and target column to match your data. For example, to train an NMR shielding model, run the following command from the directory containing the script and your edited configuration.
-
-```bash
-python train_atomic.py nmr_shielding.yaml
-```
+Each configuration specifies the expected label shape and symmetry. Set the dataset paths and target column to match your data. See [NMR shielding tensors](nmr-shielding.md) for an atomic example.

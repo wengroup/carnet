@@ -1,4 +1,4 @@
-# Using PyTorch, Triton, or TileLang
+# Backends and devices
 
 When training a CarNet potential or using it to calculate energies and derived quantities, you choose a **device** (the CPU or GPU that runs the calculation) and a **backend** (the software that evaluates tensor operations such as combining information from neighboring atoms).
 
@@ -6,12 +6,11 @@ When training a CarNet potential or using it to calculate energies and derived q
 |---|---|
 | PyTorch (`torch`) | CPU or a GPU supported by your PyTorch installation. |
 | Triton (`triton`) | Recommended for training on NVIDIA GPUs with CUDA. |
-| TileLang (`tilelang`) | NVIDIA GPU with CUDA. Install the `tilelang` package to use this backend. |
 
 Choosing a backend by name loads its bundled **execution profile**, the settings CarNet uses to run tensor operations for your model.
 
 :::{warning}
-The Triton and TileLang execution profiles currently bundled with CarNet are tuned for speed and memory efficiency on the RTX 5090. On another NVIDIA GPU, different settings may work better. Benchmark the bundled profile with your own model and structures, and use runtime and peak GPU memory to guide any tuning.
+The bundled Triton execution profile is tuned for speed and memory efficiency on the RTX 5090. On another NVIDIA GPU, different settings may work better. Benchmark the bundled profile with your own model and structures, and use runtime and peak GPU memory to guide any tuning.
 :::
 
 ## Choose a backend for training
@@ -38,10 +37,10 @@ Use the same device and backend arguments in both prediction scripts. From the C
 
 | Model file | When you omit `backend` | What you can pass explicitly |
 |---|---|---|
-| Training checkpoint (`.ckpt`) | Reuse the checkpoint's saved execution settings. | `"torch"`, `"triton"`, `"tilelang"`, or the path to a custom execution profile ending in `.yaml` or `.yml`. |
+| Training checkpoint (`.ckpt`) | Reuse the checkpoint's saved execution settings. | `"torch"`, `"triton"`, or the path to a custom execution profile ending in `.yaml` or `.yml`. |
 | Exported potential (`.pt`) | Use the backend and profile selected at export. | The recorded backend name, to check that the file uses the backend you expect. |
 
-`map_location` defaults to `"cpu"`. To evaluate a checkpoint on CPU, select `backend="torch"` explicitly if it was trained with a CUDA backend. For Triton or TileLang, set `map_location="cuda"` or a device index such as `"cuda:1"`.
+`map_location` defaults to `"cpu"`. To evaluate a checkpoint on CPU, select `backend="torch"` explicitly if it was trained with a CUDA backend. For Triton, set `map_location="cuda"` or a device index such as `"cuda:1"`.
 
 ```python
 from pathlib import Path
