@@ -18,14 +18,18 @@ CarNet (Cartesian Natural Tensor Networks) learns interatomic potentials and mat
 
 ## Get started
 
-[Installation](https://wengroup.github.io/carnet/installation/) · [Train and evaluate a model](https://wengroup.github.io/carnet/train-and-evaluate/)
+[Installation](https://wengroup.github.io/carnet/installation/) · [Use in ASE](https://wengroup.github.io/carnet/ase/) · [Use in LAMMPS](https://wengroup.github.io/carnet/lammps/)
 
 ## Citation
 
-If you use CarNet in your work, please cite the CarNet paper.
+If you use CarNet, please cite:
 
-> [**Atomistic machine learning with irreducible Cartesian natural tensors**](https://doi.org/10.1038/s41467-026-77263-z). Qun Chen, A. S. L. Subrahmanyam Pattamatta, Boyu Wang, David J. Srolovitz, and Mingjian Wen. *Nature Communications*, 17, 10282, 2026.
+[**Atomistic machine learning with irreducible Cartesian natural tensors**](https://doi.org/10.1038/s41467-026-77263-z)\
+Qun Chen, A. S. L. Subrahmanyam Pattamatta, Boyu Wang, David J. Srolovitz, and Mingjian Wen.\
+*Nature Communications* **17**, 10282 (2026).
 
-If you use CarNet’s dedicated GPU kernels, please also cite the following paper.
+If you use CarNet’s dedicated GPU kernels, please also cite:
 
-> [**Reusable operators for irreducible Cartesian tensor decomposition and coupling**](https://doi.org/10.1063/5.0359423). Mingjian Wen. *The Journal of Chemical Physics*, 165, 194109, 2026.
+[**Reusable operators for irreducible Cartesian tensor decomposition and coupling**](https://doi.org/10.1063/5.0359423)\
+Mingjian Wen.\
+*The Journal of Chemical Physics* **165**, 194109 (2026).

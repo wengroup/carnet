@@ -52,7 +52,7 @@ def handle_lammps(
             exchange is skipped as the receptive field is initially just the
             single-layer cutoff.
     """
-    if lammps_class is None or first_layer or torch.jit.is_scripting():
+    if lammps_class is None or first_layer:
         return node_feats
 
     n_real, n_ghost = lammps_natoms

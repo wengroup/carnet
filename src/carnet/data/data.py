@@ -461,7 +461,6 @@ def magnetic_tensor(values, layout, num_atoms, *, dtype):
     )
 
 
-@torch.jit.script
 def get_edge_vec_single(
     pos: Tensor,
     shift_vector: Tensor,
@@ -487,7 +486,6 @@ def get_edge_vec_single(
     return edge_vec
 
 
-@torch.jit.script
 def get_edge_vec_batch(
     pos: Tensor,
     shift_vector: Tensor,

@@ -35,8 +35,9 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
 
+      # Temporary: remove the upper bound once PyG imports with PyTorch 2.16.
       - name: Install CPU PyTorch
-        run: pip install torch --index-url https://download.pytorch.org/whl/cpu
+        run: pip install 'torch<2.16' --index-url https://download.pytorch.org/whl/cpu
 
       - name: Install natto and CarNet
         run: |
