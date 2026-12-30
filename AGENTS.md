@@ -2,51 +2,49 @@
 
 This file provides guidance to AI coding agents when working with code in this repository.
 
+CarNet supports nonmagnetic and magnetic interatomic potentials and physical
+tensor prediction for individual atoms and whole structures. When changing
+shared code, check the affected model families and their tests.
+
 ## Commands
 
-**Install (editable):**
-```bash
-pip install -e ".[test]"
-```
+Run from the repository root. Use the project environment's Python interpreter
+for `python` below. Install dependencies only with permission.
 
-**Run all tests:**
-```bash
-/Users/mjwen/Packages/miniforge3/envs/carnet/bin/pytest tests/
-```
+- Editable development install: `python -m pip install -e ".[test,dev]"`.
+  Include the `gpu` extra for NVIDIA ALCHEMI neighbor lists.
+- Full suite: `python -m pytest tests`.
+- Focused tests: `python -m pytest tests/model/test_ip.py` or
+  `python -m pytest tests/model/test_phys_tensor.py`.
+- Format and lint changed Python files with `python -m ruff format <files>`
+  and `python -m ruff check --fix <files>`.
+- Type check with `python -m mypy src/`.
 
-**Run a single test file or test:**
-```bash
-/Users/mjwen/Packages/miniforge3/envs/carnet/bin/pytest tests/legacy/test_product.py
-/Users/mjwen/Packages/miniforge3/envs/carnet/bin/pytest tests/legacy/test_product.py::test_TensorProduct
-```
+## Changelog
 
-**Lint and format:**
-```bash
-ruff check src/ tests/
-ruff format src/ tests/
-```
+- Record notable user-facing changes in `docs/changelog.md` under **Unreleased**.
+  Follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Use only
+  applicable headings from Added, Changed, Deprecated, Removed, Fixed, and Security.
+- Explain the impact on users. Mark **Breaking change.** explicitly and show
+  how to migrate. Skip routine maintenance and internal refactoring.
+- Before creating a release tag, move pending entries in `docs/changelog.md`
+  under a `X.Y.Z - YYYY-MM-DD` heading. Link the version to its GitHub tag,
+  keep releases newest first, and leave **Unreleased** at the top. Follow
+  [Semantic Versioning](https://semver.org/).
+- Verify that the commit to be tagged contains the updated changelog before
+  creating the tag.
 
-**Type checking:**
-```bash
-mypy src/
-```
+## Documentation
 
-## Branch scope: `universal_z2_sym`
-
-On this branch we only care about **interatomic potentials**. When making
-changes, touch only the IP code path and its configs:
-
-- Code: `src/carnet/model/ip.py`, `src/carnet/module/magnetic.py`, `src/carnet/module/linear.py`, plus the
-  shared modules they pull in.
-- Each of `scripts/ip/` and `scripts/ip_magnetic/` provides `train.py`, `predict.py`, and `finetune.py`.
-- Ordinary and parity configs live in `scripts/ip/configs/`. Collinear,
-  vector-magnetic, and magnetic fine-tuning configs live in `scripts/ip_magnetic/configs/`.
-
-Do **not** modify the materials-property prediction code or configs on this
-branch — that means leave alone the atomic/structure tensor models
-under `scripts/physical_tensor/` and their model implementations. Edit those only when a breaking change to a
-shared module would otherwise leave them broken — make the smallest fix
-needed to keep the test suite green, nothing more.
+- Write the user guide in MyST Markdown. Open each page with the task and
+  what the reader can accomplish. Introduce terms before using them.
+- Show a short, practical example. Link to the existing script, configuration,
+  or dataset instead of explaining every YAML field or wrapping scripts in
+  subprocess calls. Keep run artifacts outside the checkout.
+- Use consistent names and short link text. Keep implementation details in
+  developer documentation. Update affected examples when interfaces change.
+- Register new pages in `docs/myst.yml`. See `docs/development.md` for preview
+  and build instructions.
 
 ## Architecture Overview
 
@@ -83,19 +81,43 @@ At `L = 2`, the scalar, vector, and rank-2 blocks occupy `0:1`, `1:4`, and `4:9`
 ### Data pipeline (`src/carnet/data/`)
 
 - Load structures and target columns from JSON, or load previously processed graphs from a `.pt` dataset. JSON inputs use `coords` and `atomic_number` for geometry and can include `cell`, `pbc`, and targets such as `energy`, `forces`, and `stress`.
-- `DatasetIP` builds spatial IP graphs for no-parity and parity models. `DatasetIPMagnetic` adds atomic moments, magnetic-force labels, and magnetic statistics for collinear and noncollinear models. Both share neighbor construction and optional saving to `./processed/<stem>_processed_<path_hash>.pt` by default, keyed by the resolved JSON path. `DatasetTensor` in `data/dataset_phys_tensor.py` handles tensor-property graphs.
+- `DatasetIP` builds spatial IP graphs for no-parity and parity models. `DatasetIPMagnetic` adds atomic moments, magnetic-force labels, and magnetic statistics for collinear and noncollinear models. Both share neighbor construction and optional saving to `./processed/<stem>_processed_<path_hash>.pt` by default, keyed by the resolved JSON path.
+- `data/dataset_phys_tensor.py` provides `DatasetAtomicScalar`, `DatasetAtomicTensor`, and `DatasetStructureTensor` for physical properties.
 - `SpeciesMap` assigns compact atom types once during dataset setup in ascending atomic-number order.
 
-### Training (`src/carnet/training/`)
+### Training and prediction
 
-All four modes use `PotentialLightningModule`. Magnetic potentials receive per-atom inputs from `batch.magmom` and optional magnetic-force labels from `batch.y["magnetic_forces"]`. Collinear datasets specify `data.magmom_format` and, when fitting magnetic forces, `data.magnetic_forces_format` as `scalar`, `x`, `y`, or `z`.
+Each script family has a `configs/` directory with example YAML files.
 
-- The two IP training launchers accept an optional positional YAML path from the family’s `configs/` directory. Tensor scripts live in `scripts/physical_tensor/`.
+- `scripts/ip/` and `scripts/ip_magnetic/` provide `train.py`, `finetune.py`,
+  and `predict.py`. Both use `training/run.py` and `PotentialLightningModule`.
+  Magnetic models read `batch.magmom` and optional `batch.y["magnetic_forces"]`.
+  Collinear data formats are `scalar`, `x`, `y`, or `z` for moments and
+  magnetic forces.
+- `scripts/physical_tensor/` pairs `train_atomic.py` with `predict_atomic.py`
+  and `train_structure.py` with `predict_structure.py`. Both workflows use
+  `training/run_phys_tensor.py` and `PhysicalTensorLightningModule`.
+- The top-level YAML `backend` selects an implementation and its execution
+  profile. `trainer.accelerator` and `trainer.devices` select the hardware.
+  PyTorch (`torch`) supports CPU and GPU. Triton (`triton`) requires CUDA.
+  Potentials also support TileLang (`tilelang`) on CUDA.
 
-### External interfaces (`src/carnet/ext/`)
+### Potential inference and simulation
 
-- **ASE calculator** (`ext/ase/calculator.py`): wraps the nonmagnetic `Potential` as an ASE `Calculator` for MD/relaxation.
-- **LAMMPS MLIAP** (`ext/lammps/mliap.py`): exports the model for use with LAMMPS via the ML-IAP package. The shared backbone loop exchanges ghost features and keeps local outputs after each layer.
+- A checkpoint model (`.ckpt`) stores training state. The IP prediction scripts
+  reuse its saved backend unless overridden. For production inference, use
+  `python -m carnet.inference.export` to create an exported model (`.pt`).
+  Load it with `carnet.inference.export.load_potential` on a compatible device.
+  To change the exported backend, export again from the checkpoint.
+- **ASE** (`ext/ase/calculator.py`). `CarnetCalculator` accepts a nonmagnetic
+  checkpoint or exported model and requires a device. Optional arguments are
+  keyword-only. For checkpoints, ASE defaults to Triton on CUDA and PyTorch
+  on CPU. Neighbor lists default to NVIDIA ALCHEMI on CUDA and `matscipy`
+  on CPU. The `neighbor_backend` setting is independent of the model backend.
+- **LAMMPS** (`ext/lammps/mliap.py`). Use
+  `examples/lammps_mliap/export_lammps_mliap.py` to convert a nonmagnetic
+  checkpoint into a separate ML-IAP model (`*-lammps_mliap.pt`). See
+  `docs/simulation/lammps.md` for element ordering and simulator setup.
 
 ### Legacy (`src/carnet/legacy/`)
 
@@ -103,4 +125,4 @@ The full-storage IP model and its tensor operations remain here for comparisons 
 
 ### Global settings
 
-`CarnetSettings` (pydantic-settings) in `src/carnet/settings.py`, accessible as `carnet.SETTINGS`. Currently only exposes `DEBUG` (env var `CARNET_DEBUG`).
+`CarnetSettings` (pydantic-settings) in `src/carnet/settings.py`, accessible as `carnet.SETTINGS`. Currently only exposes `DEBUG`.

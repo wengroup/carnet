@@ -1,40 +1,44 @@
 # Use CarNet with ASE
 
-`CarnetCalculator` requires only **the model path** and **the device**. Attach it to an ASE `Atoms` object to calculate energy,
-forces, and stress with a nonmagnetic CarNet potential.
+You can use a trained CarNet potential in the Atomic Simulation Environment (ASE) to calculate energies, forces, and stress, relax structures, or run molecular dynamics simulations.
 
-```python
-from carnet.ext.ase.calculator import CarnetCalculator
+`CarnetCalculator` connects the potential to ASE. Assign it to an `Atoms` object and use the usual ASE methods to request each quantity.
 
-# Choose "cuda" for an NVIDIA GPU or "cpu" for the CPU.
-atoms.calc = CarnetCalculator("carnet_model.ckpt", "cuda")
-```
+For production runs, we recommend an [exported model](../frozen-inference.md) (`.pt`), such as `carnet_model_backend-triton_freeze-yes.pt`. An exported model can run faster and use less memory than a checkpoint model (`.ckpt`).
 
-For a training checkpoint (`.ckpt`), CarNet selects Triton on CUDA and PyTorch
-on CPU. For production runs, we recommend an [exported model](../frozen-inference.md)
-(`.pt`), which can run faster and use less memory. Choose a device compatible
-with the backend selected at export.
+## Calculate energy, forces, and stress
 
-## Calculate energy and forces with an exported model
-
-For this example, you need an [exported model](../frozen-inference.md) that supports Si and C. The code builds a silicon carbide (SiC) crystal with ASE and calculates its energy and forces on an NVIDIA GPU.
+This example builds a silicon carbide (SiC) crystal and evaluates it on an NVIDIA GPU. The model must support Si and C.
 
 ```python
 from ase.build import bulk
 from carnet.ext.ase.calculator import CarnetCalculator
 
 atoms = bulk("SiC", "zincblende", a=4.36)
-atoms.calc = CarnetCalculator("carnet_model_backend-triton_freeze-yes.pt", "cuda")
+atoms.calc = CarnetCalculator("carnet_model_backend-triton_freeze-yes.pt", device="cuda")
 
 energy = atoms.get_potential_energy()
 forces = atoms.get_forces()
+stress = atoms.get_stress(voigt=False)
 
-print(f"Total energy: {energy:.6f} eV")
-print("Forces (eV/Å), one row per atom:")
-print(forces)
+print("Energy (eV):", energy)
+print("Forces (eV/Å):", forces)
+print("Stress (eV/Å³):", stress)
 ```
 
-For this periodic crystal, `atoms.get_stress(voigt=False)` also returns the full stress tensor in eV/Å³.
+For CPU calculations, use an [exported model](../frozen-inference.md) with the PyTorch backend and set `device="cpu"` in ASE:
+
+```python
+atoms.calc = CarnetCalculator("carnet_model_backend-torch_freeze-yes.pt", device="cpu")
+```
+
+## Use a checkpoint model
+
+You can also load a checkpoint model directly. CarNet selects Triton for `device="cuda"` and PyTorch for `device="cpu"` by default.
+
+```python
+atoms.calc = CarnetCalculator("carnet_model.ckpt", device="cuda")
+```
 
 ## Optional settings
 
