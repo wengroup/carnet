@@ -57,7 +57,7 @@ Each command should print the package name and version without errors.
 For example, you might see
 
 ```text
-natto 0.1.0
+natto 0.2.0
 CarNet 0.3.0
 ```
 

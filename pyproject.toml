@@ -38,6 +38,10 @@ dev = ["pre-commit>=2.19.0"]
 method = "git"
 default-tag = "0.0.1"
 
+[tool.pytest.ini_options]
+# The historical reference tests require the separate natt package.
+addopts = "--ignore=tests/legacy"
+
 [tool.ruff]
 src = ["src", "tests"]
 line-length = 88
