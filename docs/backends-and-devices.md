@@ -30,7 +30,7 @@ To use PyTorch on the same GPU, change only `backend` to `torch`. For CPU traini
 (ase-gpu)=
 ## Choose a backend for inference
 
-Choose the backend when you [export a model](frozen-inference.md). For a checkpoint model, you can select the backend when you [load it in ASE](simulation/ase.md).
+Choose the backend when you [export a model](frozen-inference.md). When you [load a checkpoint in ASE](simulation/ase.md), CarNet defaults to Triton on CUDA and PyTorch on CPU. Use `backend` to override this choice.
 
 ### Batch prediction from Python
 

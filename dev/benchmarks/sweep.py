@@ -45,7 +45,7 @@ def main(argv=None):
     parser.add_argument(
         "--steps",
         nargs="+",
-        choices=["forces", "train", "md"],
+        choices=["forces", "train"],
         default=["forces", "train"],
     )
     parser.add_argument("--profile", action="store_true")

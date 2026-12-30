@@ -286,9 +286,7 @@ def _capture(rank, slot, *, system_name="si:1024", shared=False):
 
     optimizer = torch.optim.AdamW(model.parameters(), lr=1e-4)
     with patch.object(kernels, "contract", record):
-        bench_model.make_step(
-            model, system, "train", optimizer, r_cut=config["r_cut"]
-        )()
+        bench_model.make_step(model, system, "train", optimizer)()
     if not cases:
         raise RuntimeError("No matching model contractions were captured")
 

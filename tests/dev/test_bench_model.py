@@ -74,7 +74,7 @@ def test_record(tmp_path):
     system = "si:8"
     out = tmp_path / "records.jsonl"
     status = bench.main(
-        f"--system {system} --F 4 --L 1 --layers 1 --steps energy --warmup 0 --repeats 1 "
+        f"--system {system} --F 4 --L 1 --layers 1 --steps forces --warmup 0 --repeats 1 "
         f"--device cpu --threads 2 --out {out}".split()
     )
     assert status == 0
@@ -104,7 +104,7 @@ def test_failed_step_exits_nonzero(tmp_path):
     out = tmp_path / "records.jsonl"
     done = subprocess.run(
         [sys.executable, str(SCRIPT), *TINY.split()]
-        + ["--steps", "energy,bogus", "--threads", "2", "--out", str(out)],
+        + ["--steps", "forces,bogus", "--threads", "2", "--out", str(out)],
         capture_output=True,
         text=True,
     )
@@ -124,12 +124,12 @@ def test_failed_setup_is_recorded(tmp_path, monkeypatch):
 
     monkeypatch.setattr(bench, "strategy_check", out_of_memory)
     out = tmp_path / "records.jsonl"
-    status = bench.main(f"{TINY} --steps energy,forces --out {out}".split())
+    status = bench.main(f"{TINY} --steps forces,train --out {out}".split())
     records = [json.loads(line) for line in out.read_text().splitlines()]
     assert status == 1
     assert [(r["step"], r["status"], r["stage"]) for r in records] == [
-        ("energy", "oom", "setup"),
         ("forces", "oom", "setup"),
+        ("train", "oom", "setup"),
     ]
 
 
@@ -142,7 +142,7 @@ def test_reference_oom_still_times_the_candidate(tmp_path, monkeypatch):
 
     monkeypatch.setattr(bench, "strategy_check", reference_out_of_memory)
     out = tmp_path / "records.jsonl"
-    argv = f"{TINY} --edge-strategy shared --steps energy --out {out}"
+    argv = f"{TINY} --edge-strategy shared --steps forces --out {out}"
     assert bench.main(argv.split()) == 0
     record = json.loads(out.read_text())
     assert record["status"] == "ok"
@@ -200,42 +200,13 @@ def test_strategy_disagreement_prevents_timing(tmp_path, monkeypatch, error):
 
     monkeypatch.setattr(bench, "time_step", unexpected_timing)
     out = tmp_path / "records.jsonl"
-    status = bench.main(f"{TINY} --steps energy,train --out {out}".split())
+    status = bench.main(f"{TINY} --steps forces,train --out {out}".split())
     records = [json.loads(line) for line in out.read_text().splitlines()]
     assert status == 1
     assert len(records) == 2
     assert all(r["stage"] == "setup" for r in records)
     assert all("strategy agreement failed" in r["status"] for r in records)
     assert all(r["reference_check"] == "failed" for r in records)
-
-
-def test_md_step_rebuilds_neighbors(monkeypatch):
-    """The full-step workload includes moving geometry and neighbor construction."""
-    import matscipy.neighbours
-
-    system = bench.build_system("si:8")
-    calls = []
-    cutoffs = []
-    original = matscipy.neighbours.neighbour_list
-
-    def neighbors(*args, **kwargs):
-        calls.append(args[1].positions.copy())
-        cutoffs.append(args[2])
-
-        return original(*args, **kwargs)
-
-    monkeypatch.setattr(matscipy.neighbours, "neighbour_list", neighbors)
-
-    class PairEnergy(torch.nn.Module):
-        def forward(self, vec, *args):
-            return vec.square().sum().reshape(1), None
-
-    run = bench.make_step(PairEnergy(), system, "md", r_cut=5.0)
-    assert torch.isfinite(torch.tensor(run()))
-    assert torch.isfinite(torch.tensor(run()))
-    assert len(calls) >= 3
-    assert set(cutoffs) == {5.0}
-    assert not (calls[0] == calls[-1]).all()
 
 
 def test_profile_only_excludes_timing(tmp_path, monkeypatch):
@@ -262,8 +233,8 @@ def test_profile_only_excludes_timing(tmp_path, monkeypatch):
         assert all("device_ms" not in scope for scope in scopes)
 
 
-@pytest.mark.parametrize("steps", [("forces", "train"), ("md",)])
-def test_sweep_profiles_after_all_timing_trials(tmp_path, monkeypatch, steps):
+def test_sweep_profiles_after_all_timing_trials(tmp_path, monkeypatch):
+    steps = ("forces", "train")
     spec = importlib.util.spec_from_file_location(
         "compact_sweep", SCRIPT.with_name("sweep.py")
     )
@@ -356,9 +327,7 @@ def test_cached_inputs_survive_training_step(tmp_path):
     )
     graph["reciprocal"] = pairs
     expected = bench.evaluate(first, graph, create_graph=False)
-    bench.make_step(
-        first, graph, "train", torch.optim.AdamW(first.parameters()), r_cut=5.0
-    )()
+    bench.make_step(first, graph, "train", torch.optim.AdamW(first.parameters()))()
     assert bench._parameter_digest(first) != digest
 
     def unexpected_rebuild():

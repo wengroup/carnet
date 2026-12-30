@@ -7,6 +7,7 @@ environment’s Python interpreter.
 
 | Program | Use |
 |---|---|
+| `bench_ase.py` | Time ASE NVE or NVT steps through CarnetCalculator on moving Si. |
 | `bench_model.py` | Measure a nonmagnetic full-storage or compact model at one size. |
 | `bench_magnetic.py` | Measure noncollinear energy, spatial and magnetic forces, or a training step. |
 | `sweep.py` | Compare implementations across a model matrix. Use `--list` to preview it. |
@@ -16,6 +17,39 @@ TileLang is opt-in. Include it only when explicitly requested. Use
 `--implementations full dense triton tilelang` for the sweep,
 `--include-tilelang` for the magnetic comparison, or `--backend tilelang`
 for a single compact model.
+
+## ASE molecular dynamics
+
+Use the same Si-compatible checkpoint or exported model for each run. These
+examples use an exported CUDA potential and append one JSON record per size.
+The default is ALCHEMI on CUDA and matscipy otherwise. ALCHEMI runs require the optional `gpu` extra.
+
+```bash
+python dev/benchmarks/bench_ase.py si.pt --neighbor-backend matscipy --out md.jsonl
+for skin in 0 0.25 0.5 1.0; do
+    python dev/benchmarks/bench_ase.py si.pt --neighbor-backend alchemi --skin "$skin" --out md.jsonl
+done
+```
+
+The default sweep doubles from 4,096 to 131,072 atoms. Use `--sizes 4096 8192`
+for a shorter sweep. Each run starts from the same perturbed diamond Si
+structure and seeded 300 K velocities. The model supplies the physical cutoff.
+The default NVE run uses velocity Verlet. For a 300 K skin comparison, add
+`--ensemble nvt --warmup 1000 --steps 1000` to both commands. This uses ASE
+Langevin dynamics with a friction of 0.01 per fs. At a 1 fs timestep, the first
+picosecond is discarded and the next is timed. Check that the temperature
+and crystal structure have stabilized before interpreting timings.
+
+Timings include temperature sampling every ten steps,
+integration, ASE calculator calls, neighbor updates, transfers, energy and
+forces. Stress, logging, trajectory writes and the initial force call are
+excluded. The defaults are `--warmup 4 --steps 48 --timestep-fs 1`.
+
+Throughput in ns/day uses the mean wall time including rebuilds. Check
+`rebuilds` and increase `--steps` if the trajectory misses rebuild cycles.
+Independent trajectories can diverge. Compare forces on identical structures
+separately. The model-only `forces` workload reuses a graph
+already on the device.
 
 ## Capacity and timing
 

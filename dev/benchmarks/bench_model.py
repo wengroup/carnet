@@ -11,9 +11,7 @@ Workloads
     directed neighbors per atom, respectively, at 5 Angstrom.
 
 Steps
-    ``energy``: forward under ``no_grad``.
     ``forces``: energy and dE/dpos, as in MD.
-    ``md``: ASE velocity-Verlet step, including neighbor rebuilding and transfers.
     ``train``: energy, forces and stress with ``create_graph``, a loss on all
     three, its backward and an AdamW step.
 
@@ -49,7 +47,7 @@ Exit status
 Usage::
 
     python dev/benchmarks/bench_model.py --model compact --L 2 --layers 2 \
-        --system si:1000 --steps energy,forces,train --device cuda --compile \
+        --system si:1000 --steps forces,train --device cuda --compile \
         --out results.jsonl
 
     python dev/benchmarks/bench_model.py --check --L 2 --layers 2 --system si:8
@@ -166,6 +164,37 @@ def build_system(
 ) -> dict:
     """Build a periodic system with its neighbor list.
 
+    See build_atoms for supported structures and geometry options.
+    """
+    from matscipy.neighbours import neighbour_list
+
+    atoms = build_atoms(name, seed, strained=strained)
+    numbers = atoms.numbers
+    i, j, S, dist = neighbour_list("ijSd", atoms, r_cut)
+    if not strained and r_cut == 5.0:
+        iron = name.startswith("fe:")
+        a = FE_LATTICE_A if iron else SI_LATTICE_A
+        if not np.all(np.bincount(i, minlength=len(atoms)) == (58 if iron else 28)) or (
+            dist.min() < np.sqrt(3) * (a / 2 - 2 * FE_JITTER)
+            if iron
+            else dist.min() < 1.7
+        ):
+            raise ValueError("Unexpected neighbor list for the 5 Angstrom workload")
+
+    return dict(
+        pos=torch.as_tensor(atoms.positions),
+        cell=torch.as_tensor(np.asarray(atoms.cell)),
+        edge_idx=torch.as_tensor(np.stack([i, j]), dtype=torch.long),
+        shifts=torch.as_tensor(S, dtype=torch.float64),
+        atom_type=torch.as_tensor(numbers - 1, dtype=torch.long),
+        atomic_number=torch.as_tensor(numbers, dtype=torch.long),
+        num_atoms=torch.tensor([len(atoms)]),
+    )
+
+
+def build_atoms(name: str, seed: int = 0, *, strained: bool = False):
+    """Build a periodic ASE benchmark structure without constructing a graph.
+
     Use fe:1024 or fe:AxBxC for bcc iron at 2.87 Angstrom with
     independent uniform coordinate offsets in [-0.0075, 0.0075] Angstrom.
 
@@ -176,7 +205,6 @@ def build_system(
     compresses and shears the cell before neighbor construction for stress checks.
     """
     from ase.build import bulk
-    from matscipy.neighbours import neighbour_list
 
     repeats = _supercell_repeats(name)
     iron = name.startswith("fe:")
@@ -194,41 +222,23 @@ def build_system(
     if strained:
         deformation = np.array([[0.85, 0.06, 0], [0.06, 0.88, 0], [0, 0, 0.90]])
         atoms.set_cell(atoms.cell.array @ deformation, scale_atoms=True)
-    numbers = atoms.get_atomic_numbers()
     count = (2 if iron else 8) * math.prod(repeats)
     if (
         len(atoms) != count
-        or not np.all(numbers == (26 if iron else 14))
+        or not np.all(atoms.numbers == (26 if iron else 14))
         or not np.all(atoms.pbc)
         or np.linalg.det(atoms.cell.array) <= 0
         or not np.isfinite(atoms.get_scaled_positions()).all()
     ):
         raise ValueError("Invalid benchmark supercell")
-    i, j, S, dist = neighbour_list("ijSd", atoms, r_cut)
     if not strained:
         a = FE_LATTICE_A if iron else SI_LATTICE_A
         if not np.allclose(atoms.cell.array, np.diag(repeats) * a) or not np.isclose(
             atoms.get_volume() / count, a**3 / (2 if iron else 8)
         ):
             raise ValueError("Unexpected benchmark cell")
-        if r_cut == 5.0 and (
-            not np.all(np.bincount(i, minlength=count) == (58 if iron else 28))
-            or (
-                dist.min() < np.sqrt(3) * (a / 2 - 2 * FE_JITTER)
-                if iron
-                else dist.min() < 1.7
-            )
-        ):
-            raise ValueError("Unexpected neighbor list for the 5 Angstrom workload")
-    return dict(
-        pos=torch.as_tensor(atoms.positions),
-        cell=torch.as_tensor(np.asarray(atoms.cell)),
-        edge_idx=torch.as_tensor(np.stack([i, j]), dtype=torch.long),
-        shifts=torch.as_tensor(S, dtype=torch.float64),
-        atom_type=torch.as_tensor(numbers - 1, dtype=torch.long),
-        atomic_number=torch.as_tensor(numbers, dtype=torch.long),
-        num_atoms=torch.tensor([len(atoms)]),
-    )
+
+    return atoms
 
 
 def _supercell_repeats(name):
@@ -268,33 +278,11 @@ def evaluate(model, system: dict, create_graph: bool, with_stress: bool = True):
     return energy, forces, stress
 
 
-def make_step(model, system: dict, step: str, optimizer=None, *, r_cut: float):
-    if step == "energy":
-
-        def run():
-            with torch.no_grad():
-                idx = system["edge_idx"]
-                pos = system["pos"]
-                vec = pos[idx[1]] + system["shifts"] @ system["cell"] - pos[idx[0]]
-                return model(
-                    vec,
-                    idx,
-                    system["atom_type"],
-                    system["num_atoms"],
-                    **(
-                        {"reciprocal": system["reciprocal"]}
-                        if "reciprocal" in system
-                        else {}
-                    ),
-                )[0]
-
-    elif step == "forces":
+def make_step(model, system: dict, step: str, optimizer=None):
+    if step == "forces":
 
         def run():
             return evaluate(model, system, create_graph=False, with_stress=False)[1]
-
-    elif step == "md":
-        run = make_md_step(model, system, r_cut)
 
     elif step == "train":
 
@@ -310,81 +298,6 @@ def make_step(model, system: dict, step: str, optimizer=None, *, r_cut: float):
 
     else:
         raise ValueError(f"unknown step {step!r}")
-    return run
-
-
-def make_md_step(model, system: dict, r_cut: float):
-    """Build a full ASE MD step for execution-cost measurement.
-
-    Args:
-        model: Energy model on the benchmark device, with energies in eV.
-        system: Periodic single-structure tensors with positions/cell in Angstrom.
-        r_cut: Neighbor cutoff in Angstrom, matching the model configuration.
-
-    Returns:
-        Callable advancing one 0.5 fs velocity-Verlet step. Neighbor rebuilding,
-        device transfers, energy/force evaluation and integration are timed. The
-        zero initial velocities and untrained model are a synthetic workload,
-        not a physical-stability evaluation.
-    """
-    from ase import Atoms, units
-    from ase.calculators.calculator import Calculator, all_changes
-    from ase.md.verlet import VelocityVerlet
-    from matscipy.neighbours import neighbour_list
-
-    pos = system["pos"]
-    device, dtype = pos.device, pos.dtype
-    atoms = Atoms(
-        numbers=system["atomic_number"].cpu().numpy(),
-        positions=pos.detach().cpu().numpy(),
-        cell=system["cell"].detach().cpu().numpy(),
-        pbc=True,
-    )
-
-    class ModelCalculator(Calculator):
-        implemented_properties = ["energy", "forces"]
-
-        def calculate(self, atoms=None, properties=None, system_changes=all_changes):
-            super().calculate(atoms, properties, system_changes)
-            i, j, shifts = neighbour_list("ijS", self.atoms, r_cut)
-            current = {
-                **system,
-                "pos": torch.as_tensor(
-                    self.atoms.positions, device=device, dtype=dtype
-                ),
-                "cell": torch.as_tensor(
-                    np.asarray(self.atoms.cell), device=device, dtype=dtype
-                ),
-                "edge_idx": torch.as_tensor(
-                    np.stack([i, j]), device=device, dtype=torch.long
-                ),
-                "shifts": torch.as_tensor(shifts, device=device, dtype=dtype),
-            }
-            if "reciprocal" in current:
-                from carnet.module.reciprocal import ReciprocalEdges
-
-                current["reciprocal"] = ReciprocalEdges.from_graph(
-                    torch.as_tensor(np.stack([i, j])), torch.as_tensor(shifts)
-                ).to(device)
-            energy, forces, _ = evaluate(
-                model, current, create_graph=False, with_stress=False
-            )
-            if not torch.isfinite(energy).all() or not torch.isfinite(forces).all():
-                raise ValueError("nonfinite MD energy or forces")
-            self.results = {
-                "energy": float(energy.detach().sum().cpu()),
-                "forces": forces.detach().cpu().numpy(),
-            }
-
-    atoms.calc = ModelCalculator()
-    atoms.set_velocities(np.zeros_like(atoms.positions))
-    dynamics = VelocityVerlet(atoms, timestep=0.5 * units.fs, logfile=None)
-
-    def run():
-        dynamics.run(1)
-
-        return atoms.get_potential_energy()
-
     return run
 
 
@@ -516,13 +429,7 @@ def measurement(args) -> dict:
         device=args.device,
         compile=args.compile,
         seed=args.seed,
-        neighbor_construction="rebuilt each MD force evaluation; setup only otherwise",
-        md={
-            "integrator": "ASE VelocityVerlet",
-            "timestep_fs": 0.5,
-            "initial_velocities": "zero",
-            "scope": "synthetic timing only",
-        },
+        neighbor_construction="setup only",
         workload="synthetic implementation benchmark; not scientific accuracy",
         profile=args.profile,
         profile_memory="inclusive net allocation per CPU scope; no per-stage peak",
@@ -668,9 +575,7 @@ def benchmark(args, emit) -> None:
                         if step == "train"
                         else None
                     )
-                    run = make_step(
-                        runner, system, step, optimizer, r_cut=config["r_cut"]
-                    )
+                    run = make_step(runner, system, step, optimizer)
                     run()
             emit(
                 dict(
@@ -710,7 +615,7 @@ def benchmark(args, emit) -> None:
                 if step == "train"
                 else None
             )
-            run = make_step(runner, system, step, optimizer, r_cut=config["r_cut"])
+            run = make_step(runner, system, step, optimizer)
             if args.profile:
                 for _ in range(args.warmup):
                     run()
@@ -728,10 +633,9 @@ def benchmark(args, emit) -> None:
             else:
                 stage = "timing"
                 record.update(time_step(run, device, args.warmup, args.repeats))
-                if step in ("forces", "train"):
-                    stage = "validation"
-                    if not run().detach().isfinite().all():
-                        raise ValueError("Nonfinite result after timing")
+                stage = "validation"
+                if not run().detach().isfinite().all():
+                    raise ValueError("Nonfinite result after timing")
                 record["stage"] = "timing"
             record["status"] = (
                 f"error: profiling failed: {record['profile_error']}"
@@ -1102,7 +1006,11 @@ def main(argv=None) -> int:
         action="store_true",
         help="omit the dense comparison after validating the strategy at a smaller size",
     )
-    parser.add_argument("--steps", default="forces,train")
+    parser.add_argument(
+        "--steps",
+        default="forces,train",
+        help="Comma-separated workloads: forces, train",
+    )
     parser.add_argument(
         "--radial-sharing",
         choices=("reciprocal", "directed"),

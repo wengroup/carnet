@@ -31,6 +31,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+gpu = ["nvalchemi-toolkit-ops[torch]>=0.6.0"]
 test = ["pytest"]
 dev = ["pre-commit>=2.19.0"]
 

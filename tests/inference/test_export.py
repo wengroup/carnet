@@ -116,13 +116,13 @@ def test_export_preserves_radial_sharing(tmp_path, sharing):
         checkpoint,
     )
     for backend in (None, "torch"):
-        calculator = CarnetCalculator(checkpoint, backend=backend)
+        calculator = CarnetCalculator(checkpoint, "cpu", backend=backend)
         assert calculator.model.backbone.radial_sharing == sharing
         assert calculator.use_reciprocal == (sharing == "reciprocal")
     for freeze in (False, True):
         artifact = export_potential(checkpoint, backend="torch", freeze=freeze)
         assert torch.load(artifact, weights_only=True)["config"] == config
-        calculator = CarnetCalculator(artifact)
+        calculator = CarnetCalculator(artifact, "cpu")
         assert calculator.model.backbone.radial_sharing == sharing
         assert calculator.use_reciprocal == (sharing == "reciprocal")
 
@@ -215,7 +215,7 @@ def test_custom_profile_cli_round_trip(tmp_path, monkeypatch, freeze):
     _main()
     path.unlink()
     output = tmp_path / f"model_backend-my_profile_freeze-{flag}.pt"
-    calculator = CarnetCalculator(output)
+    calculator = CarnetCalculator(output, "cpu")
     assert not calculator.use_reciprocal
     if not freeze:
         assert (
@@ -223,7 +223,7 @@ def test_custom_profile_cli_round_trip(tmp_path, monkeypatch, freeze):
             == "packed"
         )
     atoms = nacl_atoms(1)
-    atoms.calc = CarnetCalculator(reference)
+    atoms.calc = CarnetCalculator(reference, "cpu")
     energy, forces = atoms.get_potential_energy(), atoms.get_forces()
     atoms.calc = calculator
     np.testing.assert_allclose(atoms.get_potential_energy(), energy, atol=2e-6)

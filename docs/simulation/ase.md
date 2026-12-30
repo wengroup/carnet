@@ -1,6 +1,19 @@
-# Use in ASE
+# Use CarNet with ASE
 
-CarNet provides a calculator for the Atomic Simulation Environment (ASE). Once attached to an ASE `Atoms` object, it supplies energy, forces, and stress from your trained potential.
+`CarnetCalculator` requires only **the model path** and **the device**. Attach it to an ASE `Atoms` object to calculate energy,
+forces, and stress with a nonmagnetic CarNet potential.
+
+```python
+from carnet.ext.ase.calculator import CarnetCalculator
+
+# Choose "cuda" for an NVIDIA GPU or "cpu" for the CPU.
+atoms.calc = CarnetCalculator("carnet_model.ckpt", "cuda")
+```
+
+For a training checkpoint (`.ckpt`), CarNet selects Triton on CUDA and PyTorch
+on CPU. For production runs, we recommend an [exported model](../frozen-inference.md)
+(`.pt`), which can run faster and use less memory. Choose a device compatible
+with the backend selected at export.
 
 ## Calculate energy and forces with an exported model
 
@@ -11,7 +24,7 @@ from ase.build import bulk
 from carnet.ext.ase.calculator import CarnetCalculator
 
 atoms = bulk("SiC", "zincblende", a=4.36)
-atoms.calc = CarnetCalculator("carnet_model_backend-triton_freeze-yes.pt", device="cuda")
+atoms.calc = CarnetCalculator("carnet_model_backend-triton_freeze-yes.pt", "cuda")
 
 energy = atoms.get_potential_energy()
 forces = atoms.get_forces()
@@ -23,10 +36,12 @@ print(forces)
 
 For this periodic crystal, `atoms.get_stress(voigt=False)` also returns the full stress tensor in eV/Å³.
 
-You can also use a **checkpoint model** (`carnet_model.ckpt`) on either CPU or GPU. This example selects Triton on an NVIDIA GPU:
+## Optional settings
 
-```python
-atoms.calc = CarnetCalculator("carnet_model.ckpt", device="cuda", backend="triton")
-```
+Most users can keep the defaults. If you only need energy and forces, pass
+`need_stress=False` to skip the stress calculation. You can also override the
+checkpoint backend with `backend` or adjust neighbor lists with
+`neighbor_backend` and `skin`.
 
-For production runs, we strongly recommend an [exported model](../frozen-inference.md). It can run substantially faster and use less memory.
+Pass these options by keyword. For the full list of options and their defaults,
+run `help(CarnetCalculator)` in Python to read the class docstring.

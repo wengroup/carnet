@@ -1,6 +1,7 @@
 from copy import deepcopy
 from pathlib import Path
 
+import numpy as np
 import torch
 from ase.calculators.calculator import (
     Calculator,
@@ -20,18 +21,28 @@ from carnet.training.utils import load_potential_checkpoint
 
 
 class CarnetCalculator(Calculator):
-    """
-    ASE calculator for nonmagnetic compact CarNet potentials (ordinary and parity).
+    """ASE calculator for nonmagnetic CarNet potentials with or without parity.
 
     Args:
-        model_path: Training checkpoint (.ckpt) or exported inference potential (.pt).
-        use_ema_params: Use EMA weights for a checkpoint. Inference exports use the
-            weights selected at export.
-        device: Device on which to evaluate the potential.
-        need_stress: This calculator can compute stress. But if you don't need stress,
-            you can set this to `False` to save some computation time.
-        compile: Use runtime torch.compile for energy and force evaluation.
-        backend: Select the execution backend for the checkpoint or validate the exported backend.
+        model_path: Path to a training checkpoint (`.ckpt`) or exported model (`.pt`).
+        device: Use `"cpu"`, `"cuda"`, or a specific GPU such as `"cuda:1"`.
+        use_ema_params: For checkpoints, use EMA weights (`True`, default) or
+            online weights (`False`). Exports use the weights selected at export.
+        need_stress: Compute stress for cells with nonzero volume (`True`, default).
+            Set to `False` to save time when only energy and forces are needed.
+        compile: Set to `True` to use `torch.compile`. Defaults to `False`.
+        backend: For checkpoints, the default (`None`) selects `"triton"` on CUDA
+            and `"torch"` otherwise. Override it with a backend name or a YAML
+            profile path. Exports use the backend selected at export. An explicit
+            backend name must match it.
+        neighbor_backend: By default (`None`), use `"alchemi"` on CUDA and
+            `"matscipy"` otherwise. Set either name explicitly to override the
+            default. With `"matscipy"`, neighbor lists are always built on the CPU.
+        skin: Extra neighbor-list radius in angstroms. Both backends rebuild
+            on every geometry change by default (`0.0`). With ALCHEMI, set a
+            positive value to reuse the full neighbor list until an atom moves
+            more than half the skin or the cell or periodicity changes.
+        **kwargs: Additional arguments passed to ASE's `Calculator`.
     """
 
     implemented_properties = ["energy", "forces", "stress"]
@@ -39,12 +50,14 @@ class CarnetCalculator(Calculator):
     def __init__(
         self,
         model_path: str | Path,
-        use_ema_params: bool = True,
-        device: str = "cpu",
-        need_stress: bool = True,
-        backend: str | None = None,
+        device: str,
         *,
+        use_ema_params: bool = True,
+        need_stress: bool = True,
         compile: bool = False,
+        backend: str | None = None,
+        neighbor_backend: str | None = None,
+        skin: float = 0.0,
         **kwargs,
     ):
         if "execution_preset" in kwargs:
@@ -57,6 +70,8 @@ class CarnetCalculator(Calculator):
 
         suffix = Path(model_path).suffix.lower()
         if suffix == ".ckpt":
+            if backend is None:
+                backend = "triton" if self.device.type == "cuda" else "torch"
             lit_model = load_potential_checkpoint(
                 model_path, map_location=self.device, backend=backend
             )
@@ -87,6 +102,29 @@ class CarnetCalculator(Calculator):
         if compile:
             self.model.compile()
         self._cpu_species_map = deepcopy(self.model.species_map).cpu()
+        self._numbers = None
+        self._neighbors = None
+        if neighbor_backend is None:
+            neighbor_backend = "alchemi" if self.device.type == "cuda" else "matscipy"
+        self.neighbor_backend = neighbor_backend
+        if neighbor_backend == "alchemi":
+            try:
+                from carnet.data.neighbor_alchemi import AlchemiNeighbors
+            except ModuleNotFoundError as exc:
+                if exc.name != "nvalchemiops":
+                    raise
+                raise ImportError(
+                    "Install CarNet with the 'gpu' extra or set "
+                    'neighbor_backend="matscipy" to build neighbors on CPU.'
+                ) from exc
+
+            self._neighbors = AlchemiNeighbors(
+                self.r_cut, skin, self.use_reciprocal, self.device
+            )
+        elif neighbor_backend != "matscipy" or skin:
+            raise ValueError(
+                "Choose matscipy without a skin or alchemi with an optional skin."
+            )
         self.results = {}
 
     def calculate(self, atoms=None, properties=["energy"], system_changes=all_changes):
@@ -100,16 +138,8 @@ class CarnetCalculator(Calculator):
         """
         super().calculate(atoms, properties, system_changes)
 
-        # prepare data
-        data = Config.from_ase(atoms, r_cut=self.r_cut, geometry_dtype=self.dtype)
-        data.atom_type = self._cpu_species_map.to_atom_type(data.atomic_number)
-        compute_stress = self.need_stress and data.has_input_volume.item()
-        reciprocal = None
-        if self.use_reciprocal:
-            reciprocal = ReciprocalEdges.from_graph(
-                data.edge_index, data.shift_vector.long()
-            ).to(self.device)
-        data.to(self.device)
+        data, reciprocal, has_volume = self._prepare_graph(atoms)
+        compute_stress = self.need_stress and has_volume
         data.pos.requires_grad_(True)
 
         if "stress" in properties and not compute_stress:
@@ -152,3 +182,29 @@ class CarnetCalculator(Calculator):
         }
         if compute_stress:
             self.results["stress"] = stress.detach().cpu().numpy()
+
+    def _prepare_graph(self, atoms):
+        if self._neighbors is not None:
+            data, reciprocal = self._neighbors.graph(
+                atoms.positions, atoms.cell.array, atoms.pbc, self.dtype
+            )
+            if not np.array_equal(self._numbers, atoms.numbers):
+                numbers = torch.as_tensor(atoms.numbers, dtype=torch.long)
+                self._atom_type = self._cpu_species_map.to_atom_type(numbers).to(
+                    self.device
+                )
+                self._numbers = atoms.numbers.copy()
+            data.atom_type = self._atom_type
+
+            return data, reciprocal, data.has_input_volume
+
+        data = Config.from_ase(atoms, r_cut=self.r_cut, geometry_dtype=self.dtype)
+        data.atom_type = self._cpu_species_map.to_atom_type(data.atomic_number)
+        has_volume = data.has_input_volume.item()
+        reciprocal = None
+        if self.use_reciprocal:
+            reciprocal = ReciprocalEdges.from_graph(
+                data.edge_index, data.shift_vector.long()
+            ).to(self.device)
+
+        return data.to(self.device), reciprocal, has_volume
